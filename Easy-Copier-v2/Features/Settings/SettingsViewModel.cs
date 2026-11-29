@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -225,7 +227,7 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
             string resolvedPath = _rufusExecutableResolver.ResolveLatestRufusPath(selectedFile);
             RufusExecutablePath = resolvedPath;
             StatusMessage = $"Selected Rufus executable: {Path.GetFileName(resolvedPath)}";
-            await SaveSettingsAsync();
+            _ = await TrySaveSettingsAsync(confirmInaccessibleFolders: false);
         }
         else
         {
@@ -380,31 +382,54 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     {
         StatusMessage = "Opening folder picker...";
 
-        string? folderPath = await _folderPickerService.PickFolderAsync();
+        string? pickedPath = await _folderPickerService.PickFolderAsync();
 
-        if (!string.IsNullOrEmpty(folderPath))
-        {
-            if (!Directory.Exists(folderPath))
-            {
-                StatusMessage = $"Selected folder does not exist or is not accessible: {folderPath}";
-                await _dialogService.ShowMessageDialogAsync("Folder Inaccessible", $"The selected directory '{folderPath}' cannot be accessed or does not exist.");
-                return;
-            }
-
-            if (!targetFolders.Contains(folderPath))
-            {
-                targetFolders.Add(folderPath);
-                StatusMessage = $"Added {categoryLabel} folder: {folderPath}";
-                await SaveSettingsAsync();
-            }
-            else
-            {
-                StatusMessage = "Folder already exists in the list";
-            }
-        }
-        else
+        if (string.IsNullOrWhiteSpace(pickedPath))
         {
             StatusMessage = "No folder selected";
+            return;
+        }
+
+        string folderPath = NormalizeFolderPath(pickedPath);
+
+        if (!await _sourceFolderValidator.FolderExistsAsync(folderPath))
+        {
+            StatusMessage = $"Selected folder does not exist or is not accessible: {folderPath}";
+            await _dialogService.ShowMessageDialogAsync("Folder Inaccessible", $"The selected directory '{folderPath}' cannot be accessed or does not exist.");
+            return;
+        }
+
+        if (targetFolders.Any(existing => string.Equals(NormalizeFolderPath(existing), folderPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusMessage = "Folder already exists in the list";
+            return;
+        }
+
+        targetFolders.Add(folderPath);
+        StatusMessage = $"Added {categoryLabel} folder: {folderPath}";
+
+        if (!await TrySaveSettingsAsync(confirmInaccessibleFolders: false))
+        {
+            _ = targetFolders.Remove(folderPath);
+        }
+    }
+
+    /// <summary>
+    /// Trims, resolves to a full path, and removes trailing separators (except for drive roots) so equivalent paths compare equal.
+    /// </summary>
+    internal static string NormalizeFolderPath(string path)
+    {
+        string trimmed = path.Trim();
+
+        try
+        {
+            string fullPath = Path.GetFullPath(trimmed);
+            string root = Path.GetPathRoot(fullPath) ?? string.Empty;
+            return fullPath.Length > root.Length ? fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) : fullPath;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
+        {
+            return trimmed;
         }
     }
 
@@ -416,7 +441,7 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
             if (collection.Remove(folderPath))
             {
                 StatusMessage = $"Removed: {folderPath}";
-                await SaveSettingsAsync();
+                _ = await TrySaveSettingsAsync(confirmInaccessibleFolders: false);
                 return;
             }
         }
@@ -447,39 +472,70 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     [RelayCommand]
     private async Task SaveSettingsAsync()
     {
-        StatusMessage = "Validating folders...";
+        _ = await TrySaveSettingsAsync(confirmInaccessibleFolders: true);
+    }
+
+    /// <summary>
+    /// Validates and persists the current settings, returning whether they were saved.
+    /// </summary>
+    /// <param name="confirmInaccessibleFolders">When true, asks the user before saving with missing or inaccessible source folders.</param>
+    private async Task<bool> TrySaveSettingsAsync(bool confirmInaccessibleFolders)
+    {
+        string? priceTierError = GetPriceTierValidationError();
+        if (priceTierError is not null)
+        {
+            StatusMessage = priceTierError;
+            await _dialogService.ShowMessageDialogAsync("Invalid Price Tier", priceTierError);
+            return false;
+        }
 
         AppSettings settings = GetSettings();
 
-        IReadOnlyList<SourceFolder> validatedGame = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.GameSourceFolders);
-        IReadOnlyList<SourceFolder> validatedApp = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.AppSourceFolders);
-        IReadOnlyList<SourceFolder> validatedTv = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.TvAndFilmSourceFolders ?? []);
-        IReadOnlyList<SourceFolder> validatedOs = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.OsImageSourceFolders ?? []);
-
-        List<string> inaccessibleFolders = validatedGame
-            .Concat(validatedApp)
-            .Concat(validatedTv)
-            .Concat(validatedOs)
-            .Where(f => !f.IsValid)
-            .Select(f => f.FolderPath)
-            .Distinct()
-            .ToList();
-
-        if (inaccessibleFolders.Count > 0)
+        if (confirmInaccessibleFolders)
         {
-            string folderList = string.Join("\n", inaccessibleFolders.Select(p => $"• {p}"));
-            string prompt = $"The following {inaccessibleFolders.Count} configured source folder(s) are currently inaccessible or do not exist:\n\n{folderList}\n\nDo you want to save anyway?";
-            bool proceed = await _dialogService.ShowConfirmationDialogAsync("Inaccessible Source Folders", prompt, "Save Anyway", "Cancel");
-            if (!proceed)
+            StatusMessage = "Validating folders...";
+
+            IReadOnlyList<SourceFolder> validatedGame = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.GameSourceFolders);
+            IReadOnlyList<SourceFolder> validatedApp = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.AppSourceFolders);
+            IReadOnlyList<SourceFolder> validatedTv = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.TvAndFilmSourceFolders ?? []);
+            IReadOnlyList<SourceFolder> validatedOs = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.OsImageSourceFolders ?? []);
+
+            List<string> inaccessibleFolders = validatedGame
+                .Concat(validatedApp)
+                .Concat(validatedTv)
+                .Concat(validatedOs)
+                .Where(f => !f.IsValid)
+                .Select(f => f.FolderPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (inaccessibleFolders.Count > 0)
             {
-                StatusMessage = "Save cancelled: resolve inaccessible source folders.";
-                return;
+                string folderList = string.Join("\n", inaccessibleFolders.Select(p => $"• {p}"));
+                string prompt = $"The following {inaccessibleFolders.Count} configured source folder(s) are currently inaccessible or do not exist:\n\n{folderList}\n\nDo you want to save anyway?";
+                bool proceed = await _dialogService.ShowConfirmationDialogAsync("Inaccessible Source Folders", prompt, "Save Anyway", "Cancel");
+                if (!proceed)
+                {
+                    StatusMessage = "Save cancelled: resolve inaccessible source folders.";
+                    return false;
+                }
             }
         }
 
         StatusMessage = "Saving settings...";
 
-        await _settingsService.SaveSettingsAsync(settings);
+        try
+        {
+            await _settingsService.SaveSettingsAsync(settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or SecurityException)
+        {
+            _logger.LogError(ex, "Failed to save settings.");
+            StatusMessage = $"Failed to save settings: {ex.Message}";
+            await _dialogService.ShowMessageDialogAsync("Save Failed", $"Settings could not be saved.\n\n{ex.Message}");
+            return false;
+        }
+
         _startupService.UpdateStartOnLogon(settings.StartOnLogon);
 
         (bool sourcePathsUpdated, bool priceTiersUpdated) = ComputeSettingsChanges(_lastSavedSettings, settings);
@@ -487,13 +543,37 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
         _messenger.Send(new SettingsChangedMessage(sourcePathsUpdated, priceTiersUpdated));
 
         StatusMessage = "Settings saved";
+        return true;
+    }
+
+    private string? GetPriceTierValidationError()
+    {
+        (string Label, string Value)[] tiers =
+        [
+            ("Tier 1", PriceTier1),
+            ("Tier 2", PriceTier2),
+            ("Tier 3", PriceTier3),
+            ("Tier 4", PriceTier4)
+        ];
+
+        foreach ((string label, string value) in tiers)
+        {
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 0)
+            {
+                return $"Price {label} must be a whole number of zero or more.";
+            }
+        }
+
+        return null;
     }
 
     [RelayCommand]
     private async Task SaveAndCloseAsync()
     {
-        await SaveSettingsAsync();
-        CloseRequested?.Invoke(this, EventArgs.Empty);
+        if (await TrySaveSettingsAsync(confirmInaccessibleFolders: true))
+        {
+            CloseRequested?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     partial void OnSelectedNavTagChanged(string value)

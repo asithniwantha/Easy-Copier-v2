@@ -29,6 +29,12 @@ public sealed class SourceFolderValidator : ISourceFolderValidator
         {
             try
             {
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    _logger.LogWarning("Source folder path is empty.");
+                    return new SourceFolder(path ?? string.Empty, false, DateTime.Now);
+                }
+
                 bool exists = await Task.Run(() => Directory.Exists(path));
                 SourceFolder folder = new(path, exists, DateTime.Now);
 
@@ -50,9 +56,22 @@ public sealed class SourceFolderValidator : ISourceFolderValidator
     }
 
     /// <inheritdoc />
-    public Task<bool> FolderExistsAsync(string folderPath)
+    public async Task<bool> FolderExistsAsync(string folderPath)
     {
-        return Task.Run(() => Directory.Exists(folderPath));
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            return await Task.Run(() => Directory.Exists(folderPath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException or NotSupportedException)
+        {
+            _logger.LogError(ex, "Error checking source folder: {Path}", folderPath);
+            return false;
+        }
     }
 }
 

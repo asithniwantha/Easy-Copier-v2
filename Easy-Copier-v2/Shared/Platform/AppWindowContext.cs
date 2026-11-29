@@ -19,6 +19,11 @@ public class AppWindowContext : IAppWindowContext
         : null;
 
     /// <inheritdoc />
+    public object? ActiveXamlRoot => NativeWindowHelper.TopModalWindow is Window { Content: FrameworkElement modalRoot } && modalRoot.XamlRoot is not null
+        ? modalRoot.XamlRoot
+        : MainXamlRoot;
+
+    /// <inheritdoc />
     public WindowId MainWindowId
     {
         get
