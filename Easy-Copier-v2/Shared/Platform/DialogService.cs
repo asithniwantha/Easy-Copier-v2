@@ -21,7 +21,7 @@ public class DialogService : IDialogService
     /// <inheritdoc />
     public async Task ShowMessageDialogAsync(string title, string message, string closeButtonText = "OK")
     {
-        if (_appWindowContext.MainXamlRoot is not XamlRoot xamlRoot)
+        if (_appWindowContext.ActiveXamlRoot is not XamlRoot xamlRoot)
         {
             return;
         }
@@ -40,7 +40,7 @@ public class DialogService : IDialogService
     /// <inheritdoc />
     public async Task<bool> ShowConfirmationDialogAsync(string title, string message, string primaryButtonText = "Yes", string closeButtonText = "No")
     {
-        if (_appWindowContext.MainXamlRoot is not XamlRoot xamlRoot)
+        if (_appWindowContext.ActiveXamlRoot is not XamlRoot xamlRoot)
         {
             return false;
         }
@@ -67,7 +67,7 @@ public class DialogService : IDialogService
         string? secondaryButtonText = null,
         string closeButtonText = "Cancel")
     {
-        if (_appWindowContext.MainXamlRoot is not XamlRoot xamlRoot)
+        if (_appWindowContext.ActiveXamlRoot is not XamlRoot xamlRoot)
         {
             return DialogOutcome.Close;
         }

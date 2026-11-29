@@ -22,7 +22,7 @@ public sealed partial class SettingsViewModel
         if (!string.Equals(latestRufusPath, RufusExecutablePath, StringComparison.OrdinalIgnoreCase))
         {
             RufusExecutablePath = latestRufusPath;
-            await SaveSettingsAsync();
+            _ = await TrySaveSettingsAsync(confirmInaccessibleFolders: false);
         }
 
         IReadOnlyList<SourceFolder> validatedGameFolders = await _sourceFolderValidator.ValidateSourceFoldersAsync(settings.GameSourceFolders);
@@ -89,6 +89,8 @@ public sealed partial class SettingsViewModel
             PlayNotificationSounds = PlayNotificationSounds,
             ShowDesktopNotifications = ShowDesktopNotifications,
             MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+            LastSelectedDrive = _lastSavedSettings?.LastSelectedDrive ?? string.Empty,
+            LastScanTime = _lastSavedSettings?.LastScanTime ?? DateTime.MinValue,
             VerificationMode = VerificationMode,
             RufusExecutablePath = RufusExecutablePath,
             VideoFileExtensions = VideoFileExtensions,
@@ -97,11 +99,19 @@ public sealed partial class SettingsViewModel
             PriceTier2 = int.TryParse(PriceTier2, out int p2) ? p2 : 200,
             PriceTier3 = int.TryParse(PriceTier3, out int p3) ? p3 : 300,
             PriceTier4 = int.TryParse(PriceTier4, out int p4) ? p4 : 400,
-            GameSourceFolders = [.. GameSourceFolders],
-            AppSourceFolders = [.. AppSourceFolders],
-            TvAndFilmSourceFolders = [.. TvAndFilmSourceFolders],
-            OsImageSourceFolders = [.. OsImageSourceFolders]
+            GameSourceFolders = CleanFolderList(GameSourceFolders),
+            AppSourceFolders = CleanFolderList(AppSourceFolders),
+            TvAndFilmSourceFolders = CleanFolderList(TvAndFilmSourceFolders),
+            OsImageSourceFolders = CleanFolderList(OsImageSourceFolders)
         };
+    }
+
+    private static List<string> CleanFolderList(IEnumerable<string> folders)
+    {
+        return [.. folders
+            .Where(f => !string.IsNullOrWhiteSpace(f))
+            .Select(f => f.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     private static (bool SourcePathsUpdated, bool PriceTiersUpdated) ComputeSettingsChanges(AppSettings? previous, AppSettings current)

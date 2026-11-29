@@ -17,6 +17,13 @@ public static partial class NativeWindowHelper
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
 
+    private static readonly List<Window> ModalWindows = [];
+
+    /// <summary>
+    /// Gets the most recently opened modal window that is still open, or null when none exists.
+    /// </summary>
+    public static Window? TopModalWindow => ModalWindows.Count > 0 ? ModalWindows[^1] : null;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
     {
@@ -289,6 +296,7 @@ public static partial class NativeWindowHelper
         InitializeWindow(window, width, height);
         window.SystemBackdrop ??= new MicaBackdrop();
         ShowAsModal(window, owner);
+        ModalWindows.Add(window);
 
         EventHandler? closeHandler = null;
         if (viewModel is ICloseableViewModel closeable)
@@ -299,6 +307,8 @@ public static partial class NativeWindowHelper
 
         window.Closed += (s, args) =>
         {
+            _ = ModalWindows.Remove(window);
+
             if (closeHandler != null && viewModel is ICloseableViewModel closeableVm)
             {
                 closeableVm.CloseRequested -= closeHandler;

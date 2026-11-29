@@ -18,6 +18,12 @@ public interface IAppWindowContext
     object? MainXamlRoot { get; }
 
     /// <summary>
+    /// Gets the XAML root of the top-most open modal window (such as Settings), falling back to <see cref="MainXamlRoot"/>.
+    /// Dialogs must use this root because the main window is disabled while a modal window is open.
+    /// </summary>
+    object? ActiveXamlRoot { get; }
+
+    /// <summary>
     /// Gets the WinUI <see cref="WindowId"/> of the primary application window, or default if unavailable.
     /// </summary>
     WindowId MainWindowId { get; }

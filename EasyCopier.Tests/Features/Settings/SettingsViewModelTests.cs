@@ -136,10 +136,129 @@ public sealed class SettingsViewModelTests
         SettingsChangedMessage? received = null;
         _messenger.Register<SettingsViewModelTests, SettingsChangedMessage>(this, (_, msg) => received = msg);
 
+        bool closeRequested = false;
+        vm.CloseRequested += (_, _) => closeRequested = true;
+
         await vm.SaveAndCloseCommand.ExecuteAsync(null);
 
         Assert.Null(received);
+        Assert.False(closeRequested);
         _settingsServiceMock.Verify(s => s.SaveSettingsAsync(It.IsAny<AppSettings>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SaveAndCloseCommand_WhenSaveThrows_ShowsErrorAndDoesNotClose()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings());
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        _settingsServiceMock
+            .Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>()))
+            .ThrowsAsync(new IOException("disk full"));
+
+        bool closeRequested = false;
+        vm.CloseRequested += (_, _) => closeRequested = true;
+
+        await vm.SaveAndCloseCommand.ExecuteAsync(null);
+
+        Assert.False(closeRequested);
+        _dialogServiceMock.Verify(d => d.ShowMessageDialogAsync("Save Failed", It.IsAny<string>(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SaveAndCloseCommand_WhenPriceTierInvalid_DoesNotSaveOrClose()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings());
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        vm.PriceTier2 = "abc";
+        bool closeRequested = false;
+        vm.CloseRequested += (_, _) => closeRequested = true;
+
+        await vm.SaveAndCloseCommand.ExecuteAsync(null);
+
+        Assert.False(closeRequested);
+        _settingsServiceMock.Verify(s => s.SaveSettingsAsync(It.IsAny<AppSettings>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SaveCommand_PreservesLastSelectedDriveAndScanTime()
+    {
+        DateTime scanTime = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings
+        {
+            LastSelectedDrive = "E:",
+            LastScanTime = scanTime
+        });
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        await vm.SaveSettingsCommand.ExecuteAsync(null);
+
+        _settingsServiceMock.Verify(s => s.SaveSettingsAsync(It.Is<AppSettings>(a => a.LastSelectedDrive == "E:" && a.LastScanTime == scanTime)), Times.Once);
+    }
+
+    [Fact]
+    public async Task AddNewSourceFolderCommand_WhenPathDiffersOnlyByCaseOrTrailingSeparator_DoesNotAddDuplicate()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings { GameSourceFolders = [@"C:\Games"] });
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+        _settingsServiceMock.Invocations.Clear();
+
+        _folderPickerMock.Setup(p => p.PickFolderAsync()).ReturnsAsync(@"c:\games\");
+        _folderValidatorMock.Setup(v => v.FolderExistsAsync(It.IsAny<string>())).ReturnsAsync(true);
+
+        await vm.AddNewSourceFolderCommand.ExecuteAsync("Game");
+
+        Assert.Single(vm.GameSourceFolders);
+        _settingsServiceMock.Verify(s => s.SaveSettingsAsync(It.IsAny<AppSettings>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AddNewSourceFolderCommand_WhenFolderMissing_ShowsDialogAndDoesNotAdd()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings());
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        _folderPickerMock.Setup(p => p.PickFolderAsync()).ReturnsAsync(@"Z:\Missing");
+        _folderValidatorMock.Setup(v => v.FolderExistsAsync(It.IsAny<string>())).ReturnsAsync(false);
+
+        await vm.AddNewSourceFolderCommand.ExecuteAsync("Game");
+
+        Assert.Empty(vm.GameSourceFolders);
+        _dialogServiceMock.Verify(d => d.ShowMessageDialogAsync("Folder Inaccessible", It.IsAny<string>(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AddNewSourceFolderCommand_WhenOtherFoldersInaccessible_SavesWithoutPrompting()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings { AppSourceFolders = [@"Z:\Missing"] });
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        _folderPickerMock.Setup(p => p.PickFolderAsync()).ReturnsAsync(@"D:\Games");
+        _folderValidatorMock.Setup(v => v.FolderExistsAsync(It.IsAny<string>())).ReturnsAsync(true);
+
+        await vm.AddNewSourceFolderCommand.ExecuteAsync("Game");
+
+        Assert.Single(vm.GameSourceFolders);
+        _dialogServiceMock.Verify(d => d.ShowConfirmationDialogAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        _settingsServiceMock.Verify(s => s.SaveSettingsAsync(It.IsAny<AppSettings>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SourceFolderValidator_TreatsBlankPathsAsInvalid()
+    {
+        SourceFolderValidator validator = new(NullLogger<SourceFolderValidator>.Instance);
+
+        IReadOnlyList<SourceFolder> results = await validator.ValidateSourceFoldersAsync(["", "   "]);
+
+        Assert.All(results, r => Assert.False(r.IsValid));
+        Assert.False(await validator.FolderExistsAsync(" "));
     }
 
     [Fact]
