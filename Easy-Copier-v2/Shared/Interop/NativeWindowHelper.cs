@@ -16,6 +16,15 @@ public static partial class NativeWindowHelper
     private const int GWLP_HWNDPARENT = -8;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
+    private const uint WM_SETICON = 0x0080;
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x0010;
+    private const int SM_CXICON = 11;
+    private const int SM_CYICON = 12;
+    private const int SM_CXSMICON = 49;
+    private const int SM_CYSMICON = 50;
+    private const nint ICON_SMALL = 0;
+    private const nint ICON_BIG = 1;
 
     private static readonly List<Window> ModalWindows = [];
 
@@ -76,6 +85,23 @@ public static partial class NativeWindowHelper
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial uint GetDpiForWindow(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [LibraryImport("user32.dll", EntryPoint = "LoadImageW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial IntPtr SendMessage(IntPtr hWnd, uint msg, nint wParam, IntPtr lParam);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DestroyIcon(IntPtr hIcon);
 
     /// <summary>
     /// Gets the handle (HWND) of the currently active window belonging to the running application process.
@@ -224,10 +250,55 @@ public static partial class NativeWindowHelper
             if (File.Exists(iconPath))
             {
                 appWindow.SetIcon(iconPath);
+                ApplyWindowIcons(window, hwnd, iconPath);
             }
 
             appWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
         }
+    }
+
+    /// <summary>
+    /// AppWindow.SetIcon assigns one HICON to every slot, so the taskbar and title bar rescale it.
+    /// Loading the best-fitting .ico frame for each slot at the window DPI keeps both crisp.
+    /// </summary>
+    private static void ApplyWindowIcons(Window window, IntPtr hwnd, string iconPath)
+    {
+        uint dpi = GetDpiForWindow(hwnd);
+        if (dpi == 0)
+        {
+            dpi = 96;
+        }
+
+        IntPtr bigIcon = LoadImage(IntPtr.Zero, iconPath, IMAGE_ICON, GetSystemMetricsForDpi(SM_CXICON, dpi), GetSystemMetricsForDpi(SM_CYICON, dpi), LR_LOADFROMFILE);
+        IntPtr smallIcon = LoadImage(IntPtr.Zero, iconPath, IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_LOADFROMFILE);
+
+        if (bigIcon == IntPtr.Zero && smallIcon == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (bigIcon != IntPtr.Zero)
+        {
+            _ = SendMessage(hwnd, WM_SETICON, ICON_BIG, bigIcon);
+        }
+
+        if (smallIcon != IntPtr.Zero)
+        {
+            _ = SendMessage(hwnd, WM_SETICON, ICON_SMALL, smallIcon);
+        }
+
+        window.Closed += (_, _) =>
+        {
+            if (bigIcon != IntPtr.Zero)
+            {
+                _ = DestroyIcon(bigIcon);
+            }
+
+            if (smallIcon != IntPtr.Zero)
+            {
+                _ = DestroyIcon(smallIcon);
+            }
+        };
     }
 
     /// <summary>
