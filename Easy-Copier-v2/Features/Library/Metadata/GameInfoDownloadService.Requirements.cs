@@ -157,11 +157,21 @@ public sealed partial class GameInfoDownloadService
         return sb.ToString();
     }
 
-    private async Task<string?> FetchSteamAppIdAsync(string gameName, CancellationToken cancellationToken)
+    /// <summary>
+    /// Finds the Steam app id for a title. Candidates derived from <paramref name="gameName"/> are used only for searching;
+    /// results are scored against <paramref name="scoreTitle"/> (defaults to the cleaned <paramref name="gameName"/>).
+    /// </summary>
+    private async Task<string?> FetchSteamAppIdAsync(string gameName, CancellationToken cancellationToken, string? scoreTitle = null)
     {
         if (string.IsNullOrWhiteSpace(gameName))
         {
             return null;
+        }
+
+        string targetTitle = string.IsNullOrWhiteSpace(scoreTitle) ? GameTitleSanitizer.CleanTitle(gameName) : scoreTitle;
+        if (string.IsNullOrWhiteSpace(targetTitle))
+        {
+            targetTitle = gameName;
         }
 
         IReadOnlyList<string> candidates = GameTitleSanitizer.GenerateSearchCandidates(gameName);
@@ -193,7 +203,7 @@ public sealed partial class GameInfoDownloadService
                                 string? appId = appidProp.GetString();
                                 if (!string.IsNullOrEmpty(appName) && !string.IsNullOrEmpty(appId))
                                 {
-                                    double score = GameTitleSanitizer.ComputeMatchScore(candidate, appName);
+                                    double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, appName);
                                     if (score > bestScore && score >= 0.55)
                                     {
                                         bestScore = score;
@@ -238,7 +248,7 @@ public sealed partial class GameInfoDownloadService
                                 int appId = idProp.GetInt32();
                                 if (!string.IsNullOrEmpty(appName) && appId > 0)
                                 {
-                                    double score = GameTitleSanitizer.ComputeMatchScore(candidate, appName);
+                                    double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, appName);
                                     if (score > bestScore && score >= 0.55)
                                     {
                                         bestScore = score;
@@ -283,7 +293,7 @@ public sealed partial class GameInfoDownloadService
                                 string? steamId = steamProp.GetString();
                                 if (!string.IsNullOrEmpty(extName) && !string.IsNullOrEmpty(steamId) && steamId != "0")
                                 {
-                                    double score = GameTitleSanitizer.ComputeMatchScore(candidate, extName);
+                                    double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, extName);
                                     if (score > bestScore && score >= 0.60)
                                     {
                                         bestScore = score;

@@ -55,9 +55,11 @@ public sealed partial class GameInfoDownloadService
         return false;
     }
 
-    private async Task<bool> TryFetchCheapSharkCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    // Each source takes the text to search with (searchQuery) and the full title the results are scored against (gameName).
+    // Scoring against the full title keeps shortened fallback queries from accepting sequels, spin-offs or the first release of a series.
+    private async Task<bool> TryFetchCheapSharkCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        Uri url = new($"https://www.cheapshark.com/api/1.0/games?title={Uri.EscapeDataString(gameName)}&limit=8");
+        Uri url = new($"https://www.cheapshark.com/api/1.0/games?title={Uri.EscapeDataString(searchQuery)}&limit=8");
         try
         {
             HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -127,9 +129,9 @@ public sealed partial class GameInfoDownloadService
         return false;
     }
 
-    private async Task<bool> TryFetchGogCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchGogCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        Uri url = new($"https://catalog.gog.com/v1/catalog?query=like:{Uri.EscapeDataString(gameName)}&limit=5");
+        Uri url = new($"https://catalog.gog.com/v1/catalog?query=like:{Uri.EscapeDataString(searchQuery)}&limit=5");
         try
         {
             HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -206,9 +208,9 @@ public sealed partial class GameInfoDownloadService
         return false;
     }
 
-    private async Task<bool> TryFetchGsrCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchGsrCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        Uri url = new($"https://gamesystemrequirements.com/games.php?req={Uri.EscapeDataString(gameName)}");
+        Uri url = new($"https://gamesystemrequirements.com/games.php?req={Uri.EscapeDataString(searchQuery)}");
         try
         {
             HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -229,11 +231,6 @@ public sealed partial class GameInfoDownloadService
                         bestScore = score;
                         bestImgUrl = match.Groups[3].Value;
                     }
-                }
-
-                if (bestImgUrl == null && matches.Count > 0)
-                {
-                    bestImgUrl = matches[0].Groups[3].Value;
                 }
 
                 if (!string.IsNullOrEmpty(bestImgUrl))
@@ -259,9 +256,9 @@ public sealed partial class GameInfoDownloadService
     [GeneratedRegex(@"<div class=""game-item"">.*?<a href=""([^""]+)"">(.*?)</a>.*?<img src=""([^""]+)""", RegexOptions.Singleline)]
     private static partial Regex GsrSearchResultRegex();
 
-    private async Task<bool> TryFetchWikipediaCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchWikipediaCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        string query = $"{gameName} video game";
+        string query = $"{searchQuery} video game";
         Uri url = new($"https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(query)}&gsrlimit=4&prop=pageimages|description&piprop=original|thumbnail&pithumbsize=800&format=json");
 
         try
@@ -291,8 +288,9 @@ public sealed partial class GameInfoDownloadService
                             : string.Empty;
 
                         double score = GameTitleSanitizer.ComputeMatchScore(gameName, title);
-                        if (description.Contains("video game", StringComparison.OrdinalIgnoreCase)
-                            || description.Contains("game", StringComparison.OrdinalIgnoreCase))
+                        if (score >= 0.4
+                            && (description.Contains("video game", StringComparison.OrdinalIgnoreCase)
+                            || description.Contains("game", StringComparison.OrdinalIgnoreCase)))
                         {
                             score = Math.Min(1.0, score + 0.25);
                         }
@@ -300,13 +298,13 @@ public sealed partial class GameInfoDownloadService
                         if (score > bestScore && score >= 0.50)
                         {
                             string? candidateUrl = null;
-                            if (page.TryGetProperty("original", out JsonElement orig) && orig.TryGetProperty("source", out JsonElement origSrc))
-                            {
-                                candidateUrl = origSrc.GetString();
-                            }
-                            else if (page.TryGetProperty("thumbnail", out JsonElement thumb) && thumb.TryGetProperty("source", out JsonElement thumbSrc))
+                            if (page.TryGetProperty("thumbnail", out JsonElement thumb) && thumb.TryGetProperty("source", out JsonElement thumbSrc))
                             {
                                 candidateUrl = thumbSrc.GetString();
+                            }
+                            else if (page.TryGetProperty("original", out JsonElement orig) && orig.TryGetProperty("source", out JsonElement origSrc))
+                            {
+                                candidateUrl = origSrc.GetString();
                             }
 
                             if (!string.IsNullOrEmpty(candidateUrl))
@@ -325,7 +323,7 @@ public sealed partial class GameInfoDownloadService
                 }
             }
 
-            Uri summaryUrl = new($"https://en.wikipedia.org/api/rest_v1/page/summary/{Uri.EscapeDataString(gameName)}");
+            Uri summaryUrl = new($"https://en.wikipedia.org/api/rest_v1/page/summary/{Uri.EscapeDataString(searchQuery)}");
             HttpResponseMessage sumResponse = await _httpClient.GetAsync(summaryUrl, cancellationToken).ConfigureAwait(false);
             if (sumResponse.IsSuccessStatusCode)
             {
@@ -333,6 +331,19 @@ public sealed partial class GameInfoDownloadService
                 using JsonDocument sumDoc = JsonDocument.Parse(sumContent);
                 JsonElement root = sumDoc.RootElement;
                 string? imgUrl = null;
+
+                // The summary endpoint resolves any page name, so only accept actual game articles that match the title.
+                string summaryType = root.TryGetProperty("type", out JsonElement typeProp) ? typeProp.GetString() ?? string.Empty : string.Empty;
+                string summaryTitle = root.TryGetProperty("title", out JsonElement titleProp) ? titleProp.GetString() ?? string.Empty : string.Empty;
+                string summaryDescription = root.TryGetProperty("description", out JsonElement sumDescProp) ? sumDescProp.GetString() ?? string.Empty : string.Empty;
+                bool isMatchingGamePage = string.Equals(summaryType, "standard", StringComparison.OrdinalIgnoreCase)
+                    && summaryDescription.Contains("game", StringComparison.OrdinalIgnoreCase)
+                    && GameTitleSanitizer.ComputeMatchScore(gameName, summaryTitle) >= 0.5;
+
+                if (!isMatchingGamePage)
+                {
+                    return false;
+                }
 
                 if (root.TryGetProperty("originalimage", out JsonElement origImg) && origImg.TryGetProperty("source", out JsonElement oSrc))
                 {
@@ -359,9 +370,9 @@ public sealed partial class GameInfoDownloadService
         return false;
     }
 
-    private async Task<bool> TryFetchPcgwCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchPcgwCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        Uri url = new($"https://www.pcgamingwiki.com/w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(gameName)}&gsrlimit=5&prop=pageimages&pithumbsize=800&format=json");
+        Uri url = new($"https://www.pcgamingwiki.com/w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(searchQuery)}&gsrlimit=5&prop=pageimages&pithumbsize=800&format=json");
         try
         {
             HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -415,9 +426,9 @@ public sealed partial class GameInfoDownloadService
         return false;
     }
 
-    private async Task<bool> TryFetchOpenCriticCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchOpenCriticCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        Uri url = new($"https://api.opencritic.com/api/game/search?criteria={Uri.EscapeDataString(gameName)}");
+        Uri url = new($"https://api.opencritic.com/api/game/search?criteria={Uri.EscapeDataString(searchQuery)}");
         try
         {
             HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
@@ -493,9 +504,9 @@ public sealed partial class GameInfoDownloadService
         return false;
     }
 
-    private async Task<bool> TryFetchLutrisCoverAsync(string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchLutrisCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
     {
-        Uri apiUrl = new($"https://lutris.net/api/games?search={Uri.EscapeDataString(gameName)}");
+        Uri apiUrl = new($"https://lutris.net/api/games?search={Uri.EscapeDataString(searchQuery)}");
         try
         {
             HttpResponseMessage apiResponse = await _httpClient.GetAsync(apiUrl, cancellationToken).ConfigureAwait(false);
@@ -541,39 +552,10 @@ public sealed partial class GameInfoDownloadService
         catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UriFormatException or RegexMatchTimeoutException
             || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            _logger.LogDebug(ex, "Lutris API cover failed for {GameName}, attempting web scrape fallback", gameName);
-        }
-
-        Uri pageUrl = new($"https://lutris.net/games/?q={Uri.EscapeDataString(gameName)}");
-        try
-        {
-            HttpResponseMessage response = await _httpClient.GetAsync(pageUrl, cancellationToken).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                string html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                Match match = LutrisSearchResultRegex().Match(html);
-                if (match.Success)
-                {
-                    string imgUrl = match.Groups[1].Value;
-                    if (imgUrl.Length > 0 && imgUrl[0] == '/')
-                    {
-                        imgUrl = "https://lutris.net" + imgUrl;
-                    }
-
-                    return await DownloadImageAsync(imgUrl, coverPath, cancellationToken).ConfigureAwait(false);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UriFormatException or RegexMatchTimeoutException
-            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            _logger.LogWarning(ex, "Lutris web cover failed for {GameName}", gameName);
+            _logger.LogWarning(ex, "Lutris API cover failed for {GameName}", gameName);
         }
 
         return false;
     }
-
-    [GeneratedRegex(@"<a href=""/games/[^/]+/"".*?<img.*?src=""([^""]+)""", RegexOptions.Singleline)]
-    private static partial Regex LutrisSearchResultRegex();
 }
 
