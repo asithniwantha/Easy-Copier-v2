@@ -92,12 +92,12 @@ Branch: `fix/lifecycle-guards`
   - Files: `Shared/Platform/ProcessService.cs`, `TransferQueueViewModel` format command
   - Block when the drive has queued/active items; pass the owner HWND; add an extra confirmation.
 
-- [ ] **2.4 Single-instance guard**
+- [x] **2.4 Single-instance guard**
   - Files: `Program.cs`, `App.xaml.cs`
   - Use `AppInstance.FindOrRegisterForKey`; redirect activation to the first instance and exit the second.
   - Elevation (Administrator) behavior must still work.
 
-- [ ] **2.5 Visible error handling**
+- [x] **2.5 Visible error handling**
   - `App_UnhandledException`: log, show a user-facing dialog/toast with "Open log", only set `Handled` when recoverable.
   - Startup: if history DB init fails, show an error and exit/degrade cleanly instead of logging after the window is shown.
 
