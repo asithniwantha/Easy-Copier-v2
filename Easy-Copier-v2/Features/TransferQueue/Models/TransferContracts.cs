@@ -53,5 +53,6 @@ public record TransferOutcome(
     long BytesTransferred,
     DateTime CompletedAt,
     TimeSpan Duration = default,
-    IReadOnlyList<TransferCompletedItemDescriptor>? ItemResults = null);
+    IReadOnlyList<TransferCompletedItemDescriptor>? ItemResults = null,
+    bool WasCancelled = false);
 
