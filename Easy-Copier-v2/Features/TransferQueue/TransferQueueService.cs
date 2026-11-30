@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
-using System.Runtime.InteropServices;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.TransferQueue.Models;
@@ -116,10 +116,19 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     /// <inheritdoc />
     public void CancelItem(TransferQueueItem item)
     {
-        if (item is not null && item.IsActive)
+        if (item is null || !item.IsActive)
         {
-            _logger.LogInformation("User requested cancellation of queue item {Id} for drive {Drive}", item.Id, item.TargetDrive.DriveLetter);
-            item.Cancel();
+            return;
+        }
+
+        _logger.LogInformation("User requested cancellation of queue item {Id} for drive {Drive}", item.Id, item.TargetDrive.DriveLetter);
+
+        if (item.Cancel())
+        {
+            // Never started: no worker will report it, so record the cancellation here.
+            _logger.LogInformation("Queue item {Id} was cancelled before starting.", item.Id);
+            PublishBatchCompleted(item, outcome: null, cancelled: true);
+            ItemCompleted?.Invoke(this, item);
         }
     }
 
@@ -145,8 +154,13 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         _logger.LogInformation("Retrying queue item {Id} for drive {Drive}", item.Id, item.TargetDrive.DriveLetter);
 
-        RunOnUiThread(item.ResetForRetry);
-        _ = _channel.Writer.TryWrite(item);
+        RunOnUiThread(() =>
+        {
+            if (item.TryResetForRetry())
+            {
+                _ = _channel.Writer.TryWrite(item);
+            }
+        });
     }
 
     private async Task ProcessQueueAsync()
@@ -169,27 +183,55 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     {
         await foreach (TransferQueueItem item in driveChannel.Reader.ReadAllAsync())
         {
-            await ProcessItemAsync(item);
+            await ProcessItemSafelyAsync(item);
         }
 
         _ = _driveChannels.TryRemove(driveKey, out _);
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Worker boundary: an unexpected failure must fail only this item and never end the drive's consumer loop.")]
+    private async Task ProcessItemSafelyAsync(TransferQueueItem item)
+    {
+        try
+        {
+            await ProcessItemAsync(item);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected error while processing queue item {Id}", item.Id);
+            RunOnUiThread(() =>
+            {
+                if (item.Status is TransferQueueItemStatus.Queued or TransferQueueItemStatus.InProgress)
+                {
+                    item.FinishRun(TransferQueueItemStatus.Failed, $"Transfer failed unexpectedly: {ex.Message}");
+                }
+            });
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure of a single transfer is converted into a failed outcome for that item.")]
     private async Task ProcessItemAsync(TransferQueueItem item)
     {
-        if (item.Status == TransferQueueItemStatus.Cancelled)
+        bool started = await RunOnUiThreadAsync(() =>
         {
-            _logger.LogInformation("Queue item {Id} was cancelled before starting; skipping.", item.Id);
+            if (!item.TryBeginRun())
+            {
+                return false;
+            }
+
+            item.StatusMessage = $"Copying to {item.TargetDrive.DriveLetter}...";
+            return true;
+        });
+
+        if (!started)
+        {
+            _logger.LogInformation("Queue item {Id} is no longer waiting to run (status {Status}); skipping.", item.Id, item.Status);
             return;
         }
 
-        RunOnUiThread(() =>
-        {
-            item.Status = TransferQueueItemStatus.InProgress;
-            item.StatusMessage = $"Copying to {item.TargetDrive.DriveLetter}...";
-        });
-
         TransferOutcome? outcome = null;
+        string? failureMessage = null;
+        bool cancelledByException = false;
 
         try
         {
@@ -211,44 +253,48 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             TransferRequest request = new(item.Items, item.TargetDrive, item.DestinationPath);
             outcome = await _fileTransferService.TransferGamesAsync(request, progress, item.CancellationToken);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or COMException or InvalidOperationException or PlatformNotSupportedException)
+        catch (OperationCanceledException)
+        {
+            cancelledByException = true;
+        }
+        catch (Exception ex)
         {
             _logger.LogError(ex, "Queue item transfer failed for {Drive}", item.TargetDrive.DriveLetter);
+            failureMessage = $"Transfer failed unexpectedly: {ex.Message}";
         }
 
-        PublishBatchCompleted(item, outcome);
+        bool succeeded = outcome?.Success == true;
+        bool cancelled = !succeeded && (cancelledByException || outcome?.WasCancelled == true || item.IsCancellationRequested);
+
+        PublishBatchCompleted(item, outcome, cancelled, failureMessage);
 
         RunOnUiThread(() =>
         {
-            if (outcome is not null)
+            if (succeeded)
             {
-                item.Status = outcome.Success ? TransferQueueItemStatus.Completed : TransferQueueItemStatus.Failed;
-                item.StatusMessage = outcome.Message;
-
-                if (outcome.Success)
-                {
-                    item.ProgressPercentage = 100.0;
-                    item.SpeedText = string.Empty;
-                    item.RemainingTimeText = string.Empty;
-                }
+                item.FinishRun(TransferQueueItemStatus.Completed, outcome!.Message);
+            }
+            else if (cancelled)
+            {
+                item.FinishRun(TransferQueueItemStatus.Cancelled, "Transfer cancelled by user");
             }
             else
             {
-                item.Status = TransferQueueItemStatus.Failed;
-                item.StatusMessage = "Transfer failed unexpectedly";
+                item.FinishRun(TransferQueueItemStatus.Failed, outcome?.Message ?? failureMessage ?? "Transfer failed unexpectedly");
             }
 
-            item.CurrentSpeedMBps = 0;
-            item.CompletedAt = DateTime.Now;
             ItemCompleted?.Invoke(this, item);
 
             _batchNotificationService.EvaluateAndNotifyBatchCompletion(item.TargetDrive.DriveLetter, QueueItems);
         });
     }
 
-    private void PublishBatchCompleted(TransferQueueItem item, TransferOutcome? outcome)
+    private void PublishBatchCompleted(TransferQueueItem item, TransferOutcome? outcome, bool cancelled, string? failureMessage = null)
     {
         Guid batchId = Guid.TryParse(item.Id, out Guid parsedId) ? parsedId : Guid.NewGuid();
+        string fallbackStatus = outcome?.Success == true ? "Completed" : cancelled ? "Cancelled" : "Failed";
+        string fallbackError = outcome?.Message ?? failureMessage ?? (cancelled ? "Transfer cancelled by user" : "Transfer failed unexpectedly");
+
         IReadOnlyList<TransferCompletedItemDescriptor> descriptors = outcome?.ItemResults is { Count: > 0 } results
             ? results
             : item.Items.Select(t => new TransferCompletedItemDescriptor(
@@ -259,10 +305,10 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
                 IsSuccess: outcome?.Success ?? false,
                 Amount: 0,
                 BatchAmount: 0,
-                ErrorLog: outcome?.Message ?? "Transfer failed unexpectedly",
+                ErrorLog: fallbackError,
                 SubFilesJson: string.Empty,
                 Duration: outcome?.Duration ?? TimeSpan.Zero,
-                StatusText: outcome?.Success == true ? "Completed" : "Failed",
+                StatusText: fallbackStatus,
                 Timestamp: outcome?.CompletedAt ?? DateTime.Now)).ToList();
 
         int successCount = descriptors.Count(d => d.IsSuccess && !string.Equals(d.StatusText, "Skipped", StringComparison.OrdinalIgnoreCase));
@@ -293,6 +339,35 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         {
             action();
         }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "The exception is forwarded to the awaiting caller through the TaskCompletionSource.")]
+    private Task<T> RunOnUiThreadAsync<T>(Func<T> func)
+    {
+        if (_dispatcherService.HasThreadAccess)
+        {
+            return Task.FromResult(func());
+        }
+
+        TaskCompletionSource<T> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool queued = _dispatcherService.TryEnqueue(() =>
+        {
+            try
+            {
+                tcs.SetResult(func());
+            }
+            catch (Exception ex)
+            {
+                tcs.SetException(ex);
+            }
+        });
+
+        if (!queued)
+        {
+            tcs.SetException(new InvalidOperationException("The UI dispatcher is not available."));
+        }
+
+        return tcs.Task;
     }
 
     /// <inheritdoc />

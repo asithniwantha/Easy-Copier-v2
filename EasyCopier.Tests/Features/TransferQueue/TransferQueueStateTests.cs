@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.TransferQueue;
 using EasyCopier.Features.TransferQueue.Models;
 using Xunit;
@@ -67,5 +68,137 @@ public sealed class TransferQueueStateTests
         await WaitForStatusAsync(item, TransferQueueItemStatus.Completed);
 
         Assert.Equal(0L, service.GetReservedBytes("E:"));
+    }
+
+    private static string DestinationRoot => Path.GetTempPath();
+
+    [Fact]
+    public async Task Cancel_WhileInProgress_KeepsItemActiveUntilTheWorkerStopsThenReportsCancelled()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+
+        TransferQueueItem item = service.Enqueue(TransferQueueTestFactory.CreateItems(bytes: 4096), TransferQueueTestFactory.CreateDrive(), DestinationRoot);
+        ControllableTransferService.PendingTransfer pending = await transfer.WaitForTransferAsync();
+
+        service.CancelItem(item);
+
+        Assert.True(pending.Token.IsCancellationRequested);
+        Assert.Equal(TransferQueueItemStatus.InProgress, item.Status);
+        Assert.Equal(4096L, service.GetReservedBytes("E:"));
+
+        service.ClearFinished();
+        Assert.Contains(item, service.QueueItems);
+
+        pending.Cancel();
+        await WaitForStatusAsync(item, TransferQueueItemStatus.Cancelled);
+        Assert.Equal(0L, service.GetReservedBytes("E:"));
+    }
+
+    [Fact]
+    public async Task Cancel_WhileInProgress_IsNotOverwrittenByFailureReportedAfterCancellation()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+
+        TransferQueueItem item = service.Enqueue(TransferQueueTestFactory.CreateItems(), TransferQueueTestFactory.CreateDrive(), DestinationRoot);
+        ControllableTransferService.PendingTransfer pending = await transfer.WaitForTransferAsync();
+
+        service.CancelItem(item);
+        pending.Fail("Copy operation was cancelled or failed");
+
+        await WaitForStatusAsync(item, TransferQueueItemStatus.Cancelled);
+    }
+
+    [Fact]
+    public async Task CancelThenRetry_BeforeTheWorkerDequeues_CopiesOnlyOnce()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+
+        TransferQueueItem first = service.Enqueue(TransferQueueTestFactory.CreateItems("First"), drive, DestinationRoot);
+        ControllableTransferService.PendingTransfer firstPending = await transfer.WaitForTransferAsync();
+
+        TransferQueueItem second = service.Enqueue(TransferQueueTestFactory.CreateItems("Second"), drive, DestinationRoot);
+        service.CancelItem(second);
+        Assert.Equal(TransferQueueItemStatus.Cancelled, second.Status);
+
+        service.RetryItem(second);
+        Assert.Equal(TransferQueueItemStatus.Queued, second.Status);
+
+        firstPending.Succeed();
+        await WaitForStatusAsync(first, TransferQueueItemStatus.Completed);
+
+        ControllableTransferService.PendingTransfer secondPending = await transfer.WaitForTransferAsync();
+        secondPending.Succeed();
+        await WaitForStatusAsync(second, TransferQueueItemStatus.Completed);
+
+        await Task.Delay(150);
+        Assert.Equal(2, transfer.CallCount);
+    }
+
+    [Fact]
+    public async Task Retry_WhileInProgress_IsIgnored()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+
+        TransferQueueItem item = service.Enqueue(TransferQueueTestFactory.CreateItems(), TransferQueueTestFactory.CreateDrive(), DestinationRoot);
+        ControllableTransferService.PendingTransfer pending = await transfer.WaitForTransferAsync();
+
+        service.CancelItem(item);
+        service.RetryItem(item);
+
+        Assert.Equal(TransferQueueItemStatus.InProgress, item.Status);
+        Assert.False(item.TryResetForRetry());
+
+        pending.Cancel();
+        await WaitForStatusAsync(item, TransferQueueItemStatus.Cancelled);
+        Assert.Equal(1, transfer.CallCount);
+    }
+
+    [Fact]
+    public async Task UnexpectedException_FailsOnlyThatItemAndTheDriveQueueKeepsProcessing()
+    {
+        ControllableTransferService transfer = new();
+        int calls = 0;
+        transfer.ThrowFor = _ => Interlocked.Increment(ref calls) == 1 ? new NotSupportedException("boom") : null;
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+
+        TransferQueueItem broken = service.Enqueue(TransferQueueTestFactory.CreateItems("Broken"), drive, DestinationRoot);
+        await WaitForStatusAsync(broken, TransferQueueItemStatus.Failed);
+
+        TransferQueueItem healthy = service.Enqueue(TransferQueueTestFactory.CreateItems("Healthy"), drive, DestinationRoot);
+        (await transfer.WaitForTransferAsync()).Succeed();
+
+        await WaitForStatusAsync(healthy, TransferQueueItemStatus.Completed);
+        Assert.Contains("boom", broken.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CancelBeforeStart_PublishesCancelledHistoryAndRaisesItemCompleted()
+    {
+        ControllableTransferService transfer = new();
+        CommunityToolkit.Mvvm.Messaging.StrongReferenceMessenger messenger = new();
+        List<EasyCopier.Shared.Messages.TransferBatchCompletedMessage> messages = [];
+        messenger.Register<TransferQueueStateTests, EasyCopier.Shared.Messages.TransferBatchCompletedMessage>(this, (_, m) => messages.Add(m));
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer, messenger);
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+
+        _ = service.Enqueue(TransferQueueTestFactory.CreateItems("Blocker"), drive, DestinationRoot);
+        _ = await transfer.WaitForTransferAsync();
+
+        int completedEvents = 0;
+        service.ItemCompleted += (_, _) => completedEvents++;
+
+        TransferQueueItem waiting = service.Enqueue(TransferQueueTestFactory.CreateItems("Waiting"), drive, DestinationRoot);
+        service.CancelItem(waiting);
+
+        Assert.Equal(1, completedEvents);
+        EasyCopier.Shared.Messages.TransferBatchCompletedMessage message = Assert.Single(messages);
+        Assert.Equal("Cancelled", Assert.Single(message.ItemResults!).StatusText);
+        Assert.Equal(0, message.SuccessCount);
     }
 }

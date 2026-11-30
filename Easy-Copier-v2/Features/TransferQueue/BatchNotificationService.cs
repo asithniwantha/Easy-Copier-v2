@@ -67,6 +67,12 @@ public sealed class BatchNotificationService : IBatchNotificationService
             return;
         }
 
+        // The user cancelled everything themselves, so there is nothing to announce.
+        if (batchItems.All(i => i.Status == TransferQueueItemStatus.Cancelled))
+        {
+            return;
+        }
+
         bool anyFailedOrCancelled = batchItems.Any(i => i.Status is TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled);
 
         if (settings.PlayNotificationSounds)
