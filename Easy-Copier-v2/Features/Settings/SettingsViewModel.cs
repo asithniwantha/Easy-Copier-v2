@@ -256,7 +256,15 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
                 _logger.LogInformation("Manual update check found an update. Starting download...");
                 StatusMessage = "Downloading update...";
 
-                await _updateService.DownloadUpdateAsync();
+                UpdateDownloadResult? download = await _updateService.DownloadUpdateAsync();
+                if (download is not { Succeeded: true })
+                {
+                    string failure = download?.ErrorMessage ?? "Failed to download the update.";
+                    _logger.LogWarning("Manual update download failed: {Reason}", failure);
+                    StatusMessage = failure;
+                    await _dialogService.ShowMessageDialogAsync("Update Failed", failure, "OK");
+                    return;
+                }
 
                 _logger.LogInformation("Manual update download completed.");
                 StatusMessage = "Update ready! Please restart the app to apply.";

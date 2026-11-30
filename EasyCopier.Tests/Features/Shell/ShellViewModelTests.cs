@@ -43,7 +43,7 @@ public sealed class ShellViewModelTests
         StrongReferenceMessenger Messenger,
         Mock<IWindowService> WindowServiceMock,
         LibrarySelectionCoordinator SelectionCoordinator,
-        TransferQueueViewModel TransferQueueVm) CreateShellSut()
+        TransferQueueViewModel TransferQueueVm) CreateShellSut(IUpdateService? updateService = null)
     {
         StrongReferenceMessenger messenger = new();
         IDispatcherService dispatcher = CreateSyncDispatcher();
@@ -110,7 +110,7 @@ public sealed class ShellViewModelTests
             NullLogger<ShellViewModel>.Instance,
             windowServiceMock.Object,
             settingsMock.Object,
-            updateMock.Object,
+            updateService ?? updateMock.Object,
             dispatcher,
             selectionCoordinator,
             catalog,
@@ -123,6 +123,38 @@ public sealed class ShellViewModelTests
             messenger);
 
         return (shell, messenger, windowServiceMock, selectionCoordinator, transferQueueVm);
+    }
+
+    [Fact]
+    public async Task DownloadUpdateCommand_ShowsFailureAndKeepsUpdateAvailableWhenDownloadFails()
+    {
+        Mock<IUpdateService> update = new();
+        update.Setup(u => u.DownloadUpdateAsync(It.IsAny<IProgress<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UpdateDownloadResult.Failure("Failed to download the update."));
+        (ShellViewModel shell, _, _, _, _) = CreateShellSut(update.Object);
+        using ShellViewModel disposedShell = shell;
+
+        await shell.DownloadUpdateCommand.ExecuteAsync(null);
+
+        Assert.False(shell.IsUpdateReadyToInstall);
+        Assert.True(shell.IsUpdateAvailable);
+        Assert.Equal("Failed to download the update.", shell.UpdateMessage);
+    }
+
+    [Fact]
+    public async Task DownloadUpdateCommand_MarksUpdateReadyOnSuccess()
+    {
+        Mock<IUpdateService> update = new();
+        update.Setup(u => u.DownloadUpdateAsync(It.IsAny<IProgress<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UpdateDownloadResult.Success);
+        (ShellViewModel shell, _, _, _, _) = CreateShellSut(update.Object);
+        using ShellViewModel disposedShell = shell;
+
+        await shell.DownloadUpdateCommand.ExecuteAsync(null);
+
+        Assert.True(shell.IsUpdateReadyToInstall);
+        Assert.False(shell.IsUpdateAvailable);
+        Assert.True(shell.RestartAndApplyUpdateCommand.CanExecute(null));
     }
 
     [Fact]

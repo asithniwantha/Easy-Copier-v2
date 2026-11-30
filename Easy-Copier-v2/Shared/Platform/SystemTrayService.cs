@@ -30,6 +30,9 @@ public sealed class SystemTrayService : ISystemTrayService
     /// <inheritdoc />
     public bool IsTrayIconVisible { get; private set; }
 
+    /// <inheritdoc />
+    public event EventHandler? ExitRequested;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SystemTrayService"/> class.
     /// </summary>
@@ -283,6 +286,13 @@ public sealed class SystemTrayService : ISystemTrayService
             case MENU_EXIT_ID:
                 _ = _dispatcherService.TryEnqueue(() =>
                 {
+                    if (_transferActivityMonitor.HasActiveTransfers)
+                    {
+                        RestoreMainWindow();
+                        ExitRequested?.Invoke(this, EventArgs.Empty);
+                        return;
+                    }
+
                     RemoveTrayIcon();
                     App.Current.DisposeServices();
                     Application.Current.Exit();

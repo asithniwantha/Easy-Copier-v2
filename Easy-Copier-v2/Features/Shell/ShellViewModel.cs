@@ -400,41 +400,70 @@ public sealed partial class ShellViewModel
     [RelayCommand]
     private async Task DownloadUpdateAsync()
     {
-        try
+        _ = await DownloadUpdateCoreAsync("Downloading update...");
+    }
+
+    /// <summary>Restarts the application to apply a downloaded update package.</summary>
+    [RelayCommand(CanExecute = nameof(CanRestartAndApplyUpdate))]
+    private void RestartAndApplyUpdate()
+    {
+        if (!CanRestartAndApplyUpdate())
+        {
+            return;
+        }
+
+        _updateService.RestartAndApplyUpdate();
+    }
+
+    // Restarting would kill running copies, so the update waits until the queue is idle.
+    private bool CanRestartAndApplyUpdate() => !TransferQueueViewModel.IsTransferring;
+
+    private async Task<bool> DownloadUpdateCoreAsync(string startMessage)
+    {
+        PostToUi(() =>
         {
             IsUpdateAvailable = true;
-            UpdateMessage = "Downloading update...";
+            UpdateMessage = startMessage;
+        });
 
-            await _updateService.DownloadUpdateAsync().ConfigureAwait(false);
+        Progress<int> progress = new(percent => PostToUi(() => UpdateMessage = $"{startMessage.TrimEnd('.')} ({percent}%)"));
 
-            _ = _dispatcherService.TryEnqueue(() =>
+        try
+        {
+            UpdateDownloadResult? result = await _updateService.DownloadUpdateAsync(progress).ConfigureAwait(false);
+            if (result is { Succeeded: true })
             {
-                if (!IsDisposed)
+                PostToUi(() =>
                 {
                     IsUpdateAvailable = false;
                     IsUpdateReadyToInstall = true;
                     UpdateMessage = "Update ready to install. Restart to apply.";
-                }
-            });
+                    RestartAndApplyUpdateCommand.NotifyCanExecuteChanged();
+                });
+                return true;
+            }
+
+            string failure = result?.ErrorMessage ?? "Failed to download update.";
+            PostToUi(() => UpdateMessage = failure);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception or ChecksumFailedException or NotInstalledException)
         {
-            _logger.LogWarning(ex, "Error downloading application update manually.");
-            _ = _dispatcherService.TryEnqueue(() =>
-            {
-                if (!IsDisposed)
-                {
-                    UpdateMessage = "Failed to download update.";
-                }
-            });
+            _logger.LogWarning(ex, "Error downloading application update.");
+            PostToUi(() => UpdateMessage = "Failed to download update.");
         }
+
+        return false;
     }
 
-    /// <summary>Restarts the application to apply a downloaded update package.</summary>
-    [RelayCommand]
-    private void RestartAndApplyUpdate()
+    private void PostToUi(Action action)
     {
-        _updateService.RestartAndApplyUpdate();
+        _ = _dispatcherService.TryEnqueue(() =>
+        {
+            if (!IsDisposed)
+            {
+                action();
+            }
+        });
     }
 
     private void OnSelectionCoordinatorChanged(object? sender, EventArgs e)
@@ -463,6 +492,9 @@ public sealed partial class ShellViewModel
         {
             case nameof(TransferQueueViewModel.SelectedDrive):
                 CopySelectedGamesCommand.NotifyCanExecuteChanged();
+                break;
+            case nameof(TransferQueueViewModel.IsTransferring):
+                RestartAndApplyUpdateCommand.NotifyCanExecuteChanged();
                 break;
             case nameof(TransferQueueViewModel.StatusMessage) when !string.IsNullOrEmpty(TransferQueueViewModel.StatusMessage):
                 StatusMessage = TransferQueueViewModel.StatusMessage;
@@ -512,26 +544,7 @@ public sealed partial class ShellViewModel
             AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
             if (settings.AutoDownloadUpdates)
             {
-                _ = _dispatcherService.TryEnqueue(() =>
-                {
-                    if (!IsDisposed)
-                    {
-                        IsUpdateAvailable = true;
-                        UpdateMessage = "Downloading update in background...";
-                    }
-                });
-
-                await _updateService.DownloadUpdateAsync().ConfigureAwait(false);
-
-                _ = _dispatcherService.TryEnqueue(() =>
-                {
-                    if (!IsDisposed)
-                    {
-                        IsUpdateAvailable = false;
-                        IsUpdateReadyToInstall = true;
-                        UpdateMessage = "Update ready to install. Restart to apply.";
-                    }
-                });
+                _ = await DownloadUpdateCoreAsync("Downloading update in background...");
             }
             else
             {

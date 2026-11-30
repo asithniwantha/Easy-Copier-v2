@@ -14,5 +14,10 @@ public interface ISystemTrayService : IDisposable
     void MinimizeToTray();
     void RestoreMainWindow();
     bool IsTrayIconVisible { get; }
+
+    /// <summary>
+    /// Occurs when the user chooses Exit from the tray menu while transfers are active, so the shell can confirm first.
+    /// </summary>
+    event EventHandler? ExitRequested;
 }
 

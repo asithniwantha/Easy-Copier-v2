@@ -78,12 +78,12 @@ public sealed partial class UpdateService : IUpdateService
     }
 
     /// <inheritdoc />
-    public async Task DownloadUpdateAsync()
+    public async Task<UpdateDownloadResult> DownloadUpdateAsync(IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
         if (_updateManager is null || _updateInfo is null)
         {
             LogDownloadSkipped(_logger);
-            return;
+            return UpdateDownloadResult.Failure("No update is available to download.");
         }
 
         string targetVersion = _updateInfo.TargetFullRelease.Version.ToString();
@@ -91,12 +91,22 @@ public sealed partial class UpdateService : IUpdateService
         try
         {
             LogDownloadStart(_logger, targetVersion);
-            await _updateManager.DownloadUpdatesAsync(_updateInfo);
+            await _updateManager.DownloadUpdatesAsync(
+                _updateInfo,
+                progress is null ? null : progress.Report,
+                cancelToken: cancellationToken);
             LogDownloadSuccess(_logger, targetVersion);
+            return UpdateDownloadResult.Success;
         }
-        catch (Exception ex) when (ex is NotInstalledException or ChecksumFailedException or AcquireLockFailedException or HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (ChecksumFailedException ex)
         {
             LogDownloadError(_logger, ex, targetVersion);
+            return UpdateDownloadResult.Failure("The downloaded update failed its integrity check. Please try again.");
+        }
+        catch (Exception ex) when (ex is NotInstalledException or AcquireLockFailedException or HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            LogDownloadError(_logger, ex, targetVersion);
+            return UpdateDownloadResult.Failure("Failed to download the update. Check your connection and try again.");
         }
     }
 

@@ -77,11 +77,11 @@ Branch: `fix/transfer-safety`
 
 Branch: `fix/lifecycle-guards`
 
-- [ ] **2.1 Confirm exit with active transfers**
+- [x] **2.1 Confirm exit with active transfers**
   - Files: `Features/Shell/MainWindow.xaml.cs`, `Shared/Platform` tray service
   - When `ITransferActivityMonitor.HasActiveTransfers`, prompt (Cancel transfers & exit / Keep running / Minimize to tray).
 
-- [ ] **2.2 Safe update flow**
+- [x] **2.2 Safe update flow**
   - Files: `Features/Settings/UpdateService.cs`, `IUpdateService.cs`, `Features/Shell/ShellViewModel.cs`
   - `DownloadUpdateAsync` returns a result (success/failure/message) or throws; ShellViewModel shows the real outcome.
   - Add download progress.
