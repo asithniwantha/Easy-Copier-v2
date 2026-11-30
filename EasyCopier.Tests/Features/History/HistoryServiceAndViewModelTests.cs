@@ -153,6 +153,26 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
     }
 
     [Fact]
+    public async Task CopyHistoryService_StoresCancelledItemsAsTheirOwnStatusNotAsFailures()
+    {
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+
+        DateTime now = DateTime.Now;
+        await historyService.AddRecordAsync(new CopyHistoryRecord(0, now, "StoppedGame", "E:", "USB", 0, false, 0, StatusText: "Cancelled"));
+        await historyService.AddRecordAsync(new CopyHistoryRecord(0, now, "BrokenGame", "E:", "USB", 0, false, 0, StatusText: "Failed"));
+
+        PagedResult<CopyHistoryRecord> cancelled = await historyService.GetPagedRecordsAsync(statusFilter: TransferStatus.Cancelled);
+        Assert.Equal("StoppedGame", Assert.Single(cancelled.Items).GameName);
+        Assert.True(cancelled.Items[0].IsCancelledStatus);
+        Assert.False(cancelled.Items[0].IsFailedStatus);
+
+        PagedResult<CopyHistoryRecord> failed = await historyService.GetPagedRecordsAsync(statusFilter: TransferStatus.Failed);
+        Assert.Equal("BrokenGame", Assert.Single(failed.Items).GameName);
+    }
+
+    [Fact]
     public async Task CopyHistoryService_MigratesLegacySchemaSupportsSkippedStatusAndDensityToggle()
     {
         await using (SqliteCommand legacyCreate = _anchorConnection.CreateCommand())

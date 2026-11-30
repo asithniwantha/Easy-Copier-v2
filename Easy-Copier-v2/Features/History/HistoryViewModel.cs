@@ -32,7 +32,8 @@ public enum StatusFilter
     All,
     Completed,
     Failed,
-    Skipped
+    Skipped,
+    Cancelled
 }
 
 /// <summary>
@@ -60,9 +61,10 @@ public partial class HistoryViewModel
     public const string StatusCompleted = "Completed";
     public const string StatusFailed = "Failed";
     public const string StatusSkipped = "Skipped";
+    public const string StatusCancelled = "Cancelled";
 
     private static readonly string[] DefaultDateFilterStrings = [FilterToday, FilterLast7Days, FilterThisMonth, FilterAllTime];
-    private static readonly string[] DefaultStatusFilterStrings = [StatusAll, StatusCompleted, StatusFailed, StatusSkipped];
+    private static readonly string[] DefaultStatusFilterStrings = [StatusAll, StatusCompleted, StatusFailed, StatusSkipped, StatusCancelled];
 
     [ObservableProperty]
     public partial HistoryStats SelectedFilterStats { get; set; } = new(0, 0, 0, 0, "0%");
@@ -320,6 +322,7 @@ public partial class HistoryViewModel
             StatusCompleted => StatusFilter.Completed,
             StatusFailed => StatusFilter.Failed,
             StatusSkipped => StatusFilter.Skipped,
+            StatusCancelled => StatusFilter.Cancelled,
             _ => StatusFilter.All
         };
     }
@@ -390,6 +393,7 @@ public partial class HistoryViewModel
             StatusFilter.Completed => TransferStatus.Completed,
             StatusFilter.Failed => TransferStatus.Failed,
             StatusFilter.Skipped => TransferStatus.Skipped,
+            StatusFilter.Cancelled => TransferStatus.Cancelled,
             _ => null
         };
 

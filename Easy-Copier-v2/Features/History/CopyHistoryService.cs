@@ -404,6 +404,9 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                 case TransferStatus.Skipped:
                     conditions.Add("LOWER(StatusText) = 'skipped'");
                     break;
+                case TransferStatus.Cancelled:
+                    conditions.Add("LOWER(StatusText) = 'cancelled'");
+                    break;
             }
         }
 

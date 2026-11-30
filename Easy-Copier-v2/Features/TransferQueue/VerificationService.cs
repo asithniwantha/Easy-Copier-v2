@@ -68,6 +68,45 @@ public sealed class VerificationService : IVerificationService
         }
     }
 
+    /// <inheritdoc />
+    public async Task<VerificationResult> VerifyFilesAsync(
+        string sourceRoot,
+        string destinationRoot,
+        IReadOnlyCollection<string> relativePaths,
+        CopyVerificationMode mode,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(relativePaths);
+
+        if (mode == CopyVerificationMode.None || relativePaths.Count == 0)
+        {
+            return new VerificationResult(true);
+        }
+
+        try
+        {
+            List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = new(relativePaths.Count);
+            foreach (string relPath in relativePaths)
+            {
+                string srcFile = Path.Combine(sourceRoot, relPath);
+                workList.Add((srcFile, Path.Combine(destinationRoot, relPath), relPath, new FileInfo(srcFile).Length));
+            }
+
+            return await VerifyWorkListAsync(workList, destinationRoot, mode, progress, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Verification cancelled by user for {Dest}", destinationRoot);
+            return new VerificationResult(false, "Verification was cancelled by user.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException or CryptographicException)
+        {
+            _logger.LogError(ex, "Unexpected error during verification between {Source} and {Dest}", sourceRoot, destinationRoot);
+            return new VerificationResult(false, $"Verification error: {ex.Message}");
+        }
+    }
+
     private static async Task<VerificationResult> VerifySingleFileAsync(
         string sourceFile,
         string destinationFile,
@@ -123,20 +162,26 @@ public sealed class VerificationService : IVerificationService
         }
 
         string[] sourceFiles = Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories);
-        List<string> mismatchedFiles = [];
-
-        long totalBytes = 0;
         List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = new(sourceFiles.Length);
 
         foreach (string srcFile in sourceFiles)
         {
             string relPath = Path.GetRelativePath(sourceDir, srcFile);
-            string dstFile = Path.Combine(destinationDir, relPath);
-            long size = new FileInfo(srcFile).Length;
-            totalBytes += size;
-            workList.Add((srcFile, dstFile, relPath, size));
+            workList.Add((srcFile, Path.Combine(destinationDir, relPath), relPath, new FileInfo(srcFile).Length));
         }
 
+        return await VerifyWorkListAsync(workList, destinationDir, mode, progress, cancellationToken);
+    }
+
+    private async Task<VerificationResult> VerifyWorkListAsync(
+        List<(string SrcPath, string DstPath, string RelPath, long Size)> workList,
+        string destinationDir,
+        CopyVerificationMode mode,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        List<string> mismatchedFiles = [];
+        long totalBytes = workList.Sum(w => w.Size);
         long processedBytes = 0;
 
         foreach ((string srcPath, string dstPath, string relPath, long size) in workList)
@@ -201,7 +246,7 @@ public sealed class VerificationService : IVerificationService
 
         _logger.LogInformation(
             "Successfully verified {Count} file(s) ({Bytes:N0} bytes) in {Dest}",
-            sourceFiles.Length,
+            workList.Count,
             totalBytes,
             destinationDir);
         return new VerificationResult(true);

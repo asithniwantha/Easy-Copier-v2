@@ -15,7 +15,10 @@ public enum TransferStatus
     Failed,
 
     /// <summary>The item was skipped (for example due to a destination conflict choice).</summary>
-    Skipped
+    Skipped,
+
+    /// <summary>The user cancelled the transfer before this item finished.</summary>
+    Cancelled
 }
 
 /// <summary>
@@ -70,6 +73,7 @@ public sealed record CopyHistoryRecord(
     public TransferStatus Status => StatusText.Trim().ToUpperInvariant() switch
     {
         "SKIPPED" => TransferStatus.Skipped,
+        "CANCELLED" => TransferStatus.Cancelled,
         "FAILED" => TransferStatus.Failed,
         "COMPLETED" => TransferStatus.Completed,
         _ => IsSuccess ? TransferStatus.Completed : TransferStatus.Failed
@@ -86,6 +90,9 @@ public sealed record CopyHistoryRecord(
 
     /// <summary>Gets a value indicating whether the transfer was skipped.</summary>
     public bool IsSkippedStatus => Status == TransferStatus.Skipped;
+
+    /// <summary>Gets a value indicating whether the transfer was cancelled by the user.</summary>
+    public bool IsCancelledStatus => Status == TransferStatus.Cancelled;
 }
 
 /// <summary>

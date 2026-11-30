@@ -1,0 +1,320 @@
+using EasyCopier.Features.Shell.Contracts;
+using EasyCopier.Features.TransferQueue;
+using EasyCopier.Features.TransferQueue.Models;
+using EasyCopier.Shared.Configuration;
+using EasyCopier.Shared.Messages;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+
+namespace EasyCopier.Tests.Features.TransferQueue;
+
+/// <summary>Copies with System.IO so the batch rules can be tested without the Windows Shell.</summary>
+internal sealed class FakeShellCopyEngine : IShellCopyEngine
+{
+    public Func<string, string, CancellationToken, bool>? CopyBehavior { get; set; }
+
+    public bool FailDelete { get; set; }
+
+    public List<string> CopiedNames { get; } = [];
+
+    public bool TryCopy(string sourcePath, string destFolder, string destName, IProgress<TransferProgress>? progress, long totalBytes, CancellationToken cancellationToken)
+    {
+        CopiedNames.Add(destName);
+        string destination = Path.Combine(destFolder, destName);
+
+        if (CopyBehavior is not null)
+        {
+            return CopyBehavior(sourcePath, destination, cancellationToken);
+        }
+
+        CopyAll(sourcePath, destination);
+        return true;
+    }
+
+    public bool TryDelete(string path)
+    {
+        if (FailDelete)
+        {
+            return false;
+        }
+
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, true);
+        }
+        else if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+
+        return true;
+    }
+
+    public static void CopyAll(string source, string destination)
+    {
+        if (File.Exists(source))
+        {
+            File.Copy(source, destination, true);
+            return;
+        }
+
+        _ = Directory.CreateDirectory(destination);
+        foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, true);
+        }
+    }
+}
+
+internal sealed class CallbackProgress<T>(Action<T> callback) : IProgress<T>
+{
+    public void Report(T value) => callback(value);
+}
+
+public sealed class TransferBatchProcessorTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ec-batch-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeShellCopyEngine _engine = new();
+
+    public TransferBatchProcessorTests()
+    {
+        _ = Directory.CreateDirectory(_root);
+        _ = Directory.CreateDirectory(DestRoot);
+    }
+
+    private string DestRoot => Path.Combine(_root, "dest");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, true);
+        }
+    }
+
+    private TransferBatchProcessor CreateProcessor(CopyVerificationMode mode = CopyVerificationMode.QuickSizeAndCount)
+    {
+        Mock<ISettingsService> settings = new();
+        settings.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings { VerificationMode = mode });
+        return new TransferBatchProcessor(
+            NullLogger<TransferBatchProcessor>.Instance,
+            settings.Object,
+            new VerificationService(NullLogger<VerificationService>.Instance),
+            _engine);
+    }
+
+    private string CreateSource(string name, params (string Relative, string Content)[] files)
+    {
+        string folder = Path.Combine(_root, "src", name);
+        _ = Directory.CreateDirectory(folder);
+        foreach ((string relative, string content) in files)
+        {
+            string path = Path.Combine(folder, relative);
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+
+        return folder;
+    }
+
+    private static TransferItem Item(string name, string folder, CopyAction action = CopyAction.Default, long bytes = 100)
+        => new(new GameEntry(name, folder, bytes, null, DateTime.UtcNow, false), action);
+
+    private TransferRequest Request(params TransferItem[] items)
+        => new(items, TransferQueueTestFactory.CreateDrive(), DestRoot);
+
+    [Fact]
+    public void Replace_SwapsInTheNewCopyAndLeavesNoTemporaryFolder()
+    {
+        string source = CreateSource("Game", ("new.txt", "new"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "old.txt"), "old");
+
+        TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Replace)), null, CancellationToken.None);
+
+        Assert.True(outcome.Success);
+        Assert.Equal("Completed", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "new.txt")));
+        Assert.False(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.False(Directory.Exists(dest + ".ec-tmp"));
+    }
+
+    [Fact]
+    public void Replace_WhenTheCopyFails_KeepsTheOriginalDestination()
+    {
+        string source = CreateSource("Game", ("new.txt", "new"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "old.txt"), "old");
+        _engine.CopyBehavior = (_, target, _) =>
+        {
+            _ = Directory.CreateDirectory(target);
+            return false;
+        };
+
+        TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Replace)), null, CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Equal("Failed", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.False(Directory.Exists(dest + ".ec-tmp"));
+    }
+
+    [Fact]
+    public void Replace_WhenCancelled_KeepsTheOriginalAndReportsCancelled()
+    {
+        string source = CreateSource("Game", ("new.txt", "new"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "old.txt"), "old");
+        using CancellationTokenSource cts = new();
+        _engine.CopyBehavior = (_, target, _) =>
+        {
+            _ = Directory.CreateDirectory(target);
+            cts.Cancel();
+            return false;
+        };
+
+        TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Replace)), null, cts.Token);
+
+        Assert.True(outcome.WasCancelled);
+        Assert.False(outcome.Success);
+        Assert.Equal("Cancelled", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.False(Directory.Exists(dest + ".ec-tmp"));
+    }
+
+    [Fact]
+    public void Replace_WhenTheOldDestinationCannotBeDeleted_AbortsAndKeepsIt()
+    {
+        string source = CreateSource("Game", ("new.txt", "new"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "old.txt"), "old");
+        _engine.FailDelete = true;
+
+        TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Replace)), null, CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Equal("Failed", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.False(File.Exists(Path.Combine(dest, "new.txt")));
+        Assert.False(Directory.Exists(dest + ".ec-tmp"));
+    }
+
+    [Fact]
+    public void Merge_KeepsExistingFilesAndVerifiesOnlyTheFilesItCopied()
+    {
+        string source = CreateSource("Game", ("a.txt", "source version"), ("b.txt", "only in source"), (Path.Combine("sub", "c.txt"), "nested"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "a.txt"), "different pre-existing content");
+
+        TransferOutcome outcome = CreateProcessor(CopyVerificationMode.FastXxHash64)
+            .Process(Request(Item("Game", source, CopyAction.Merge)), null, CancellationToken.None);
+
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Equal("different pre-existing content", File.ReadAllText(Path.Combine(dest, "a.txt")));
+        Assert.Equal("only in source", File.ReadAllText(Path.Combine(dest, "b.txt")));
+        Assert.Equal("nested", File.ReadAllText(Path.Combine(dest, "sub", "c.txt")));
+    }
+
+    [Fact]
+    public void Merge_WhenCancelled_RollsBackWhatItCopiedAndKeepsPreExistingFiles()
+    {
+        string source = CreateSource("Game", ("big.bin", string.Empty), ("other.bin", string.Empty));
+        File.WriteAllBytes(Path.Combine(source, "big.bin"), new byte[4 * 1024 * 1024]);
+        File.WriteAllBytes(Path.Combine(source, "other.bin"), new byte[4 * 1024 * 1024]);
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "keep.txt"), "keep");
+        using CancellationTokenSource cts = new();
+        CallbackProgress<TransferProgress> progress = new(_ => cts.Cancel());
+
+        TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Merge)), progress, cts.Token);
+
+        Assert.True(outcome.WasCancelled);
+        Assert.Equal("Cancelled", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.Equal(["keep.txt"], Directory.GetFiles(dest).Select(f => Path.GetFileName(f)!).ToArray());
+    }
+
+    [Fact]
+    public void UnexpectedExceptionInOneItem_FailsOnlyThatItemAndKeepsEarlierResults()
+    {
+        string first = CreateSource("First", ("f.txt", "1"));
+        string second = CreateSource("Second", ("s.txt", "2"));
+        string third = CreateSource("Third", ("t.txt", "3"));
+        _engine.CopyBehavior = (src, target, _) =>
+        {
+            if (src == second)
+            {
+                throw new NotSupportedException("boom");
+            }
+
+            FakeShellCopyEngine.CopyAll(src, target);
+            return true;
+        };
+
+        TransferOutcome outcome = CreateProcessor().Process(
+            Request(Item("First", first), Item("Second", second), Item("Third", third)),
+            null,
+            CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Equal(["Completed", "Failed", "Completed"], outcome.ItemResults!.Select(r => r.StatusText).ToArray());
+        Assert.Contains("boom", outcome.ItemResults![1].ErrorLog, StringComparison.Ordinal);
+        Assert.Equal(2, outcome.FilesTransferred);
+    }
+
+    [Fact]
+    public void CancelMidBatch_KeepsCompletedItemsDeletesPartialOutputAndMarksTheRestCancelled()
+    {
+        string first = CreateSource("First", ("f.txt", "1"));
+        string second = CreateSource("Second", ("s.txt", "2"));
+        string third = CreateSource("Third", ("t.txt", "3"));
+        using CancellationTokenSource cts = new();
+        _engine.CopyBehavior = (src, target, ct) =>
+        {
+            if (src == second)
+            {
+                _ = Directory.CreateDirectory(target);
+                File.WriteAllText(Path.Combine(target, "partial.tmp"), "half");
+                cts.Cancel();
+                return false;
+            }
+
+            FakeShellCopyEngine.CopyAll(src, target);
+            return true;
+        };
+
+        TransferOutcome outcome = CreateProcessor().Process(
+            Request(Item("First", first), Item("Second", second), Item("Third", third)),
+            null,
+            cts.Token);
+
+        Assert.True(outcome.WasCancelled);
+        Assert.False(outcome.Success);
+        Assert.Equal(["Completed", "Cancelled", "Cancelled"], outcome.ItemResults!.Select(r => r.StatusText).ToArray());
+        Assert.All(outcome.ItemResults!.Skip(1), r => Assert.False(r.IsSuccess));
+        Assert.True(Directory.Exists(Path.Combine(DestRoot, "First")));
+        Assert.False(Directory.Exists(Path.Combine(DestRoot, "Second")));
+        Assert.False(Directory.Exists(Path.Combine(DestRoot, "Third")));
+        Assert.Equal(2, _engine.CopiedNames.Count);
+    }
+
+    [Fact]
+    public void SkipAction_ReportsSkippedWithoutCopying()
+    {
+        string source = CreateSource("Game", ("a.txt", "a"));
+
+        TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Skip)), null, CancellationToken.None);
+
+        Assert.True(outcome.Success);
+        Assert.Equal("Skipped", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.Empty(_engine.CopiedNames);
+    }
+}

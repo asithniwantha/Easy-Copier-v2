@@ -74,7 +74,7 @@ public class HistoryAnalysisService : IHistoryAnalysisService
         for (DateTime day = start; day <= today; day = day.AddDays(1))
         {
             List<CopyHistoryRecord> dayRecords = inRange.Where(r => r.Timestamp.Date == day).ToList();
-            days.Add((day.ToString("MMM d", CultureInfo.CurrentCulture), dayRecords.Count, dayRecords.Count(r => !r.IsSuccess), dayRecords.Sum(r => r.BytesTransferred)));
+            days.Add((day.ToString("MMM d", CultureInfo.CurrentCulture), dayRecords.Count, dayRecords.Count(r => r.IsFailedStatus), dayRecords.Sum(r => r.BytesTransferred)));
         }
 
         List<(string Label, int Total, int Failed, long Bytes)> weeks = [];
@@ -82,7 +82,7 @@ public class HistoryAnalysisService : IHistoryAnalysisService
         {
             DateTime weekEnd = weekStart.AddDays(7);
             List<CopyHistoryRecord> weekRecords = inRange.Where(r => r.Timestamp.Date >= weekStart && r.Timestamp.Date < weekEnd).ToList();
-            weeks.Add(($"Wk of {weekStart:MMM d}", weekRecords.Count, weekRecords.Count(r => !r.IsSuccess), weekRecords.Sum(r => r.BytesTransferred)));
+            weeks.Add(($"Wk of {weekStart:MMM d}", weekRecords.Count, weekRecords.Count(r => r.IsFailedStatus), weekRecords.Sum(r => r.BytesTransferred)));
         }
 
         List<TopCopiedItem> top = inRange
@@ -93,7 +93,7 @@ public class HistoryAnalysisService : IHistoryAnalysisService
             .Take(topCount)
             .ToList();
 
-        double failureRate = inRange.Count == 0 ? 0 : (double)inRange.Count(r => !r.IsSuccess) / inRange.Count * 100;
+        double failureRate = inRange.Count == 0 ? 0 : (double)inRange.Count(r => r.IsFailedStatus) / inRange.Count * 100;
         return new DashboardStats(ToPeriods(days), ToPeriods(weeks), top, failureRate);
     }
 

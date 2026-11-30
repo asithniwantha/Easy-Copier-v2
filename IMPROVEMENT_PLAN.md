@@ -28,12 +28,12 @@ Suggested prompt per step: *"Implement Step X.Y from IMPROVEMENT_PLAN.md."*
 
 Branch: `fix/transfer-safety`
 
-- [ ] **1.1 Test harness for the transfer pipeline**
+- [x] **1.1 Test harness for the transfer pipeline**
   - Files: `EasyCopier.Tests/Features/TransferQueue/`
   - Add a fake `IFileTransferService` and tests for `TransferQueueService` state transitions (Queued → InProgress → Completed/Failed/Cancelled).
   - Done when: tests exist that currently expose the Cancel/Retry races below.
 
-- [ ] **1.2 Fix Cancel/Retry state machine**
+- [x] **1.2 Fix Cancel/Retry state machine**
   - Files: `Features/TransferQueue/Models/TransferQueueItem.cs`, `Features/TransferQueue/TransferQueueService.cs`
   - Guard state with a lock; make `CancellationToken`/CTS creation thread-safe.
   - `Cancel()` on an in-progress item must request cancellation and let the worker set the final status (no overwrite by `Completed`/`Failed`).
@@ -43,26 +43,26 @@ Branch: `fix/transfer-safety`
   - Keep reserved bytes until the copy has actually stopped.
   - Done when: tests from 1.1 pass.
 
-- [ ] **1.3 Make queue workers resilient**
+- [x] **1.3 Make queue workers resilient**
   - Files: `TransferQueueService.ProcessItemAsync` / `ProcessDriveQueueAsync`, `WindowsShellTransferService.TransferGamesAsync`
   - Catch all non-fatal exceptions per item, mark the item `Failed` with the message, continue the loop.
   - Preserve `itemResults` of already-copied items when a later item throws.
   - Done when: a test where one item throws an unexpected exception still processes the next item and records history for completed ones.
 
-- [ ] **1.4 Record cancellation correctly**
+- [x] **1.4 Record cancellation correctly**
   - Add a `Cancelled` outcome to transfer results; do not log it as a failure.
   - Delete partial destination output on cancel.
   - Publish completion event and history record for cancelled items (including ones skipped before start).
   - Call `CoUninitialize` on the STA thread.
   - Done when: history shows "Cancelled" rows and no partial folders remain.
 
-- [ ] **1.5 Make Replace non-destructive**
+- [x] **1.5 Make Replace non-destructive**
   - Files: `WindowsShellTransferService` (`DeleteItemWithFileOperation`, `CopyItemWithFileOperation`)
   - Copy to a temporary name (`<name>.ec-tmp`), verify, then delete the old item and rename. If the swap fails, keep the old data.
   - If a delete fails, abort that item instead of copying over it.
   - Done when: cancelling or failing a Replace leaves the original destination intact (test with a fake file-operation layer where feasible).
 
-- [ ] **1.6 Fix Merge + verification**
+- [x] **1.6 Fix Merge + verification**
   - Merge honors cancellation and reports progress.
   - Verification covers only files actually copied (skipped pre-existing files are excluded).
   - Done when: merging into a folder containing different pre-existing files no longer reports verification failure.

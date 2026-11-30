@@ -106,6 +106,8 @@
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\TransferQueueService.cs" Link="Linked\Features\TransferQueue\TransferQueueService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\TransferQueueViewModel.cs" Link="Linked\Features\TransferQueue\TransferQueueViewModel.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\VerificationService.cs" Link="Linked\Features\TransferQueue\VerificationService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IShellCopyEngine.cs" Link="Linked\Features\TransferQueue\IShellCopyEngine.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\TransferBatchProcessor.cs" Link="Linked\Features\TransferQueue\TransferBatchProcessor.cs" />
     <Compile Include="..\Easy-Copier-v2\Shared\Configuration\*.cs" Link="Linked\Shared\Configuration\%(Filename)%(Extension)" />
     <Compile Include="..\Easy-Copier-v2\Shared\Messages\*.cs" Link="Linked\Shared\Messages\%(Filename)%(Extension)" />
     <Compile Include="..\Easy-Copier-v2\Shared\Models\*.cs" Link="Linked\Shared\Models\%(Filename)%(Extension)" />
@@ -134,7 +136,6 @@
     <Folder Include="Features\Settings\" />
     <Folder Include="Features\Shell\" />
     <Folder Include="Features\SmartAdder\" />
-    <Folder Include="Features\TransferQueue\" />
     <Folder Include="Shared\Configuration\" />
     <Folder Include="Shared\Messages\" />
     <Folder Include="Shared\Persistence\" />

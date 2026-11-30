@@ -312,7 +312,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
                 Timestamp: outcome?.CompletedAt ?? DateTime.Now)).ToList();
 
         int successCount = descriptors.Count(d => d.IsSuccess && !string.Equals(d.StatusText, "Skipped", StringComparison.OrdinalIgnoreCase));
-        int failureCount = descriptors.Count(d => !d.IsSuccess);
+        int failureCount = descriptors.Count(d => !d.IsSuccess && !string.Equals(d.StatusText, "Cancelled", StringComparison.OrdinalIgnoreCase));
         long bytesTransferred = outcome?.BytesTransferred ?? descriptors.Sum(d => d.BytesTransferred);
 
         _messenger.Send(new TransferBatchCompletedMessage(
