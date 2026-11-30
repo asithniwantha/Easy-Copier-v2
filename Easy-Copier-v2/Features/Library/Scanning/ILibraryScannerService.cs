@@ -11,10 +11,12 @@ public interface ILibraryScannerService
 {
     /// <summary>
     /// Asynchronously scans game, app, and film/TV source directories.
+    /// <paramref name="onEntryScanned"/> is invoked as each item is found, potentially from several threads at once.
     /// </summary>
     Task<(IReadOnlyList<GameEntry> Games, IReadOnlyList<GameEntry> Apps, IReadOnlyList<GameEntry> TvAndFilms)> ScanCoreLibrariesAsync(
         AppSettings settings,
         IProgress<string>? progress = null,
+        Action<GameEntry>? onEntryScanned = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -110,6 +110,60 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
     }
 
     [Fact]
+    public async Task LibraryCatalog_ScanLibrary_ShowsEntriesBeforeScanCompletes()
+    {
+        AppSettings settings = new() { GameSourceFolders = [_tempRoot] };
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(settings);
+        settingsMock.Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>())).Returns(Task.CompletedTask);
+
+        GameEntry first = new("Alpha", Path.Combine(_tempRoot, "Alpha"), 10, null, DateTime.UtcNow, false, LibraryCategory.Game);
+        GameEntry second = new("Beta", Path.Combine(_tempRoot, "Beta"), 20, null, DateTime.UtcNow, false, LibraryCategory.Game);
+        TaskCompletionSource releaseScan = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock
+            .Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<Action<GameEntry>?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (AppSettings _, IProgress<string>? _, Action<GameEntry>? onEntry, CancellationToken _) =>
+            {
+                onEntry?.Invoke(first);
+                onEntry?.Invoke(second);
+                await releaseScan.Task;
+                return (
+                    Games: (IReadOnlyList<GameEntry>)[first, second],
+                    Apps: (IReadOnlyList<GameEntry>)[],
+                    TvAndFilms: (IReadOnlyList<GameEntry>)[]);
+            });
+
+        using LibraryCatalogService catalog = new(
+            settingsMock.Object,
+            scannerMock.Object,
+            new LibraryCacheService(NullLogger<LibraryCacheService>.Instance, Path.Combine(_tempRoot, "stream-cache.json")),
+            new LibraryFilterService(),
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<LibraryCatalogService>.Instance);
+
+        Task scanTask = catalog.ScanLibraryAsync();
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (catalog.Games.Count < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.Equal(2, catalog.Games.Count);
+        Assert.True(catalog.IsScanning);
+        Assert.False(scanTask.IsCompleted);
+
+        releaseScan.SetResult();
+        await scanTask;
+
+        Assert.Equal(2, catalog.Games.Count);
+        Assert.False(catalog.IsScanning);
+    }
+
+    [Fact]
     public async Task DuplicateManagerViewModel_GroupsAndRecyclesSelectedDuplicates()
     {
         DuplicateGroup group = new("SharedGame",

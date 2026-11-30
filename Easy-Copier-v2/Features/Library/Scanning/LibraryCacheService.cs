@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security;
 using System.Text.Json;
 using EasyCopier.Features.Library.Models;
@@ -14,6 +15,7 @@ public class LibraryCacheService : ILibraryCacheService
 {
     private const string CacheFileName = "library_cache.json";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly int MaxFingerprintParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6);
 
     private readonly ILogger<LibraryCacheService> _logger;
     private readonly string? _customCacheFilePath;
@@ -207,52 +209,62 @@ public class LibraryCacheService : ILibraryCacheService
                 }
             }
 
-            List<string> changedItems = [];
+            ConcurrentQueue<string> changedQueue = new();
             List<GameEntry> allCachedItems = [.. cache.Games, .. cache.Apps, .. cache.TvAndFilms ?? []];
 
-            foreach (GameEntry item in allCachedItems)
+            ParallelOptions validationOptions = new()
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
+                MaxDegreeOfParallelism = MaxFingerprintParallelism,
+                CancellationToken = cancellationToken
+            };
 
-                string normalizedPath = NormalizePath(item.FolderPath);
-
-                if (!cache.ItemFingerprints.TryGetValue(normalizedPath, out ItemFingerprint? cachedFingerprint))
+            try
+            {
+                await Parallel.ForEachAsync(allCachedItems, validationOptions, async (item, ct) =>
                 {
-                    _logger.LogDebug("Item missing fingerprint: {Path}", item.FolderPath);
-                    changedItems.Add(normalizedPath);
-                    continue;
-                }
+                    string normalizedPath = NormalizePath(item.FolderPath);
 
-                if (!Directory.Exists(item.FolderPath) && !File.Exists(item.FolderPath))
-                {
-                    _logger.LogDebug("Item removed: {Path}", item.FolderPath);
-                    changedItems.Add(normalizedPath);
-                    continue;
-                }
-
-                try
-                {
-                    ItemFingerprint currentFingerprint = await ComputeItemFingerprintAsync(item.FolderPath, cancellationToken).ConfigureAwait(false);
-                    if (!FingerprintsMatch(cachedFingerprint, currentFingerprint))
+                    if (!cache.ItemFingerprints.TryGetValue(normalizedPath, out ItemFingerprint? cachedFingerprint))
                     {
-                        _logger.LogDebug("Item changed: {Path}", item.FolderPath);
-                        changedItems.Add(normalizedPath);
+                        _logger.LogDebug("Item missing fingerprint: {Path}", item.FolderPath);
+                        changedQueue.Enqueue(normalizedPath);
+                        return;
                     }
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    _logger.LogDebug("Item inaccessible (treating as changed): {Path}", item.FolderPath);
-                    changedItems.Add(normalizedPath);
-                }
-                catch (Exception ex) when (ex is IOException or ArgumentException or SecurityException)
-                {
-                    _logger.LogWarning(ex, "Error validating item (treating as changed): {Path}", item.FolderPath);
-                    changedItems.Add(normalizedPath);
-                }
+
+                    if (!Directory.Exists(item.FolderPath) && !File.Exists(item.FolderPath))
+                    {
+                        _logger.LogDebug("Item removed: {Path}", item.FolderPath);
+                        changedQueue.Enqueue(normalizedPath);
+                        return;
+                    }
+
+                    try
+                    {
+                        ItemFingerprint currentFingerprint = await ComputeItemFingerprintAsync(item.FolderPath, ct).ConfigureAwait(false);
+                        if (!FingerprintsMatch(cachedFingerprint, currentFingerprint))
+                        {
+                            _logger.LogDebug("Item changed: {Path}", item.FolderPath);
+                            changedQueue.Enqueue(normalizedPath);
+                        }
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        _logger.LogDebug("Item inaccessible (treating as changed): {Path}", item.FolderPath);
+                        changedQueue.Enqueue(normalizedPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or ArgumentException or SecurityException)
+                    {
+                        _logger.LogWarning(ex, "Error validating item (treating as changed): {Path}", item.FolderPath);
+                        changedQueue.Enqueue(normalizedPath);
+                    }
+                }).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Cancellation is reported below.
+            }
+
+            List<string> changedItems = [.. changedQueue];
 
             HashSet<string> currentTopLevelItems = new(StringComparer.OrdinalIgnoreCase);
             foreach (string sourceFolder in allSourceFolders)
@@ -332,21 +344,32 @@ public class LibraryCacheService : ILibraryCacheService
             Dictionary<string, ItemFingerprint> fingerprints = new(StringComparer.OrdinalIgnoreCase);
             List<GameEntry> entriesList = allEntries.ToList();
             string? warningMessage = null;
+            object resultLock = new();
 
-            foreach (GameEntry entry in entriesList)
-            {
-                try
+            await Parallel.ForEachAsync(
+                entriesList,
+                new ParallelOptions { MaxDegreeOfParallelism = MaxFingerprintParallelism },
+                async (entry, ct) =>
                 {
-                    ItemFingerprint fingerprint = await ComputeItemFingerprintAsync(entry.FolderPath).ConfigureAwait(false);
-                    string normalizedPath = NormalizePath(entry.FolderPath);
-                    fingerprints[normalizedPath] = fingerprint;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
-                {
-                    warningMessage = $"Warning: Could not compute fingerprint for {entry.Name}: {ex.Message}";
-                    _logger.LogWarning(ex, "Could not compute fingerprint for {Name}", entry.Name);
-                }
-            }
+                    try
+                    {
+                        ItemFingerprint fingerprint = await ComputeItemFingerprintAsync(entry.FolderPath, ct).ConfigureAwait(false);
+                        string normalizedPath = NormalizePath(entry.FolderPath);
+                        lock (resultLock)
+                        {
+                            fingerprints[normalizedPath] = fingerprint;
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+                    {
+                        lock (resultLock)
+                        {
+                            warningMessage = $"Warning: Could not compute fingerprint for {entry.Name}: {ex.Message}";
+                        }
+
+                        _logger.LogWarning(ex, "Could not compute fingerprint for {Name}", entry.Name);
+                    }
+                }).ConfigureAwait(false);
 
             List<GameEntry> games = entriesList.Where(e => e.Category == LibraryCategory.Game).ToList();
             List<GameEntry> apps = entriesList.Where(e => e.Category == LibraryCategory.App).ToList();

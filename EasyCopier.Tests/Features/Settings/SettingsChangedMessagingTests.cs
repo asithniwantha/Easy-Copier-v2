@@ -75,8 +75,8 @@ public sealed class SettingsChangedMessagingTests : IDisposable
         TaskCompletionSource<AppSettings> catalogScannedWithSettings = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock<ILibraryScannerService> scannerMock = new();
         scannerMock
-            .Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((AppSettings s, IProgress<string>? _, CancellationToken _) =>
+            .Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<Action<GameEntry>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((AppSettings s, IProgress<string>? _, Action<GameEntry>? _, CancellationToken _) =>
             {
                 catalogScannedWithSettings.TrySetResult(s);
                 return (

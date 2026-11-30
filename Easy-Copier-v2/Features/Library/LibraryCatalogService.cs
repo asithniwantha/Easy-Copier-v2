@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Security;
 using System.Text.Json;
@@ -22,6 +23,9 @@ namespace EasyCopier.Features.Library;
 public sealed partial class LibraryCatalogService
     : ObservableRecipient, ILibraryCatalogService, IRecipient<SettingsChangedMessage>
 {
+    private const long ProgressThrottleMilliseconds = 100;
+    private const int StreamFlushIntervalMilliseconds = 250;
+
     private readonly ISettingsService _settingsService;
     private readonly ILibraryScannerService _libraryScannerService;
     private readonly ILibraryCacheService _libraryCacheService;
@@ -247,16 +251,38 @@ public sealed partial class LibraryCatalogService
                 return;
             }
 
+            long lastProgressTicks = 0;
             Progress<string> progress = new(message =>
             {
+                // Scanning reports per item from several threads; coalesce to avoid flooding the UI dispatcher.
+                long now = Environment.TickCount64;
+                long previous = Interlocked.Read(ref lastProgressTicks);
+                if (now - previous < ProgressThrottleMilliseconds
+                    || Interlocked.CompareExchange(ref lastProgressTicks, now, previous) != previous)
+                {
+                    return;
+                }
+
                 _ = _dispatcherService.TryEnqueue(() => StatusMessage = message);
             });
 
+            ScanStream stream = new();
+
             (IReadOnlyList<GameEntry> games, IReadOnlyList<GameEntry> apps, IReadOnlyList<GameEntry> tvAndFilms) =
-                await _libraryScannerService.ScanCoreLibrariesAsync(settings, progress, token).ConfigureAwait(false);
+                await _libraryScannerService.ScanCoreLibrariesAsync(
+                    settings,
+                    progress,
+                    entry => QueueScannedEntry(stream, entry, token),
+                    token).ConfigureAwait(false);
+
+            // A newer scan owns the lists now; publishing this scan's results would overwrite them.
+            token.ThrowIfCancellationRequested();
 
             _ = _dispatcherService.TryEnqueue(() =>
             {
+                stream.IsCompleted = true;
+                stream.Pending.Clear();
+
                 _allGames.Clear();
                 _allGames.AddRange(games);
                 _allApps.Clear();
@@ -368,6 +394,98 @@ public sealed partial class LibraryCatalogService
         => settings.GameSourceFolders.Count > 0
            || settings.AppSourceFolders.Count > 0
            || (settings.TvAndFilmSourceFolders?.Count ?? 0) > 0;
+
+    private void QueueScannedEntry(ScanStream stream, GameEntry entry, CancellationToken token)
+    {
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        stream.Pending.Enqueue(entry);
+        if (!stream.TryScheduleFlush())
+        {
+            return;
+        }
+
+        // Batch entries found within a short window into a single UI update.
+        _ = Task.Delay(StreamFlushIntervalMilliseconds, CancellationToken.None).ContinueWith(
+            completedDelay =>
+            {
+                stream.ResetFlush();
+                _ = _dispatcherService.TryEnqueue(() => FlushScannedEntries(stream, token));
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void FlushScannedEntries(ScanStream stream, CancellationToken token)
+    {
+        if (stream.IsCompleted || token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        bool gamesAdded = false;
+        bool appsAdded = false;
+        bool tvAndFilmsAdded = false;
+
+        while (stream.Pending.TryDequeue(out GameEntry? entry))
+        {
+            switch (entry.Category)
+            {
+                case LibraryCategory.Game:
+                    _allGames.Add(entry);
+                    gamesAdded = true;
+                    break;
+                case LibraryCategory.App:
+                    _allApps.Add(entry);
+                    appsAdded = true;
+                    break;
+                case LibraryCategory.TvAndFilm:
+                    _allTvAndFilms.Add(entry);
+                    tvAndFilmsAdded = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (gamesAdded)
+        {
+            ApplyGamesFilter();
+        }
+
+        if (appsAdded)
+        {
+            ApplyAppsFilter();
+        }
+
+        if (tvAndFilmsAdded)
+        {
+            ApplyTvAndFilmsFilter();
+        }
+    }
+
+    /// <summary>Holds entries discovered during a scan until the next batched UI update.</summary>
+    private sealed class ScanStream
+    {
+        private int _flushScheduled;
+        private int _completed;
+
+        public ConcurrentQueue<GameEntry> Pending { get; } = new();
+
+        public bool IsCompleted
+        {
+            get => Volatile.Read(ref _completed) != 0;
+            set => Volatile.Write(ref _completed, value ? 1 : 0);
+        }
+
+        public bool TryScheduleFlush() => Interlocked.CompareExchange(ref _flushScheduled, 1, 0) == 0;
+
+        public void ResetFlush() => Volatile.Write(ref _flushScheduled, 0);
+    }
 
     private void ApplyAllFilters()
     {

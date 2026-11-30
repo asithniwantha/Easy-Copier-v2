@@ -38,11 +38,24 @@ public sealed partial class MainWindow : Window
 
         NativeWindowHelper.InitializeWindow(this, 1400, 900);
         NativeWindowHelper.SetMinimumSize(this, 960, 640);
+        MaximizeWindow();
 
         _systemTrayService.Initialize(this);
         ConfigureWindowLifecycle();
 
         _ = RootFrame.Navigate(typeof(MainPage), viewModel);
+    }
+
+    private void MaximizeWindow()
+    {
+        nint hwnd = WindowNative.GetWindowHandle(this);
+        WindowId windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
+        AppWindow appWindow = AppWindow.GetFromWindowId(windowId);
+
+        if (appWindow?.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Maximize();
+        }
     }
 
     private void ConfigureWindowLifecycle()
