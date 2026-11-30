@@ -159,6 +159,9 @@ public sealed partial class TransferQueueItem(
     /// <summary>Gets a value indicating whether this item can be retried (only when failed or cancelled).</summary>
     public bool CanRetry => Status is TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled;
 
+    /// <summary>Gets the reason the run was aborted by the system (for example the drive was removed), or <see langword="null"/>.</summary>
+    public string? AbortReason { get; private set; }
+
     /// <summary>
     /// Requests cancellation. A queued item is cancelled immediately; an in-progress item stays in progress
     /// (still reserving drive space) until the running transfer stops and the worker records the final status.
@@ -191,6 +194,36 @@ public sealed partial class TransferQueueItem(
         }
 
         return cancelledBeforeStart;
+    }
+
+    /// <summary>
+    /// Stops the item because of a system condition rather than a user choice. The item ends as <see cref="TransferQueueItemStatus.Failed"/>
+    /// with <paramref name="reason"/>; a running item first has to stop, which the worker then records.
+    /// </summary>
+    /// <returns><see langword="true"/> when the item was failed immediately because it had not started.</returns>
+    public bool Abort(string reason)
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || !IsActive)
+            {
+                return false;
+            }
+
+            AbortReason = reason;
+            _cancellationTokenSource.Cancel();
+
+            if (Status == TransferQueueItemStatus.Queued)
+            {
+                Status = TransferQueueItemStatus.Failed;
+                StatusMessage = reason;
+                CompletedAt = DateTime.Now;
+                return true;
+            }
+
+            StatusMessage = $"{reason} - stopping...";
+            return false;
+        }
     }
 
     /// <summary>Atomically moves a queued item to in-progress. Returns <see langword="false"/> for stale or duplicate dequeues.</summary>
@@ -269,6 +302,7 @@ public sealed partial class TransferQueueItem(
             previous = _cancellationTokenSource;
             _cancellationTokenSource = new CancellationTokenSource();
             Status = TransferQueueItemStatus.Queued;
+            AbortReason = null;
             StatusMessage = "Waiting in queue...";
             ProgressPercentage = 0;
             SpeedText = string.Empty;

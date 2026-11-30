@@ -64,8 +64,39 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         _messenger = messenger;
 
         _batchNotificationService.BatchCompleted += OnNotificationBatchCompleted;
+        _messenger.Register<TransferQueueService, DriveConnectionChangedMessage>(this, static (recipient, message) => recipient.OnDriveConnectionChanged(message));
 
         _ = Task.Run(ProcessQueueAsync);
+    }
+
+    private void OnDriveConnectionChanged(DriveConnectionChangedMessage message)
+    {
+        if (message.IsConnected)
+        {
+            return;
+        }
+
+        string removedKey = NormalizeDriveKey(message.DriveLetter);
+        RunOnUiThread(() =>
+        {
+            List<TransferQueueItem> affected =
+            [
+                .. QueueItems.Where(i => i.IsActive && NormalizeDriveKey(i.TargetDrive.DriveLetter) == removedKey)
+            ];
+
+            foreach (TransferQueueItem item in affected)
+            {
+                string reason = $"Drive {item.TargetDrive.DriveLetter} was removed";
+                _logger.LogWarning("Drive {Drive} removed; aborting queue item {Id}", item.TargetDrive.DriveLetter, item.Id);
+
+                if (item.Abort(reason))
+                {
+                    PublishBatchCompleted(item, outcome: null, cancelled: false, failureMessage: reason);
+                    ItemCompleted?.Invoke(this, item);
+                    _batchNotificationService.EvaluateAndNotifyBatchCompletion(item.TargetDrive.DriveLetter, QueueItems);
+                }
+            }
+        });
     }
 
     private void OnNotificationBatchCompleted(object? sender, (string Title, string Message, bool IsSuccess) args)
@@ -264,7 +295,13 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         }
 
         bool succeeded = outcome?.Success == true;
-        bool cancelled = !succeeded && (cancelledByException || outcome?.WasCancelled == true || item.IsCancellationRequested);
+        string? abortReason = item.AbortReason;
+        if (!succeeded && abortReason is not null)
+        {
+            failureMessage = abortReason;
+        }
+
+        bool cancelled = !succeeded && abortReason is null && (cancelledByException || outcome?.WasCancelled == true || item.IsCancellationRequested);
 
         PublishBatchCompleted(item, outcome, cancelled, failureMessage);
 
@@ -280,7 +317,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             }
             else
             {
-                item.FinishRun(TransferQueueItemStatus.Failed, outcome?.Message ?? failureMessage ?? "Transfer failed unexpectedly");
+                item.FinishRun(TransferQueueItemStatus.Failed, abortReason ?? outcome?.Message ?? failureMessage ?? "Transfer failed unexpectedly");
             }
 
             ItemCompleted?.Invoke(this, item);
@@ -310,6 +347,14 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
                 Duration: outcome?.Duration ?? TimeSpan.Zero,
                 StatusText: fallbackStatus,
                 Timestamp: outcome?.CompletedAt ?? DateTime.Now)).ToList();
+
+        // Items stopped by the system (not the user) are failures, not cancellations.
+        if (item.AbortReason is { } abortReason)
+        {
+            descriptors = descriptors.Select(d => string.Equals(d.StatusText, "Cancelled", StringComparison.OrdinalIgnoreCase)
+                ? d with { StatusText = "Failed", ErrorLog = abortReason }
+                : d).ToList();
+        }
 
         int successCount = descriptors.Count(d => d.IsSuccess && !string.Equals(d.StatusText, "Skipped", StringComparison.OrdinalIgnoreCase));
         int failureCount = descriptors.Count(d => !d.IsSuccess && !string.Equals(d.StatusText, "Cancelled", StringComparison.OrdinalIgnoreCase));
@@ -379,6 +424,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         }
 
         _batchNotificationService.BatchCompleted -= OnNotificationBatchCompleted;
+        _messenger.UnregisterAll(this);
         _ = _channel.Writer.TryComplete();
         foreach (Channel<TransferQueueItem> driveChannel in _driveChannels.Values)
         {

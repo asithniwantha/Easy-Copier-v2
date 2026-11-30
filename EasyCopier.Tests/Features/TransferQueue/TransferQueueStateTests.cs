@@ -178,6 +178,40 @@ public sealed class TransferQueueStateTests
     }
 
     [Fact]
+    public async Task DriveRemoved_FailsItsRunningAndQueuedItemsButLeavesOtherDrivesAlone()
+    {
+        ControllableTransferService transfer = new();
+        StrongReferenceMessenger messenger = new();
+        List<EasyCopier.Shared.Messages.TransferBatchCompletedMessage> messages = [];
+        messenger.Register<TransferQueueStateTests, EasyCopier.Shared.Messages.TransferBatchCompletedMessage>(this, (_, m) => messages.Add(m));
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer, messenger);
+        RemovableDrive driveE = TransferQueueTestFactory.CreateDrive("E:");
+        RemovableDrive driveF = TransferQueueTestFactory.CreateDrive("F:");
+
+        TransferQueueItem running = service.Enqueue(TransferQueueTestFactory.CreateItems("Running"), driveE, DestinationRoot);
+        ControllableTransferService.PendingTransfer runningPending = await transfer.WaitForTransferAsync();
+        TransferQueueItem waiting = service.Enqueue(TransferQueueTestFactory.CreateItems("Waiting"), driveE, DestinationRoot);
+        TransferQueueItem other = service.Enqueue(TransferQueueTestFactory.CreateItems("Other"), driveF, DestinationRoot);
+        ControllableTransferService.PendingTransfer otherPending = await transfer.WaitForTransferAsync();
+
+        _ = messenger.Send(new EasyCopier.Shared.Messages.DriveConnectionChangedMessage("E:", false, 0, 0));
+
+        Assert.True(runningPending.Token.IsCancellationRequested);
+        Assert.Equal(TransferQueueItemStatus.Failed, waiting.Status);
+        Assert.Contains("removed", waiting.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(TransferQueueItemStatus.InProgress, running.Status);
+        Assert.False(otherPending.Token.IsCancellationRequested);
+
+        runningPending.Cancel();
+        await WaitForStatusAsync(running, TransferQueueItemStatus.Failed);
+        Assert.Contains("removed", running.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.All(messages.SelectMany(m => m.ItemResults!), r => Assert.Equal("Failed", r.StatusText));
+
+        otherPending.Succeed();
+        await WaitForStatusAsync(other, TransferQueueItemStatus.Completed);
+    }
+
+    [Fact]
     public async Task CancelBeforeStart_PublishesCancelledHistoryAndRaisesItemCompleted()
     {
         ControllableTransferService transfer = new();

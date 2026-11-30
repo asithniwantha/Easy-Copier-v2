@@ -67,7 +67,7 @@ Branch: `fix/transfer-safety`
   - Verification covers only files actually copied (skipped pre-existing files are excluded).
   - Done when: merging into a folder containing different pre-existing files no longer reports verification failure.
 
-- [ ] **1.7 Handle drive removal mid-copy**
+- [x] **1.7 Handle drive removal mid-copy**
   - Subscribe to `DriveConnectionChangedMessage` in the queue service; cancel and fail that drive's items with reason "Drive removed".
   - Done when: unplugging a drive fails its items cleanly and does not stall other drives.
 
