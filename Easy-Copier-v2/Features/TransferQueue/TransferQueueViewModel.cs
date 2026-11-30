@@ -29,6 +29,7 @@ public sealed partial class TransferQueueViewModel
     private readonly IFileSystemService _fileSystemService;
     private readonly IConflictPromptService _conflictPromptService;
     private readonly IProcessService _processService;
+    private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcherService;
     private readonly ILogger<TransferQueueViewModel> _logger;
 
@@ -101,6 +102,7 @@ public sealed partial class TransferQueueViewModel
         IFileSystemService fileSystemService,
         IConflictPromptService conflictPromptService,
         IProcessService processService,
+        IDialogService dialogService,
         IDispatcherService dispatcherService,
         IMessenger messenger,
         ILogger<TransferQueueViewModel> logger)
@@ -113,6 +115,7 @@ public sealed partial class TransferQueueViewModel
         ArgumentNullException.ThrowIfNull(fileSystemService);
         ArgumentNullException.ThrowIfNull(conflictPromptService);
         ArgumentNullException.ThrowIfNull(processService);
+        ArgumentNullException.ThrowIfNull(dialogService);
         ArgumentNullException.ThrowIfNull(dispatcherService);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -123,6 +126,7 @@ public sealed partial class TransferQueueViewModel
         _fileSystemService = fileSystemService;
         _conflictPromptService = conflictPromptService;
         _processService = processService;
+        _dialogService = dialogService;
         _dispatcherService = dispatcherService;
         _logger = logger;
 
@@ -319,13 +323,32 @@ public sealed partial class TransferQueueViewModel
         }
     }
 
-    /// <summary>Opens the Windows native format dialog for the selected drive letter.</summary>
+    /// <summary>Opens the Windows native format dialog for the selected drive after safety checks and confirmation.</summary>
     [RelayCommand]
-    private void FormatDrive()
+    private async Task FormatDriveAsync()
     {
-        if (SelectedDrive is not null)
+        if (SelectedDrive is not { } drive)
         {
-            _processService.OpenFormatDialog(SelectedDrive.DriveLetter);
+            return;
+        }
+
+        if (TransferQueue.Any(i => i.IsActive && string.Equals(i.TargetDrive.DriveLetter, drive.DriveLetter, StringComparison.OrdinalIgnoreCase)))
+        {
+            await _dialogService.ShowMessageDialogAsync(
+                "Drive in use",
+                $"Drive {drive.DriveLetter} has queued or running transfers. Cancel or finish them before formatting.");
+            return;
+        }
+
+        bool confirmed = await _dialogService.ShowConfirmationDialogAsync(
+            "Format drive?",
+            $"Formatting {drive.DriveLetter} ({drive.Brand}, {FormattingHelpers.FormatBytes(drive.TotalBytes)}) permanently erases everything on it. Windows will ask once more before it starts.",
+            "Continue",
+            "Cancel");
+
+        if (confirmed)
+        {
+            _processService.OpenFormatDialog(drive.DriveLetter);
         }
     }
 

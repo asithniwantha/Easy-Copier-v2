@@ -161,6 +161,7 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
             new FileSystemService(),
             conflictMock.Object,
             new Mock<IProcessService>().Object,
+            new Mock<IDialogService>().Object,
             CreateSyncDispatcher(),
             messenger,
             NullLogger<TransferQueueViewModel>.Instance);

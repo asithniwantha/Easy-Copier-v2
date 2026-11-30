@@ -94,6 +94,7 @@ public sealed class ShellViewModelTests
             Mock.Of<IFileSystemService>(),
             Mock.Of<IConflictPromptService>(),
             Mock.Of<IProcessService>(),
+            Mock.Of<IDialogService>(),
             dispatcher,
             messenger,
             NullLogger<TransferQueueViewModel>.Instance);

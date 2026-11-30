@@ -88,7 +88,7 @@ Branch: `fix/lifecycle-guards`
   - Block/defer `RestartAndApplyUpdate` while transfers are active.
   - Fix `ConfigureAwait(false)` followed by UI property sets (marshal via `IDispatcherService`).
 
-- [ ] **2.3 Guard Format Drive**
+- [x] **2.3 Guard Format Drive**
   - Files: `Shared/Platform/ProcessService.cs`, `TransferQueueViewModel` format command
   - Block when the drive has queued/active items; pass the owner HWND; add an extra confirmation.
 
