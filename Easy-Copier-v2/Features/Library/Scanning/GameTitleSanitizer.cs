@@ -24,8 +24,22 @@ public static partial class GameTitleSanitizer
     [GeneratedRegex(@"\b(?:digital\s+deluxe|deluxe|complete|definitive|collector'?s?|game\s+of\s+the\s+year|goty|standard|enhanced|director'?s?\s+cut|remastered|anniversary|special|day\s+one|legacy|premium|ultimate|prepare\s+to\s+die|scholar\s+of\s+the\s+first\s+sin)\s+edition\b|\bgoty\b|\bremastered\b|\bremake\b|\bdirector'?s?\s+cut\b|\bprepare\s+to\s+die\b", RegexOptions.IgnoreCase)]
     private static partial Regex EditionSuffixesRegex();
 
-    [GeneratedRegex(@"\b\((?:19|20)\d{2}\)|\b(?:19|20)\d{2}\b")]
+    // Limited to 1980-2029 so titles such as "Cyberpunk 2077" are not mistaken for release years.
+    [GeneratedRegex(@"\(\s*(?:19[89]\d|20[0-2]\d)\s*\)|\b(?:19[89]\d|20[0-2]\d)\b")]
     private static partial Regex YearRegex();
+
+    // Wikipedia-style disambiguators such as "(video game)" or "(2016 video game)".
+    [GeneratedRegex(@"\(\s*(?:(?:19|20)\d{2}\s+)?(?:[a-z]+\s+)?(?:video\s+)?game\s*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex GameQualifierRegex();
+
+    // Disambiguators that mark a page as something other than the game itself, e.g. "(franchise)" or "(film)".
+    [GeneratedRegex(@"\([^)]*\b(?:franchise|series|film|movie|novel|comics?|album|band|character|soundtrack|tv)\b[^)]*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex NonGameQualifierRegex();
+
+    // Score ceiling for titles that merely extend (or are extended by) the other title, e.g. "Doom" vs "Doom Eternal".
+    private const double ConflictingTitleScore = 0.2;
+
+    private static readonly HashSet<string> ConnectorWords = new(StringComparer.OrdinalIgnoreCase) { "THE", "A", "AN", "OF", "AND" };
 
     [GeneratedRegex(@"(?<=[a-zA-Z])[\._](?=[a-zA-Z0-9])|(?<=[a-zA-Z0-9])[\._](?=[a-zA-Z])")]
     private static partial Regex WordSeparatorRegex();
@@ -166,7 +180,7 @@ public static partial class GameTitleSanitizer
             return null;
         }
 
-        string cleaned = StripEditions(title);
+        string cleaned = StripEditions(GameQualifierRegex().Replace(title, " "));
         if (string.IsNullOrWhiteSpace(cleaned))
         {
             cleaned = title;
@@ -225,6 +239,19 @@ public static partial class GameTitleSanitizer
             return 0.0;
         }
 
+        // Two different release years means two different games (e.g. "Doom (1993)" vs "Doom (2016)").
+        int? targetYear = ExtractYear(targetTitle);
+        int? candidateYear = ExtractYear(candidateTitle);
+        if (targetYear.HasValue && candidateYear.HasValue && targetYear != candidateYear)
+        {
+            return 0.0;
+        }
+
+        if (NonGameQualifierRegex().IsMatch(candidateTitle) && !NonGameQualifierRegex().IsMatch(targetTitle))
+        {
+            return 0.0;
+        }
+
         int? targetSequel = ExtractSequelNumber(targetTitle);
         int? candidateSequel = ExtractSequelNumber(candidateTitle);
 
@@ -243,8 +270,8 @@ public static partial class GameTitleSanitizer
             return 0.0;
         }
 
-        string normTarget = NormalizeForComparison(targetTitle);
-        string normCandidate = NormalizeForComparison(candidateTitle);
+        string normTarget = NormalizeForScoring(targetTitle);
+        string normCandidate = NormalizeForScoring(candidateTitle);
 
         if (normTarget.Length == 0 || normCandidate.Length == 0)
         {
@@ -273,6 +300,21 @@ public static partial class GameTitleSanitizer
             return 0.0;
         }
 
+        // When one title is a strict superset of the other ("Half-Life" vs "Half-Life Alyx"), they are different releases.
+        // Extra words are only tolerated as a subtitle after an explicit installment number ("Witcher 3" vs "Witcher 3: Wild Hunt").
+        string[] targetSignificant = targetTokens.Where(t => !ConnectorWords.Contains(t)).ToArray();
+        string[] candidateSignificant = candidateTokens.Where(t => !ConnectorWords.Contains(t)).ToArray();
+        bool targetIsSubset = targetSignificant.All(t => candidateSignificant.Contains(t, StringComparer.OrdinalIgnoreCase));
+        bool candidateIsSubset = candidateSignificant.All(t => targetSignificant.Contains(t, StringComparer.OrdinalIgnoreCase));
+        if (targetIsSubset != candidateIsSubset)
+        {
+            int? shorterSequel = targetIsSubset ? targetSequel : candidateSequel;
+            if (shorterSequel is not >= 2)
+            {
+                return ConflictingTitleScore;
+            }
+        }
+
         int matchingTokens = targetTokens.Count(t => candidateTokens.Contains(t, StringComparer.OrdinalIgnoreCase));
         double tokenDice = 2.0 * matchingTokens / (targetTokens.Length + candidateTokens.Length);
 
@@ -290,6 +332,27 @@ public static partial class GameTitleSanitizer
         }
 
         return tokenDice;
+    }
+
+    private static int? ExtractYear(string title)
+    {
+        Match match = YearRegex().Match(title);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        string digits = new(match.Value.Where(char.IsDigit).ToArray());
+        return int.Parse(digits, CultureInfo.InvariantCulture);
+    }
+
+    // Ignores years, edition words and "(video game)" qualifiers so only the actual title words are compared.
+    private static string NormalizeForScoring(string title)
+    {
+        string stripped = YearRegex().Replace(GameQualifierRegex().Replace(title, " "), " ");
+        stripped = StripEditions(stripped);
+        string normalized = NormalizeForComparison(stripped);
+        return normalized.Length > 0 ? normalized : NormalizeForComparison(title);
     }
 
     private static string NormalizeForComparison(string input)

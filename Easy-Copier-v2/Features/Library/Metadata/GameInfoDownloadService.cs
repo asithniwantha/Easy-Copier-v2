@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Security;
 using System.Text.Json;
@@ -13,6 +14,12 @@ namespace EasyCopier.Features.Library.Metadata;
 /// </summary>
 public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, IGameMetadataDownloader, IDisposable
 {
+    private const int MinValidCoverBytes = 1500;
+    private const int MaxImageBytes = 15 * 1024 * 1024;
+    private const int MaxImageAttempts = 3;
+    private static readonly TimeSpan ImageRequestTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(5);
+
     private readonly ILogger<GameInfoDownloadService> _logger;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsClient;
@@ -143,10 +150,7 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         }
 
         string gameName = Path.GetFileName(gameFolder);
-        await DownloadCoverAsync(gameName, gameFolder, overwrite, cancellationToken).ConfigureAwait(false);
-
-        string coverPath = Path.Combine(gameFolder, "cover.jpg");
-        return File.Exists(coverPath) && new FileInfo(coverPath).Length >= 1500;
+        return await DownloadCoverAsync(gameName, gameFolder, overwrite, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ProcessGameAsync(string gameName, string gameFolder, bool overwriteExistingCovers, CancellationToken cancellationToken)
@@ -185,30 +189,42 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         }
     }
 
-    private async Task DownloadCoverAsync(string gameName, string gameFolder, bool overwriteExisting, CancellationToken cancellationToken)
+    private async Task<bool> DownloadCoverAsync(string gameName, string gameFolder, bool overwriteExisting, CancellationToken cancellationToken)
     {
         string coverPath = Path.Combine(gameFolder, "cover.jpg");
+        bool hasValidCover = false;
         if (File.Exists(coverPath))
         {
-            FileInfo fi = new(coverPath);
-            if (fi.Length >= 1500 && !overwriteExisting)
+            hasValidCover = new FileInfo(coverPath).Length >= MinValidCoverBytes;
+            if (hasValidCover && !overwriteExisting)
             {
-                return;
+                return true;
             }
 
-            try
+            // A valid cover is only replaced once a new image has been downloaded successfully.
+            if (!hasValidCover)
             {
-                File.Delete(coverPath);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogDebug(ex, "Failed to delete old/corrupted cover at {Path}", coverPath);
+                try
+                {
+                    File.Delete(coverPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogDebug(ex, "Failed to delete corrupted cover at {Path}", coverPath);
+                }
             }
         }
 
         try
         {
             IReadOnlyList<string> candidates = GameTitleSanitizer.GenerateSearchCandidates(gameName);
+
+            // Candidates are only used to search; every result is scored against the full cleaned title.
+            string scoreTitle = GameTitleSanitizer.CleanTitle(gameName);
+            if (string.IsNullOrWhiteSpace(scoreTitle))
+            {
+                scoreTitle = gameName;
+            }
 
             foreach (string candidate in candidates)
             {
@@ -217,23 +233,23 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                     break;
                 }
 
-                string? appId = await FetchSteamAppIdAsync(candidate, cancellationToken).ConfigureAwait(false);
+                string? appId = await FetchSteamAppIdAsync(candidate, cancellationToken, scoreTitle).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(appId) && await TryFetchSteamCoverAsync(appId, coverPath, cancellationToken).ConfigureAwait(false))
                 {
                     await Task.Delay(150, cancellationToken).ConfigureAwait(false);
-                    return;
+                    return true;
                 }
 
-                if (await TryFetchCheapSharkCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchGogCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchPcgwCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchWikipediaCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchOpenCriticCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchLutrisCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchGsrCoverAsync(candidate, coverPath, cancellationToken).ConfigureAwait(false))
+                if (await TryFetchCheapSharkCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
+                    || await TryFetchGogCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
+                    || await TryFetchPcgwCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
+                    || await TryFetchWikipediaCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
+                    || await TryFetchOpenCriticCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
+                    || await TryFetchLutrisCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
+                    || await TryFetchGsrCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
                 {
                     await Task.Delay(150, cancellationToken).ConfigureAwait(false);
-                    return;
+                    return true;
                 }
             }
         }
@@ -242,6 +258,9 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         {
             _logger.LogWarning(ex, "Failed to download cover for {GameName}", gameName);
         }
+
+        // Nothing new was fetched; an existing valid cover (kept during an overwrite attempt) still counts.
+        return hasValidCover;
     }
 
     private async Task<bool> DownloadImageAsync(string url, string outputPath, CancellationToken cancellationToken)
@@ -251,36 +270,144 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
             return false;
         }
 
+        // Protocol-relative URLs would otherwise be parsed as UNC paths on Windows.
+        string normalizedUrl = url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
+        if (!Uri.TryCreate(normalizedUrl, UriKind.Absolute, out Uri? uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            _logger.LogDebug("Skipping invalid image URL {Url}", url);
+            return false;
+        }
+
+        byte[]? bytes = await FetchImageBytesAsync(uri, cancellationToken).ConfigureAwait(false);
+        if (bytes == null)
+        {
+            return false;
+        }
+
+        if (!GameTitleSanitizer.IsValidImage(bytes))
+        {
+            _logger.LogDebug("Image payload from {Url} failed validation (length: {Length})", url, bytes.Length);
+            return false;
+        }
+
+        // Write to a temp file first so a failed or partial write never destroys an existing cover.
+        string tempPath = outputPath + ".tmp";
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(new Uri(url), cancellationToken).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
+            string? parentDir = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
             {
-                byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-                if (!GameTitleSanitizer.IsValidImage(bytes))
+                _ = Directory.CreateDirectory(parentDir);
+            }
+
+            await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken).ConfigureAwait(false);
+            File.Move(tempPath, outputPath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _logger.LogWarning(ex, "Failed to save image from {Url} to {Path}", url, outputPath);
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug(cleanupEx, "Failed to delete temp image {Path}", tempPath);
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Downloads image bytes with a per-request timeout, a size cap, and retries for transient failures (network errors, 408, 429, 5xx).
+    /// </summary>
+    private async Task<byte[]?> FetchImageBytesAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        for (int attempt = 1; attempt <= MaxImageAttempts; attempt++)
+        {
+            TimeSpan retryDelay = TimeSpan.FromMilliseconds(500 * Math.Pow(2, attempt - 1));
+            try
+            {
+                using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(ImageRequestTimeout);
+
+                using HttpResponseMessage response = await _httpClient
+                    .GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                    .ConfigureAwait(false);
+
+                if (response.IsSuccessStatusCode)
                 {
-                    _logger.LogDebug("Image payload from {Url} failed validation (length: {Length})", url, bytes.Length);
-                    return false;
+                    return await ReadLimitedAsync(response, uri, timeoutCts.Token).ConfigureAwait(false);
                 }
 
-                string? parentDir = Path.GetDirectoryName(outputPath);
-                if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                if (!IsTransientStatus(response.StatusCode))
                 {
-                    _ = Directory.CreateDirectory(parentDir);
+                    _logger.LogDebug("Image request to {Url} returned {StatusCode}", uri, (int)response.StatusCode);
+                    return null;
                 }
 
-                await File.WriteAllBytesAsync(outputPath, bytes, cancellationToken).ConfigureAwait(false);
-                return true;
+                if (response.Headers.RetryAfter?.Delta is TimeSpan serverDelay)
+                {
+                    retryDelay = serverDelay < MaxRetryDelay ? serverDelay : MaxRetryDelay;
+                }
+
+                _logger.LogDebug("Image request to {Url} returned transient {StatusCode} (attempt {Attempt}/{Max})", uri, (int)response.StatusCode, attempt, MaxImageAttempts);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException
+                || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                _logger.LogDebug(ex, "Image request to {Url} failed (attempt {Attempt}/{Max})", uri, attempt, MaxImageAttempts);
+            }
+
+            if (attempt < MaxImageAttempts)
+            {
+                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or UriFormatException or ArgumentException
-            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+
+        _logger.LogWarning("Image download failed after {Max} attempts: {Url}", MaxImageAttempts, uri);
+        return null;
+    }
+
+    private async Task<byte[]?> ReadLimitedAsync(HttpResponseMessage response, Uri uri, CancellationToken cancellationToken)
+    {
+        long? declaredLength = response.Content.Headers.ContentLength;
+        if (declaredLength > MaxImageBytes)
         {
-            _logger.LogWarning(ex, "DownloadImage failed for {Url}", url);
+            _logger.LogDebug("Image at {Url} exceeds size limit ({Length} bytes)", uri, declaredLength);
+            return null;
         }
 
-        return false;
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using MemoryStream buffer = new(declaredLength is > 0 ? (int)declaredLength.Value : 81920);
+        byte[] chunk = ArrayPool<byte>.Shared.Rent(81920);
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + read > MaxImageBytes)
+                {
+                    _logger.LogDebug("Image at {Url} exceeds size limit while streaming", uri);
+                    return null;
+                }
+
+                await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
+
+        return buffer.ToArray();
     }
+
+    private static bool IsTransientStatus(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)statusCode >= 500;
 
     /// <inheritdoc />
     public void Dispose()

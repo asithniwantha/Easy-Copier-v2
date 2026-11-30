@@ -130,7 +130,6 @@
 
   <ItemGroup>
     <Folder Include="Features\History\" />
-    <Folder Include="Features\Library\" />
     <Folder Include="Features\OsImageLauncher\" />
     <Folder Include="Features\Settings\" />
     <Folder Include="Features\Shell\" />
