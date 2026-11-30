@@ -9,6 +9,7 @@ public interface IGameScannerService
 {
     /// <summary>
     /// Asynchronously scans specified source folders for items belonging to the given library category.
+    /// <paramref name="onEntryScanned"/> is invoked as each item is found, potentially from several threads at once.
     /// </summary>
     Task<IReadOnlyList<GameEntry>> ScanLibraryAsync(
         IEnumerable<string> sourceFolders,
@@ -16,6 +17,7 @@ public interface IGameScannerService
         IProgress<string>? progress = null,
         string? videoExtensions = null,
         string? appFileExtensions = null,
+        Action<GameEntry>? onEntryScanned = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

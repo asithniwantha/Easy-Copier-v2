@@ -128,10 +128,10 @@ public partial class App : Application
             ISystemTrayService systemTrayService = Services.GetRequiredService<ISystemTrayService>();
 
             ICopyHistoryService copyHistoryService = Services.GetRequiredService<ICopyHistoryService>();
-            await copyHistoryService.InitializeAsync();
-
             ISmartAdderHistoryService smartAdderHistoryService = Services.GetRequiredService<ISmartAdderHistoryService>();
-            await smartAdderHistoryService.InitializeAsync();
+
+            // Database schema setup runs in the background so the main window appears without waiting on SQLite I/O.
+            Task historyInitialization = InitializeHistoryDatabasesAsync(copyHistoryService, smartAdderHistoryService);
 
             _window = Services.GetRequiredService<MainWindow>();
             MainWindow = _window;
@@ -152,6 +152,7 @@ public partial class App : Application
             };
 
             _window.Activate();
+            await historyInitialization;
         }
         catch (Exception ex)
         {
@@ -164,6 +165,15 @@ public partial class App : Application
                 System.Diagnostics.Trace.TraceError("Fatal error during OnLaunched before logger was acquired: {0}", ex);
             }
         }
+    }
+
+    private static async Task InitializeHistoryDatabasesAsync(
+        ICopyHistoryService copyHistoryService,
+        ISmartAdderHistoryService smartAdderHistoryService)
+    {
+        // Sequential on purpose: both services share the same SQLite file.
+        await copyHistoryService.InitializeAsync().ConfigureAwait(false);
+        await smartAdderHistoryService.InitializeAsync().ConfigureAwait(false);
     }
 
     private void AppNotificationManager_NotificationInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)

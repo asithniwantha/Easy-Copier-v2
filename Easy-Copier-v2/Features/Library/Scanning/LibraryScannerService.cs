@@ -11,6 +11,8 @@ namespace EasyCopier.Features.Library.Scanning;
 /// </summary>
 public class LibraryScannerService : ILibraryScannerService
 {
+    private static readonly Task<IReadOnlyList<GameEntry>> EmptyScan = Task.FromResult<IReadOnlyList<GameEntry>>([]);
+
     private readonly IGameScannerService _gameScannerService;
 
     /// <summary>
@@ -25,47 +27,44 @@ public class LibraryScannerService : ILibraryScannerService
     public async Task<(IReadOnlyList<GameEntry> Games, IReadOnlyList<GameEntry> Apps, IReadOnlyList<GameEntry> TvAndFilms)> ScanCoreLibrariesAsync(
         AppSettings settings,
         IProgress<string>? progress = null,
+        Action<GameEntry>? onEntryScanned = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        List<GameEntry> allGames = [];
-        List<GameEntry> allApps = [];
-        List<GameEntry> allTvAndFilms = [];
-
-        if (settings.GameSourceFolders?.Count > 0)
-        {
-            IReadOnlyList<GameEntry> games = await _gameScannerService.ScanLibraryAsync(
+        Task<IReadOnlyList<GameEntry>> gamesTask = settings.GameSourceFolders?.Count > 0
+            ? _gameScannerService.ScanLibraryAsync(
                 settings.GameSourceFolders,
                 LibraryCategory.Game,
                 progress,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            allGames.AddRange(games);
-        }
+                cancellationToken: cancellationToken,
+                onEntryScanned: onEntryScanned)
+            : EmptyScan;
 
-        if (settings.AppSourceFolders?.Count > 0)
-        {
-            IReadOnlyList<GameEntry> apps = await _gameScannerService.ScanLibraryAsync(
+        Task<IReadOnlyList<GameEntry>> appsTask = settings.AppSourceFolders?.Count > 0
+            ? _gameScannerService.ScanLibraryAsync(
                 settings.AppSourceFolders,
                 LibraryCategory.App,
                 progress,
                 appFileExtensions: settings.AppFileExtensions,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            allApps.AddRange(apps);
-        }
+                cancellationToken: cancellationToken,
+                onEntryScanned: onEntryScanned)
+            : EmptyScan;
 
-        if (settings.TvAndFilmSourceFolders?.Count > 0)
-        {
-            IReadOnlyList<GameEntry> tvAndFilms = await _gameScannerService.ScanLibraryAsync(
+        Task<IReadOnlyList<GameEntry>> tvAndFilmsTask = settings.TvAndFilmSourceFolders?.Count > 0
+            ? _gameScannerService.ScanLibraryAsync(
                 settings.TvAndFilmSourceFolders,
                 LibraryCategory.TvAndFilm,
                 progress,
                 settings.VideoFileExtensions,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            allTvAndFilms.AddRange(tvAndFilms);
-        }
+                cancellationToken: cancellationToken,
+                onEntryScanned: onEntryScanned)
+            : EmptyScan;
 
-        return (allGames, allApps, allTvAndFilms);
+        // Categories are independent, so scan them concurrently instead of one after another.
+        IReadOnlyList<GameEntry>[] results = await Task.WhenAll(gamesTask, appsTask, tvAndFilmsTask).ConfigureAwait(false);
+
+        return (results[0], results[1], results[2]);
     }
 
     /// <inheritdoc />
@@ -75,7 +74,7 @@ public class LibraryScannerService : ILibraryScannerService
         CancellationToken cancellationToken = default)
     {
         (IReadOnlyList<GameEntry> games, IReadOnlyList<GameEntry> apps, IReadOnlyList<GameEntry> tvAndFilms) =
-            await ScanCoreLibrariesAsync(settings, progress, cancellationToken).ConfigureAwait(false);
+            await ScanCoreLibrariesAsync(settings, progress, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         List<GameEntry> allOsImages = [];
         if (settings.OsImageSourceFolders?.Count > 0)

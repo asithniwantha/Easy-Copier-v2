@@ -14,6 +14,7 @@ public class GameScannerService : IGameScannerService
 
     private static readonly string[] CoverImageFileNames = ["cover.jpg", "cover.png", "cover.jpeg", "folder.jpg", "folder.png"];
     private static readonly char[] ExtensionSeparators = [',', ';', ' '];
+    private static readonly int MaxScanParallelism = Math.Clamp(Environment.ProcessorCount, 2, 6);
 
     private readonly ILogger<GameScannerService> _logger;
     private readonly IThumbnailService _thumbnailService;
@@ -57,6 +58,7 @@ public class GameScannerService : IGameScannerService
         IProgress<string>? progress = null,
         string? videoExtensions = null,
         string? appFileExtensions = null,
+        Action<GameEntry>? onEntryScanned = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sourceFolders);
@@ -139,14 +141,16 @@ public class GameScannerService : IGameScannerService
                                 ? fi.LastWriteTime
                                 : fi.CreationTime;
 
-                            entries.Add(new GameEntry(
+                            GameEntry fileEntry = new(
                                 Path.GetFileNameWithoutExtension(fileName),
                                 file,
                                 totalSize,
                                 coverImage,
                                 dateCreated,
                                 hasLargeFiles,
-                                category));
+                                category);
+                            entries.Add(fileEntry);
+                            onEntryScanned?.Invoke(fileEntry);
 
                             _ = processedPaths.Add(file);
                         }
@@ -161,60 +165,55 @@ public class GameScannerService : IGameScannerService
                 {
                     List<string> foldersToProcess = await ExpandCollectionFoldersAsync(initialSubdirectories, cancellationToken).ConfigureAwait(false);
 
+                    List<string> uniqueFolders = [];
                     foreach (string itemFolder in foldersToProcess)
                     {
-                        if (cancellationToken.IsCancellationRequested)
+                        if (processedPaths.Add(itemFolder))
                         {
-                            break;
+                            uniqueFolders.Add(itemFolder);
                         }
-
-                        if (!processedPaths.Add(itemFolder))
+                        else
                         {
                             _logger.LogDebug("Duplicate {Category} folder ignored: {Path}", categoryLabel, itemFolder);
-                            continue;
-                        }
-
-                        try
-                        {
-                            string itemName = Path.GetFileName(itemFolder);
-                            progress?.Report($"Processing: {itemName}");
-
-                            (long totalSize, bool hasLargeFiles) = await GetFolderStatsAsync(itemFolder, Fat32MaxFileSizeBytes, cancellationToken).ConfigureAwait(false);
-
-                            string? coverImage = FindCoverImage(itemFolder);
-                            if (category == LibraryCategory.TvAndFilm && coverImage == null && !string.IsNullOrWhiteSpace(videoExtensions))
-                            {
-                                coverImage = await TryExtractVideoFolderThumbnailAsync(itemFolder, videoExtensions, cancellationToken).ConfigureAwait(false);
-                            }
-
-                            IReadOnlyList<GameCategory> categoriesList = GetCategories(itemFolder);
-
-                            DirectoryInfo dirInfo = new(itemFolder);
-                            DateTime dateCreated = dirInfo.LastWriteTime < dirInfo.CreationTime && dirInfo.LastWriteTime != DateTime.MinValue
-                                ? dirInfo.LastWriteTime
-                                : dirInfo.CreationTime;
-
-                            entries.Add(new GameEntry(
-                                itemName,
-                                itemFolder,
-                                totalSize,
-                                coverImage,
-                                dateCreated,
-                                hasLargeFiles,
-                                category,
-                                categoriesList));
-
-                            _logger.LogInformation("Scanned {Category}: {Name}, Size: {Size} bytes", categoryLabel, itemName, totalSize);
-                        }
-                        catch (UnauthorizedAccessException ex)
-                        {
-                            _logger.LogWarning(ex, "Access denied to {Category} folder: {Path}", categoryLabel, itemFolder);
-                        }
-                        catch (Exception ex) when (ex is IOException or ArgumentException or SecurityException)
-                        {
-                            _logger.LogError(ex, "Error scanning {Category} folder: {Path}", categoryLabel, itemFolder);
                         }
                     }
+
+                    // Results are stored by index so the original folder order is preserved.
+                    GameEntry?[] folderResults = new GameEntry?[uniqueFolders.Count];
+                    ParallelOptions parallelOptions = new()
+                    {
+                        MaxDegreeOfParallelism = MaxScanParallelism,
+                        CancellationToken = cancellationToken
+                    };
+
+                    try
+                    {
+                        await Parallel.ForEachAsync(
+                            Enumerable.Range(0, uniqueFolders.Count),
+                            parallelOptions,
+                            async (index, ct) =>
+                            {
+                                GameEntry? scanned = await ScanItemFolderAsync(
+                                    uniqueFolders[index],
+                                    category,
+                                    categoryLabel,
+                                    videoExtensions,
+                                    progress,
+                                    ct).ConfigureAwait(false);
+
+                                folderResults[index] = scanned;
+                                if (scanned is not null)
+                                {
+                                    onEntryScanned?.Invoke(scanned);
+                                }
+                            }).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        // Keep whatever was scanned before cancellation.
+                    }
+
+                    entries.AddRange(folderResults.OfType<GameEntry>());
                 }
             }
             catch (UnauthorizedAccessException ex)
@@ -231,6 +230,58 @@ public class GameScannerService : IGameScannerService
 
         progress?.Report($"Scan complete: {entries.Count} {categoryLabel}(s) found");
         return entries;
+    }
+
+    private async Task<GameEntry?> ScanItemFolderAsync(
+        string itemFolder,
+        LibraryCategory category,
+        string categoryLabel,
+        string? videoExtensions,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            string itemName = Path.GetFileName(itemFolder);
+            progress?.Report($"Processing: {itemName}");
+
+            (long totalSize, bool hasLargeFiles) = await GetFolderStatsAsync(itemFolder, Fat32MaxFileSizeBytes, cancellationToken).ConfigureAwait(false);
+
+            string? coverImage = FindCoverImage(itemFolder);
+            if (category == LibraryCategory.TvAndFilm && coverImage == null && !string.IsNullOrWhiteSpace(videoExtensions))
+            {
+                coverImage = await TryExtractVideoFolderThumbnailAsync(itemFolder, videoExtensions, cancellationToken).ConfigureAwait(false);
+            }
+
+            IReadOnlyList<GameCategory> categoriesList = GetCategories(itemFolder);
+
+            DirectoryInfo dirInfo = new(itemFolder);
+            DateTime dateCreated = dirInfo.LastWriteTime < dirInfo.CreationTime && dirInfo.LastWriteTime != DateTime.MinValue
+                ? dirInfo.LastWriteTime
+                : dirInfo.CreationTime;
+
+            _logger.LogDebug("Scanned {Category}: {Name}, Size: {Size} bytes", categoryLabel, itemName, totalSize);
+
+            return new GameEntry(
+                itemName,
+                itemFolder,
+                totalSize,
+                coverImage,
+                dateCreated,
+                hasLargeFiles,
+                category,
+                categoriesList);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _logger.LogWarning(ex, "Access denied to {Category} folder: {Path}", categoryLabel, itemFolder);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or SecurityException)
+        {
+            _logger.LogError(ex, "Error scanning {Category} folder: {Path}", categoryLabel, itemFolder);
+        }
+
+        return null;
     }
 
     private async Task<List<string>> ExpandCollectionFoldersAsync(string[] initialSubdirectories, CancellationToken cancellationToken)
