@@ -179,7 +179,7 @@ public sealed partial class SmartAdderViewModel : ObservableObject
             {
                 SmartAdderHistoryRecord record = new()
                 {
-                    Timestamp = DateTime.Now,
+                    Timestamp = DateTime.UtcNow,
                     EntriesJson = JsonSerializer.Serialize(parsedValues),
                     TotalSum = TotalSum
                 };

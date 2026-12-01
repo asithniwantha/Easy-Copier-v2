@@ -24,6 +24,11 @@ public interface ICopyHistoryService
     Task AddRecordAsync(CopyHistoryRecord record);
 
     /// <summary>
+    /// Inserts multiple copy operation history records atomically within a single database transaction.
+    /// </summary>
+    Task AddRecordsAsync(IEnumerable<CopyHistoryRecord> records);
+
+    /// <summary>
     /// Retrieves all copy history records that occurred within a specific week range.
     /// </summary>
     Task<List<CopyHistoryRecord>> GetRecordsByWeekAsync(DateTime startOfWeek, DateTime endOfWeek);

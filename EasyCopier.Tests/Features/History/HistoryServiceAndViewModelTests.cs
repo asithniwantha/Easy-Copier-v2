@@ -235,4 +235,59 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.Single(vm.Records);
         Assert.Equal("SkippedGame", vm.Records[0].GameName);
     }
+
+    [Fact]
+    public async Task CopyHistoryService_UsesUserVersionMigrations_NormalizesUtc_AndBatchesInserts()
+    {
+        await using (SqliteCommand createCmd = _anchorConnection.CreateCommand())
+        {
+            createCmd.CommandText = @"
+                CREATE TABLE CopyHistory (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    Timestamp TEXT NOT NULL,
+                    GameName TEXT NOT NULL,
+                    TargetDriveLetter TEXT NOT NULL,
+                    TargetDriveLabel TEXT NOT NULL,
+                    BytesTransferred INTEGER NOT NULL,
+                    IsSuccess INTEGER NOT NULL
+                );
+                INSERT INTO CopyHistory (Timestamp, GameName, TargetDriveLetter, TargetDriveLabel, BytesTransferred, IsSuccess)
+                VALUES ('2026-05-01T14:30:00.0000000+05:30', 'LegacyOffsetGame', 'E:', 'USB', 512, 1);";
+            _ = await createCmd.ExecuteNonQueryAsync();
+        }
+
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+
+        await using (SqliteCommand versionCmd = _anchorConnection.CreateCommand())
+        {
+            versionCmd.CommandText = "PRAGMA user_version;";
+            long userVersion = Convert.ToInt64(await versionCmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(userVersion >= 2);
+        }
+
+        await using (SqliteCommand rawCmd = _anchorConnection.CreateCommand())
+        {
+            rawCmd.CommandText = "SELECT Timestamp FROM CopyHistory WHERE GameName = 'LegacyOffsetGame';";
+            string? rawTimestamp = (await rawCmd.ExecuteScalarAsync())?.ToString();
+            Assert.Equal("2026-05-01T09:00:00.0000000Z", rawTimestamp);
+        }
+
+        DateTime localTime = new DateTimeOffset(2026, 6, 15, 18, 0, 0, TimeSpan.FromHours(2)).LocalDateTime;
+        DateTime expectedUtc = localTime.ToUniversalTime();
+        await historyService.AddRecordsAsync(
+        [
+            new CopyHistoryRecord(0, localTime, "BatchOne", "E:", "USB", 100, true, 50),
+            new CopyHistoryRecord(0, localTime.AddSeconds(5), "BatchTwo", "E:", "USB", 200, true, 50)
+        ]);
+
+        PagedResult<CopyHistoryRecord> page = await historyService.GetPagedRecordsAsync(page: 1, pageSize: 10);
+        Assert.Equal(3, page.TotalCount);
+
+        CopyHistoryRecord batchOne = Assert.Single(page.Items, r => r.GameName == "BatchOne");
+        Assert.Equal(DateTimeKind.Utc, batchOne.Timestamp.Kind);
+        Assert.Equal(expectedUtc, batchOne.Timestamp);
+        Assert.Equal(expectedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), batchOne.FormattedTimestamp);
+    }
 }

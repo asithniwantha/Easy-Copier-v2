@@ -10,6 +10,10 @@ namespace EasyCopier.Shared.Persistence;
 public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 {
     private const string DatabaseFileName = "history.db";
+    private const string BusyTimeoutPragmaSql = "PRAGMA busy_timeout = 5000;";
+
+    private readonly bool _isInMemory;
+    private int _walConfigured;
 
     /// <inheritdoc />
     public string DatabasePath { get; }
@@ -29,6 +33,7 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 
         DatabasePath = Path.Combine(appFolder, DatabaseFileName);
         ConnectionString = $"Data Source={DatabasePath}";
+        _isInMemory = false;
     }
 
     /// <summary>
@@ -41,6 +46,9 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ConnectionString = connectionString;
         DatabasePath = databasePath ?? ":memory:";
+        _isInMemory = string.Equals(DatabasePath, ":memory:", StringComparison.OrdinalIgnoreCase)
+            || connectionString.Contains("Mode=Memory", StringComparison.OrdinalIgnoreCase)
+            || connectionString.Contains(":memory:", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <inheritdoc />
@@ -50,16 +58,37 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
     public async Task<SqliteConnection> CreateOpenConnectionAsync(CancellationToken cancellationToken = default)
     {
         SqliteConnection connection = CreateConnection();
+        bool enableWal = false;
+
         try
         {
-            await connection.OpenAsync(cancellationToken);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            await using (SqliteCommand timeoutCommand = connection.CreateCommand())
+            {
+                timeoutCommand.CommandText = BusyTimeoutPragmaSql;
+                _ = await timeoutCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (!_isInMemory && Interlocked.CompareExchange(ref _walConfigured, 1, 0) == 0)
+            {
+                enableWal = true;
+                await using SqliteCommand walCommand = connection.CreateCommand();
+                walCommand.CommandText = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
+                _ = await walCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             return connection;
         }
         catch
         {
-            await connection.DisposeAsync();
+            if (enableWal)
+            {
+                _ = Interlocked.Exchange(ref _walConfigured, 0);
+            }
+
+            await connection.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 }
-

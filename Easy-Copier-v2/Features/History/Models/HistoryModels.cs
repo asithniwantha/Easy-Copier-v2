@@ -46,8 +46,15 @@ public sealed record CopyHistoryRecord(
     /// <summary>Gets the formatted human-readable byte size string.</summary>
     public string FormattedSize => FormattingHelpers.FormatBytes(BytesTransferred);
 
-    /// <summary>Gets the formatted timestamp string for single-line table rows.</summary>
-    public string FormattedTimestamp => Timestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    /// <summary>Gets the formatted timestamp string in local time for single-line table rows.</summary>
+    public string FormattedTimestamp => ToDisplayLocalTime(Timestamp).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private static DateTime ToDisplayLocalTime(DateTime timestamp) => timestamp.Kind switch
+    {
+        DateTimeKind.Utc => timestamp.ToLocalTime(),
+        DateTimeKind.Local => timestamp,
+        _ => DateTime.SpecifyKind(timestamp, DateTimeKind.Local)
+    };
 
     /// <summary>Gets the transfer duration derived from <see cref="DurationMs"/>.</summary>
     public TimeSpan Duration => TimeSpan.FromMilliseconds(Math.Max(0, DurationMs));

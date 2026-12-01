@@ -22,7 +22,7 @@ public class HistoryAnalysisService : IHistoryAnalysisService
         {
             List<CopyHistoryRecord>? cluster = clusters.FirstOrDefault(c =>
                 c.First().TargetDriveLetter == record.TargetDriveLetter &&
-                Math.Abs((c.First().Timestamp - record.Timestamp).TotalMinutes) < 15);
+                Math.Abs((ToInstantUtc(c.First().Timestamp) - ToInstantUtc(record.Timestamp)).TotalMinutes) < 15);
 
             if (cluster == null)
             {
@@ -68,12 +68,16 @@ public class HistoryAnalysisService : IHistoryAnalysisService
 
         DateTime today = DateTime.Today;
         DateTime start = today.AddDays(-(Math.Max(1, rangeDays) - 1));
-        List<CopyHistoryRecord> inRange = records.Where(r => r.Timestamp.Date >= start && r.Timestamp.Date <= today).ToList();
+        List<CopyHistoryRecord> inRange = records.Where(r =>
+        {
+            DateTime localDate = ToLocalDate(r.Timestamp);
+            return localDate >= start && localDate <= today;
+        }).ToList();
 
         List<(string Label, int Total, int Failed, long Bytes)> days = [];
         for (DateTime day = start; day <= today; day = day.AddDays(1))
         {
-            List<CopyHistoryRecord> dayRecords = inRange.Where(r => r.Timestamp.Date == day).ToList();
+            List<CopyHistoryRecord> dayRecords = inRange.Where(r => ToLocalDate(r.Timestamp) == day).ToList();
             days.Add((day.ToString("MMM d", CultureInfo.CurrentCulture), dayRecords.Count, dayRecords.Count(r => r.IsFailedStatus), dayRecords.Sum(r => r.BytesTransferred)));
         }
 
@@ -81,7 +85,11 @@ public class HistoryAnalysisService : IHistoryAnalysisService
         for (DateTime weekStart = start; weekStart <= today; weekStart = weekStart.AddDays(7))
         {
             DateTime weekEnd = weekStart.AddDays(7);
-            List<CopyHistoryRecord> weekRecords = inRange.Where(r => r.Timestamp.Date >= weekStart && r.Timestamp.Date < weekEnd).ToList();
+            List<CopyHistoryRecord> weekRecords = inRange.Where(r =>
+            {
+                DateTime localDate = ToLocalDate(r.Timestamp);
+                return localDate >= weekStart && localDate < weekEnd;
+            }).ToList();
             weeks.Add(($"Wk of {weekStart:MMM d}", weekRecords.Count, weekRecords.Count(r => r.IsFailedStatus), weekRecords.Sum(r => r.BytesTransferred)));
         }
 
@@ -96,6 +104,20 @@ public class HistoryAnalysisService : IHistoryAnalysisService
         double failureRate = inRange.Count == 0 ? 0 : (double)inRange.Count(r => r.IsFailedStatus) / inRange.Count * 100;
         return new DashboardStats(ToPeriods(days), ToPeriods(weeks), top, failureRate);
     }
+
+    private static DateTime ToInstantUtc(DateTime timestamp) => timestamp.Kind switch
+    {
+        DateTimeKind.Utc => timestamp,
+        DateTimeKind.Local => timestamp.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(timestamp, DateTimeKind.Local).ToUniversalTime()
+    };
+
+    private static DateTime ToLocalDate(DateTime timestamp) => timestamp.Kind switch
+    {
+        DateTimeKind.Utc => timestamp.ToLocalTime().Date,
+        DateTimeKind.Local => timestamp.Date,
+        _ => timestamp.Date
+    };
 
     private static List<PeriodTotal> ToPeriods(List<(string Label, int Total, int Failed, long Bytes)> source)
     {

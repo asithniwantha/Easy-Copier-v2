@@ -117,7 +117,7 @@ Branch: `fix/persistence`
   - Add a lock around `Save`; return copies or treat `AppSettings` as immutable-per-save.
   - Reduce `LoadSettingsSync` use on hot paths (`Enqueue`, `Closing`, `BatchNotificationService`).
 
-- [ ] **3.2 SQLite hardening**
+- [x] **3.2 SQLite hardening**
   - Files: `Shared/Persistence/SqliteConnectionFactory.cs`, `Features/History/CopyHistoryService.cs`, SmartAdder history service
   - Enable `PRAGMA journal_mode=WAL` and `busy_timeout`.
   - Replace ad-hoc `table_info` migrations with `PRAGMA user_version` migrations.

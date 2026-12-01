@@ -41,5 +41,43 @@ public sealed class SqliteConnectionFactoryTests
         Assert.EndsWith(Path.Combine("EasyCopier", "history.db"), factory.DatabasePath, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Data Source=", factory.ConnectionString, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task FileBackedConnection_EnablesWalJournalModeAndBusyTimeout()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"EasyCopierSqliteTest_{Guid.NewGuid():N}");
+        _ = Directory.CreateDirectory(tempDir);
+        string dbPath = Path.Combine(tempDir, "history.db");
+
+        try
+        {
+            var factory = new SqliteConnectionFactory($"Data Source={dbPath}", dbPath);
+            using SqliteConnection connection = await factory.CreateOpenConnectionAsync();
+
+            using (SqliteCommand journalCmd = connection.CreateCommand())
+            {
+                journalCmd.CommandText = "PRAGMA journal_mode;";
+                string? journalMode = (await journalCmd.ExecuteScalarAsync())?.ToString();
+                Assert.Equal("wal", journalMode, ignoreCase: true);
+            }
+
+            using (SqliteCommand timeoutCmd = connection.CreateCommand())
+            {
+                timeoutCmd.CommandText = "PRAGMA busy_timeout;";
+                long busyTimeout = Convert.ToInt64(await timeoutCmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.True(busyTimeout >= 5000);
+            }
+
+            SqliteConnection.ClearPool(connection);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }
 
