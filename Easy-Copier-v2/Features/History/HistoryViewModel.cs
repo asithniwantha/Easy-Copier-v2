@@ -9,6 +9,7 @@ using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Models;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.History;
@@ -51,6 +52,7 @@ public partial class HistoryViewModel
     private readonly ILogger<HistoryViewModel>? _logger;
 
     private bool _isInitialized;
+    private int _drawerSelectionVersion;
 
     public const string FilterToday = "Today";
     public const string FilterLast7Days = "Last 7 Days";
@@ -329,19 +331,26 @@ public partial class HistoryViewModel
 
     partial void OnSelectedRecordChanged(CopyHistoryRecord? value)
     {
-        if (value != null)
+        int selectionVersion = Interlocked.Increment(ref _drawerSelectionVersion);
+        SelectedRecordSubFiles.Clear();
+
+        if (value == null)
         {
-            IsDrawerOpen = true;
-            SelectedRecordSubFiles.Clear();
+            IsDrawerOpen = false;
+            return;
+        }
+
+        IsDrawerOpen = true;
+
+        if (!string.IsNullOrWhiteSpace(value.SubFilesJson) && value.SubFilesJson != "[]")
+        {
             try
             {
-                if (!string.IsNullOrWhiteSpace(value.SubFilesJson) && value.SubFilesJson != "[]")
+                List<string>? files = JsonSerializer.Deserialize<List<string>>(value.SubFilesJson);
+                if (files != null)
                 {
-                    List<string>? files = JsonSerializer.Deserialize<List<string>>(value.SubFilesJson);
-                    if (files != null)
-                    {
-                        SelectedRecordSubFiles.UpdateFrom(files);
-                    }
+                    SelectedRecordSubFiles.UpdateFrom(files);
+                    return;
                 }
             }
             catch (Exception ex) when (ex is JsonException or NotSupportedException)
@@ -349,9 +358,43 @@ public partial class HistoryViewModel
                 _logger?.LogWarning(ex, "Failed to deserialize sub-files JSON for history record ID {RecordId}", value.Id);
             }
         }
-        else
+
+        _ = LoadSelectedRecordSubFilesAsync(value.Id, selectionVersion);
+    }
+
+    private async Task LoadSelectedRecordSubFilesAsync(int recordId, int selectionVersion)
+    {
+        if (recordId <= 0)
         {
-            IsDrawerOpen = false;
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<string> files = await _copyHistoryService.GetRecordSubFilesAsync(recordId);
+            if (Volatile.Read(ref _drawerSelectionVersion) != selectionVersion)
+            {
+                return;
+            }
+
+            if (_dispatcherService.HasThreadAccess)
+            {
+                SelectedRecordSubFiles.UpdateFrom(files);
+            }
+            else
+            {
+                _ = _dispatcherService.TryEnqueue(() =>
+                {
+                    if (Volatile.Read(ref _drawerSelectionVersion) == selectionVersion)
+                    {
+                        SelectedRecordSubFiles.UpdateFrom(files);
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException or OperationCanceledException)
+        {
+            _logger?.LogWarning(ex, "Failed to load sub-files for history record ID {RecordId}", recordId);
         }
     }
 

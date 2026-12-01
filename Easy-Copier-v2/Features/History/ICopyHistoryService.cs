@@ -84,4 +84,9 @@ public interface ICopyHistoryService
         TransferStatus? statusFilter = null,
         string? searchPattern = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lazily retrieves the copied relative sub-file paths for the specified history record.
+    /// </summary>
+    Task<IReadOnlyList<string>> GetRecordSubFilesAsync(int recordId, CancellationToken cancellationToken = default);
 }

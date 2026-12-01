@@ -290,4 +290,96 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.Equal(expectedUtc, batchOne.Timestamp);
         Assert.Equal(expectedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), batchOne.FormattedTimestamp);
     }
+
+    [Fact]
+    public async Task CopyHistoryService_QueriesDistinctWeeksAndMonthsViaSql_AndLoadsSubFilesLazilyFromChildTable()
+    {
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+
+        DateTime week1Day1 = new(2026, 3, 10, 14, 0, 0, DateTimeKind.Local);
+        DateTime week1Day2 = new(2026, 3, 12, 18, 0, 0, DateTimeKind.Local);
+        DateTime week2Day = new(2026, 4, 20, 9, 30, 0, DateTimeKind.Local);
+
+        await historyService.AddRecordsAsync(
+        [
+            new CopyHistoryRecord(0, week1Day1, "Game1", "E:", "USB", 100, true, 10, SubFilesJson: "[\"bin/a.pak\",\"bin/b.pak\"]"),
+            new CopyHistoryRecord(0, week1Day2, "Game2", "E:", "USB", 200, true, 20, SubFilesJson: "[\"readme.txt\"]"),
+            new CopyHistoryRecord(0, week2Day, "Game3", "E:", "USB", 300, true, 30)
+        ]);
+
+        List<DateTime> weeks = await historyService.GetAvailableWeeksAsync();
+        Assert.Equal(2, weeks.Count);
+        Assert.Equal(new DateTime(2026, 4, 19), weeks[0]); // Sunday of 2026-04-20
+        Assert.Equal(new DateTime(2026, 3, 8), weeks[1]);  // Sunday of 2026-03-10..12
+
+        List<(int Year, int Month)> months = await historyService.GetAvailableMonthsAsync();
+        Assert.Equal([(2026, 4), (2026, 3)], months);
+
+        PagedResult<CopyHistoryRecord> page = await historyService.GetPagedRecordsAsync(page: 1, pageSize: 10);
+        CopyHistoryRecord game1 = Assert.Single(page.Items, r => r.GameName == "Game1");
+
+        // List query must NOT eagerly hydrate SubFilesJson.
+        Assert.Equal(string.Empty, game1.SubFilesJson);
+
+        // Lazy query loads sub-files from child table.
+        IReadOnlyList<string> subFiles = await historyService.GetRecordSubFilesAsync(game1.Id);
+        Assert.Equal(["bin/a.pak", "bin/b.pak"], subFiles);
+    }
+
+    [Fact]
+    public async Task CopyHistoryService_MigratesV2SubFilesJsonToChildTable()
+    {
+        await using (SqliteCommand setupCmd = _anchorConnection.CreateCommand())
+        {
+            setupCmd.CommandText = """
+                CREATE TABLE CopyHistory (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    Timestamp TEXT NOT NULL,
+                    GameName TEXT NOT NULL,
+                    TargetDriveLetter TEXT NOT NULL,
+                    TargetDriveLabel TEXT NOT NULL,
+                    BytesTransferred INTEGER NOT NULL,
+                    IsSuccess INTEGER NOT NULL,
+                    Amount INTEGER NOT NULL DEFAULT 0,
+                    SourcePath TEXT NOT NULL DEFAULT '',
+                    DestinationPath TEXT NOT NULL DEFAULT '',
+                    ErrorLog TEXT NOT NULL DEFAULT '',
+                    SubFilesJson TEXT NOT NULL DEFAULT '',
+                    DurationMs INTEGER NOT NULL DEFAULT 0,
+                    StatusText TEXT NOT NULL DEFAULT ''
+                );
+                INSERT INTO CopyHistory (Timestamp, GameName, TargetDriveLetter, TargetDriveLabel, BytesTransferred, IsSuccess, SubFilesJson)
+                VALUES ('2026-05-01T09:00:00.0000000Z', 'LegacyJsonGame', 'E:', 'USB', 1024, 1, '["one.bin","two.bin"]');
+                PRAGMA user_version = 2;
+                """;
+            _ = await setupCmd.ExecuteNonQueryAsync();
+        }
+
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+
+        await using (SqliteCommand verCmd = _anchorConnection.CreateCommand())
+        {
+            verCmd.CommandText = "PRAGMA user_version;";
+            long version = Convert.ToInt64(await verCmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(3, version);
+        }
+
+        await using (SqliteCommand clearedCmd = _anchorConnection.CreateCommand())
+        {
+            clearedCmd.CommandText = "SELECT SubFilesJson FROM CopyHistory WHERE GameName = 'LegacyJsonGame';";
+            string? rawJson = (await clearedCmd.ExecuteScalarAsync())?.ToString();
+            Assert.Equal(string.Empty, rawJson);
+        }
+
+        PagedResult<CopyHistoryRecord> page = await historyService.GetPagedRecordsAsync();
+        CopyHistoryRecord rec = Assert.Single(page.Items);
+        Assert.Equal(["one.bin", "two.bin"], await historyService.GetRecordSubFilesAsync(rec.Id));
+
+        List<CopyHistoryRecord> exportRows = await historyService.GetAllFilteredRecordsAsync();
+        Assert.Contains("one.bin", Assert.Single(exportRows).SubFilesJson, StringComparison.Ordinal);
+    }
 }

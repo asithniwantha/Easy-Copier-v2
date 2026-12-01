@@ -150,7 +150,7 @@ Branch: `fix/persistence`
 
 Branch: `perf/history-and-scan`
 
-- [ ] **4.1 History queries**
+- [x] **4.1 History queries**
   - `GetAvailableWeeksAsync` / `GetAvailableMonthsAsync` → SQL `SELECT DISTINCT` / `GROUP BY`.
   - List queries stop selecting `SubFilesJson`; load it lazily for the details drawer.
   - Optionally move sub-files to a child table.

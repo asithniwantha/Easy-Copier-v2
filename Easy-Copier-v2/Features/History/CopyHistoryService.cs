@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.History.Models;
 using EasyCopier.Shared.Messages;
@@ -16,9 +17,9 @@ namespace EasyCopier.Features.History;
 /// </summary>
 public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<TransferBatchCompletedMessage>, IDisposable
 {
-    private const int CurrentSchemaVersion = 2;
-    private const string SelectColumns =
-        "Id, Timestamp, GameName, TargetDriveLetter, TargetDriveLabel, BytesTransferred, IsSuccess, Amount, SourcePath, DestinationPath, ErrorLog, SubFilesJson, DurationMs, StatusText";
+    private const int CurrentSchemaVersion = 3;
+    private const string ListSelectColumns =
+        "Id, Timestamp, GameName, TargetDriveLetter, TargetDriveLabel, BytesTransferred, IsSuccess, Amount, SourcePath, DestinationPath, ErrorLog, '' AS SubFilesJson, DurationMs, StatusText";
 
     private readonly ISqliteConnectionFactory _connectionFactory;
     private readonly IMessenger _messenger;
@@ -79,6 +80,13 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                         StatusText TEXT NOT NULL DEFAULT ''
                     );
                     CREATE INDEX IF NOT EXISTS idx_copyhistory_timestamp ON CopyHistory (Timestamp DESC);
+                    CREATE TABLE IF NOT EXISTS CopyHistorySubFiles (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        HistoryId INTEGER NOT NULL,
+                        RelativePath TEXT NOT NULL,
+                        FOREIGN KEY (HistoryId) REFERENCES CopyHistory(Id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_copyhistorysubfiles_historyid ON CopyHistorySubFiles (HistoryId);
                     """;
                 _ = await createCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
             }
@@ -107,6 +115,13 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                 {
                     await MigrateTimestampsToUtcAsync(connection, transaction).ConfigureAwait(false);
                     await SetUserVersionAsync(connection, transaction, 2).ConfigureAwait(false);
+                    userVersion = 2;
+                }
+
+                if (userVersion < 3)
+                {
+                    await MigrateSubFilesToChildTableAsync(connection, transaction).ConfigureAwait(false);
+                    await SetUserVersionAsync(connection, transaction, 3).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync().ConfigureAwait(false);
@@ -143,6 +158,9 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                 break;
             case 2:
                 cmd.CommandText = "PRAGMA user_version = 2;";
+                break;
+            case 3:
+                cmd.CommandText = "PRAGMA user_version = 3;";
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(version));
@@ -240,6 +258,41 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
         }
 
         _logger.LogInformation("Migrated {Count} CopyHistory row timestamp(s) to UTC.", updates.Count);
+    }
+
+    private async Task MigrateSubFilesToChildTableAsync(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        List<(long HistoryId, List<string> Paths)> toMigrate = [];
+
+        await using (SqliteCommand selectCmd = connection.CreateCommand())
+        {
+            selectCmd.Transaction = transaction;
+            selectCmd.CommandText = "SELECT Id, SubFilesJson FROM CopyHistory WHERE SubFilesJson != '' AND SubFilesJson != '[]';";
+
+            await using SqliteDataReader reader = await selectCmd.ExecuteReaderAsync().ConfigureAwait(false);
+            while (await reader.ReadAsync().ConfigureAwait(false))
+            {
+                long id = reader.GetInt64(0);
+                string json = reader.GetString(1);
+                List<string> paths = ParseSubFilesJson(json);
+                if (paths.Count > 0)
+                {
+                    toMigrate.Add((id, paths));
+                }
+            }
+        }
+
+        if (toMigrate.Count > 0)
+        {
+            await InsertSubFilesAsync(connection, transaction, toMigrate).ConfigureAwait(false);
+        }
+
+        await using SqliteCommand clearCmd = connection.CreateCommand();
+        clearCmd.Transaction = transaction;
+        clearCmd.CommandText = "UPDATE CopyHistory SET SubFilesJson = '' WHERE SubFilesJson != '';";
+        _ = await clearCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+
+        _logger.LogInformation("Migrated sub-file lists for {Count} CopyHistory record(s) to CopyHistorySubFiles.", toMigrate.Count);
     }
 
     /// <inheritdoc />
@@ -343,7 +396,8 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO CopyHistory (Timestamp, GameName, TargetDriveLetter, TargetDriveLabel, BytesTransferred, IsSuccess, Amount, SourcePath, DestinationPath, ErrorLog, SubFilesJson, DurationMs, StatusText)
-                VALUES ($timestamp, $gameName, $targetDriveLetter, $targetDriveLabel, $bytesTransferred, $isSuccess, $amount, $sourcePath, $destinationPath, $errorLog, $subFilesJson, $durationMs, $statusText);
+                VALUES ($timestamp, $gameName, $targetDriveLetter, $targetDriveLabel, $bytesTransferred, $isSuccess, $amount, $sourcePath, $destinationPath, $errorLog, '', $durationMs, $statusText);
+                SELECT last_insert_rowid();
                 """;
 
             SqliteParameter timestampParam = command.Parameters.Add("$timestamp", SqliteType.Text);
@@ -356,9 +410,10 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
             SqliteParameter sourcePathParam = command.Parameters.Add("$sourcePath", SqliteType.Text);
             SqliteParameter destinationPathParam = command.Parameters.Add("$destinationPath", SqliteType.Text);
             SqliteParameter errorLogParam = command.Parameters.Add("$errorLog", SqliteType.Text);
-            SqliteParameter subFilesJsonParam = command.Parameters.Add("$subFilesJson", SqliteType.Text);
             SqliteParameter durationMsParam = command.Parameters.Add("$durationMs", SqliteType.Integer);
             SqliteParameter statusTextParam = command.Parameters.Add("$statusText", SqliteType.Text);
+
+            List<(long HistoryId, List<string> Paths)> subFilesBatch = [];
 
             foreach (CopyHistoryRecord record in batch)
             {
@@ -378,11 +433,25 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                 sourcePathParam.Value = record.SourcePath;
                 destinationPathParam.Value = record.DestinationPath;
                 errorLogParam.Value = record.ErrorLog;
-                subFilesJsonParam.Value = record.SubFilesJson;
                 durationMsParam.Value = Math.Max(0, record.DurationMs);
                 statusTextParam.Value = normalizedStatus;
 
-                _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+                object? insertedIdObj = await command.ExecuteScalarAsync().ConfigureAwait(false);
+                long insertedId = insertedIdObj is null or DBNull ? 0 : Convert.ToInt64(insertedIdObj, CultureInfo.InvariantCulture);
+
+                if (insertedId > 0)
+                {
+                    List<string> subFiles = ParseSubFilesJson(record.SubFilesJson);
+                    if (subFiles.Count > 0)
+                    {
+                        subFilesBatch.Add((insertedId, subFiles));
+                    }
+                }
+            }
+
+            if (subFilesBatch.Count > 0)
+            {
+                await InsertSubFilesAsync(connection, transaction, subFilesBatch).ConfigureAwait(false);
             }
 
             await transaction.CommitAsync().ConfigureAwait(false);
@@ -397,6 +466,54 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
         }
     }
 
+    private static async Task InsertSubFilesAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        List<(long HistoryId, List<string> Paths)> batches)
+    {
+        await using SqliteCommand insertCmd = connection.CreateCommand();
+        insertCmd.Transaction = transaction;
+        insertCmd.CommandText = """
+            INSERT INTO CopyHistorySubFiles (HistoryId, RelativePath)
+            VALUES ($historyId, $relativePath);
+            """;
+
+        SqliteParameter historyIdParam = insertCmd.Parameters.Add("$historyId", SqliteType.Integer);
+        SqliteParameter pathParam = insertCmd.Parameters.Add("$relativePath", SqliteType.Text);
+
+        foreach ((long historyId, List<string> paths) in batches)
+        {
+            historyIdParam.Value = historyId;
+            foreach (string relativePath in paths)
+            {
+                if (string.IsNullOrWhiteSpace(relativePath))
+                {
+                    continue;
+                }
+
+                pathParam.Value = relativePath;
+                _ = await insertCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static List<string> ParseSubFilesJson(string? subFilesJson)
+    {
+        if (string.IsNullOrWhiteSpace(subFilesJson) || string.Equals(subFilesJson, "[]", StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(subFilesJson) ?? [];
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            return [];
+        }
+    }
+
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Internal helper receiving compile-time constant where-clause fragments with parameterized values.")]
     private async Task<List<CopyHistoryRecord>> QueryRecordsInternalAsync(string? whereClause = null, Action<SqliteCommand>? parameterBinder = null)
     {
@@ -406,8 +523,8 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
             await using SqliteConnection connection = await _connectionFactory.CreateOpenConnectionAsync().ConfigureAwait(false);
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = whereClause != null
-                ? $"SELECT {SelectColumns} FROM CopyHistory WHERE {whereClause} ORDER BY Timestamp DESC"
-                : $"SELECT {SelectColumns} FROM CopyHistory ORDER BY Timestamp DESC";
+                ? $"SELECT {ListSelectColumns} FROM CopyHistory WHERE {whereClause} ORDER BY Timestamp DESC"
+                : $"SELECT {ListSelectColumns} FROM CopyHistory ORDER BY Timestamp DESC";
 
             parameterBinder?.Invoke(command);
 
@@ -447,15 +564,33 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
     /// <inheritdoc />
     public async Task<List<DateTime>> GetAvailableWeeksAsync()
     {
-        List<CopyHistoryRecord> allRecords = await QueryRecordsInternalAsync().ConfigureAwait(false);
         HashSet<DateTime> startOfWeeks = [];
 
-        foreach (CopyHistoryRecord record in allRecords)
+        try
         {
-            DateTime date = ToLocalDateTime(record.Timestamp).Date;
-            int diff = (7 + (date.DayOfWeek - DayOfWeek.Sunday)) % 7;
-            DateTime startOfWeek = date.AddDays(-diff).Date;
-            _ = startOfWeeks.Add(startOfWeek);
+            await using SqliteConnection connection = await _connectionFactory.CreateOpenConnectionAsync().ConfigureAwait(false);
+            await using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT DISTINCT date(Timestamp, 'localtime') AS LocalDay
+                FROM CopyHistory
+                WHERE date(Timestamp, 'localtime') IS NOT NULL
+                ORDER BY LocalDay DESC;
+                """;
+
+            await using SqliteDataReader reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            while (await reader.ReadAsync().ConfigureAwait(false))
+            {
+                string? localDayStr = await reader.IsDBNullAsync(0).ConfigureAwait(false) ? null : reader.GetString(0);
+                if (DateTime.TryParseExact(localDayStr, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date))
+                {
+                    int diff = (7 + (date.DayOfWeek - DayOfWeek.Sunday)) % 7;
+                    _ = startOfWeeks.Add(date.AddDays(-diff).Date);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException or FormatException)
+        {
+            _logger.LogError(ex, "Failed to query available weeks from CopyHistory");
         }
 
         List<DateTime> sortedWeeks = [.. startOfWeeks];
@@ -481,18 +616,85 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
     /// <inheritdoc />
     public async Task<List<(int Year, int Month)>> GetAvailableMonthsAsync()
     {
-        List<CopyHistoryRecord> allRecords = await QueryRecordsInternalAsync().ConfigureAwait(false);
-        HashSet<(int Year, int Month)> months = [];
+        List<(int Year, int Month)> months = [];
 
-        foreach (CopyHistoryRecord record in allRecords)
+        try
         {
-            DateTime local = ToLocalDateTime(record.Timestamp);
-            _ = months.Add((local.Year, local.Month));
+            await using SqliteConnection connection = await _connectionFactory.CreateOpenConnectionAsync().ConfigureAwait(false);
+            await using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT DISTINCT strftime('%Y-%m', Timestamp, 'localtime') AS YearMonth
+                FROM CopyHistory
+                WHERE strftime('%Y-%m', Timestamp, 'localtime') IS NOT NULL
+                ORDER BY YearMonth DESC;
+                """;
+
+            await using SqliteDataReader reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            while (await reader.ReadAsync().ConfigureAwait(false))
+            {
+                string? yearMonthStr = await reader.IsDBNullAsync(0).ConfigureAwait(false) ? null : reader.GetString(0);
+                if (DateTime.TryParseExact(yearMonthStr, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime parsed))
+                {
+                    months.Add((parsed.Year, parsed.Month));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException or FormatException)
+        {
+            _logger.LogError(ex, "Failed to query available months from CopyHistory");
         }
 
-        List<(int Year, int Month)> sortedMonths = [.. months];
-        sortedMonths.Sort((a, b) => b.CompareTo(a));
-        return sortedMonths;
+        return months;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetRecordSubFilesAsync(int recordId, CancellationToken cancellationToken = default)
+    {
+        if (recordId <= 0)
+        {
+            return [];
+        }
+
+        List<string> subFiles = [];
+
+        try
+        {
+            await using SqliteConnection connection = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+            await using (SqliteCommand command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT RelativePath FROM CopyHistorySubFiles WHERE HistoryId = $id ORDER BY Id;";
+                _ = command.Parameters.AddWithValue("$id", recordId);
+
+                await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (!await reader.IsDBNullAsync(0, cancellationToken).ConfigureAwait(false))
+                    {
+                        subFiles.Add(reader.GetString(0));
+                    }
+                }
+            }
+
+            if (subFiles.Count == 0)
+            {
+                await using SqliteCommand fallbackCmd = connection.CreateCommand();
+                fallbackCmd.CommandText = "SELECT SubFilesJson FROM CopyHistory WHERE Id = $id LIMIT 1;";
+                _ = fallbackCmd.Parameters.AddWithValue("$id", recordId);
+
+                string? rawJson = (await fallbackCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))?.ToString();
+                if (!string.IsNullOrWhiteSpace(rawJson))
+                {
+                    return ParseSubFilesJson(rawJson);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException or FormatException)
+        {
+            _logger.LogError(ex, "Failed to load sub-files for CopyHistory record {RecordId}", recordId);
+        }
+
+        return subFiles;
     }
 
     /// <inheritdoc />
@@ -612,13 +814,6 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
         _ => DateTime.SpecifyKind(timestamp, DateTimeKind.Local).ToUniversalTime()
     };
 
-    private static DateTime ToLocalDateTime(DateTime timestamp) => timestamp.Kind switch
-    {
-        DateTimeKind.Utc => timestamp.ToLocalTime(),
-        DateTimeKind.Local => timestamp,
-        _ => DateTime.SpecifyKind(timestamp, DateTimeKind.Local)
-    };
-
     private static string ToUtcTimestampString(DateTime timestamp) =>
         ToUtcDateTime(timestamp).ToString("O", CultureInfo.InvariantCulture);
 
@@ -667,7 +862,7 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
             await using (SqliteCommand queryCmd = connection.CreateCommand())
             {
                 queryCmd.CommandText = $"""
-                    SELECT {SelectColumns}
+                    SELECT {ListSelectColumns}
                     FROM CopyHistory
                     {whereClause}
                     ORDER BY Timestamp DESC
@@ -763,7 +958,7 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
             await using SqliteConnection connection = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = $"""
-                SELECT {SelectColumns}
+                SELECT {ListSelectColumns}
                 FROM CopyHistory
                 {whereClause}
                 ORDER BY Timestamp DESC
@@ -783,6 +978,11 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                     records.Add(rec);
                 }
             }
+
+            if (records.Count > 0)
+            {
+                await HydrateSubFilesForExportAsync(connection, records, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException or FormatException)
         {
@@ -790,6 +990,49 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
         }
 
         return records;
+    }
+
+    private static async Task HydrateSubFilesForExportAsync(
+        SqliteConnection connection,
+        List<CopyHistoryRecord> records,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<int, int> indexById = new(records.Count);
+        for (int i = 0; i < records.Count; i++)
+        {
+            indexById[records[i].Id] = i;
+        }
+
+        Dictionary<int, List<string>> subFilesById = [];
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT HistoryId, RelativePath FROM CopyHistorySubFiles ORDER BY HistoryId, Id;";
+
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            int historyId = reader.GetInt32(0);
+            if (!indexById.ContainsKey(historyId))
+            {
+                continue;
+            }
+
+            if (!subFilesById.TryGetValue(historyId, out List<string>? list))
+            {
+                list = [];
+                subFilesById[historyId] = list;
+            }
+
+            if (!await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false))
+            {
+                list.Add(reader.GetString(1));
+            }
+        }
+
+        foreach ((int historyId, List<string> paths) in subFilesById)
+        {
+            int idx = indexById[historyId];
+            records[idx] = records[idx] with { SubFilesJson = JsonSerializer.Serialize(paths) };
+        }
     }
 
     /// <inheritdoc />
