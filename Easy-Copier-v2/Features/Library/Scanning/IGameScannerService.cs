@@ -18,6 +18,19 @@ public interface IGameScannerService
         string? videoExtensions = null,
         string? appFileExtensions = null,
         Action<GameEntry>? onEntryScanned = null,
+        int? maxDegreeOfParallelism = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Asynchronously scans specific item paths (folders or files) belonging to the given category for incremental cache updates.
+    /// </summary>
+    Task<IReadOnlyList<GameEntry>> ScanItemsAsync(
+        IEnumerable<string> itemPaths,
+        LibraryCategory category,
+        IProgress<string>? progress = null,
+        string? videoExtensions = null,
+        string? appFileExtensions = null,
+        int? maxDegreeOfParallelism = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

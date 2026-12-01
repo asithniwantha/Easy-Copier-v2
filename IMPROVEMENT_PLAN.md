@@ -169,7 +169,7 @@ Branch: `perf/history-and-scan`
   - Files: `FileOperationProgressSink.cs`, `TransferQueueItem`
   - Progress/ETA across the whole batch; fix `hh\:mm\:ss` wrap (days); `FinishOperations` must not force 100% per game.
 
-- [ ] **4.5 Incremental library scan**
+- [x] **4.5 Incremental library scan**
   - Files: `LibraryCatalogService`, `LibraryCacheService`, `GameScannerService`
   - Do not clear UI after showing a valid cache; rescan only items reported changed by `ValidateCacheAsync`.
   - Cheaper fingerprint (top-level mtime + entry count) with lazy deep validation.

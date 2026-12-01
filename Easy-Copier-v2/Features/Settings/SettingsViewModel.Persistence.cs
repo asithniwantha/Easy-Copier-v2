@@ -92,6 +92,7 @@ public sealed partial class SettingsViewModel
             LastSelectedDrive = _lastSavedSettings?.LastSelectedDrive ?? string.Empty,
             LastScanTime = _lastSavedSettings?.LastScanTime ?? DateTime.MinValue,
             VerificationMode = VerificationMode,
+            ScanParallelism = _lastSavedSettings?.ScanParallelism ?? 0,
             RufusExecutablePath = RufusExecutablePath,
             VideoFileExtensions = VideoFileExtensions,
             AppFileExtensions = AppFileExtensions,

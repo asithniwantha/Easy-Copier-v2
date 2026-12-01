@@ -225,4 +225,113 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
         Assert.Equal("Episode1.mkv", vm.Files[0].Name);
         Assert.Contains("1 file(s)", vm.Summary, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task LibraryCatalog_InitializeWithChangedItems_PreservesUiAndRescansOnlyChangedItems()
+    {
+        string gameRoot = Path.Combine(_tempRoot, "Games");
+        string unchanged = Path.Combine(gameRoot, "UnchangedGame");
+        string modified = Path.Combine(gameRoot, "ModifiedGame");
+        string removed = Path.Combine(gameRoot, "RemovedGame");
+        _ = Directory.CreateDirectory(unchanged);
+        _ = Directory.CreateDirectory(modified);
+        _ = Directory.CreateDirectory(removed);
+        await File.WriteAllBytesAsync(Path.Combine(unchanged, "u.bin"), new byte[16]);
+        await File.WriteAllBytesAsync(Path.Combine(modified, "m.bin"), new byte[16]);
+        await File.WriteAllBytesAsync(Path.Combine(removed, "r.bin"), new byte[16]);
+
+        AppSettings settings = new()
+        {
+            AutoScanOnStartup = true,
+            GameSourceFolders = [gameRoot]
+        };
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(settings);
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(settings);
+        settingsMock.Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>())).Returns(Task.CompletedTask);
+
+        string cachePath = Path.Combine(_tempRoot, "incremental-cache.json");
+        string statsPath = Path.Combine(_tempRoot, "folder-stats.json");
+        GameScannerService initialScanner = new(NullLogger<GameScannerService>.Instance, Mock.Of<IThumbnailService>(), statsPath);
+        LibraryScannerService initialLibraryScanner = new(initialScanner);
+        LibraryCacheService initialCache = new(NullLogger<LibraryCacheService>.Instance, cachePath);
+
+        using (LibraryCatalogService firstCatalog = new(
+            settingsMock.Object,
+            initialLibraryScanner,
+            initialCache,
+            new LibraryFilterService(),
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<LibraryCatalogService>.Instance))
+        {
+            await firstCatalog.InitializeAsync();
+            Assert.Equal(3, firstCatalog.Games.Count);
+        }
+
+        // Modify one, remove one, add one; leave UnchangedGame untouched.
+        await File.WriteAllBytesAsync(Path.Combine(modified, "patch.bin"), new byte[64]);
+        Directory.Delete(removed, recursive: true);
+        string added = Path.Combine(gameRoot, "AddedGame");
+        _ = Directory.CreateDirectory(added);
+        await File.WriteAllBytesAsync(Path.Combine(added, "a.bin"), new byte[32]);
+
+        int fullScanCount = 0;
+        List<string> rescannedItemPaths = [];
+        GameScannerService realScanner = new(NullLogger<GameScannerService>.Instance, Mock.Of<IThumbnailService>(), statsPath);
+        LibraryScannerService realLibraryScanner = new(realScanner);
+
+        Mock<ILibraryScannerService> spyScanner = new();
+        spyScanner
+            .Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<Action<GameEntry>?>(), It.IsAny<CancellationToken>()))
+            .Callback(() => fullScanCount++)
+            .Returns((AppSettings s, IProgress<string>? p, Action<GameEntry>? cb, CancellationToken ct) =>
+                realLibraryScanner.ScanCoreLibrariesAsync(s, p, cb, ct));
+        spyScanner
+            .Setup(s => s.ScanItemsAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<LibraryCategory>(), It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>()))
+            .Returns((IEnumerable<string> paths, LibraryCategory category, AppSettings s, IProgress<string>? p, CancellationToken ct) =>
+            {
+                List<string> list = paths.ToList();
+                rescannedItemPaths.AddRange(list);
+                return realLibraryScanner.ScanItemsAsync(list, category, s, p, ct);
+            });
+
+        LibraryCacheService secondCache = new(NullLogger<LibraryCacheService>.Instance, cachePath);
+        using LibraryCatalogService secondCatalog = new(
+            settingsMock.Object,
+            spyScanner.Object,
+            secondCache,
+            new LibraryFilterService(),
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<LibraryCatalogService>.Instance);
+
+        bool clearedToEmptyAfterLoad = false;
+        bool hadInitialItems = false;
+        secondCatalog.Games.CollectionChanged += (_, _) =>
+        {
+            if (secondCatalog.Games.Count > 0)
+            {
+                hadInitialItems = true;
+            }
+            else if (hadInitialItems)
+            {
+                clearedToEmptyAfterLoad = true;
+            }
+        };
+
+        await secondCatalog.InitializeAsync();
+
+        Assert.Equal(0, fullScanCount);
+        Assert.False(clearedToEmptyAfterLoad);
+        Assert.DoesNotContain(unchanged, rescannedItemPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(modified, rescannedItemPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(added, rescannedItemPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(3, secondCatalog.Games.Count);
+        Assert.Contains(secondCatalog.Games, g => g.Name == "UnchangedGame");
+        Assert.Contains(secondCatalog.Games, g => g.Name == "ModifiedGame" && g.TotalBytes == 80);
+        Assert.Contains(secondCatalog.Games, g => g.Name == "AddedGame" && g.TotalBytes == 32);
+        Assert.DoesNotContain(secondCatalog.Games, g => g.Name == "RemovedGame");
+    }
 }

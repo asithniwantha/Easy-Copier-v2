@@ -20,6 +20,16 @@ public interface ILibraryScannerService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Asynchronously scans specific changed or newly added item paths belonging to <paramref name="category"/>.
+    /// </summary>
+    Task<IReadOnlyList<GameEntry>> ScanItemsAsync(
+        IEnumerable<string> itemPaths,
+        LibraryCategory category,
+        AppSettings settings,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Asynchronously scans all configured source directories (games, apps, film/TV, and OS images).
     /// </summary>
     Task<(IReadOnlyList<GameEntry> Games, IReadOnlyList<GameEntry> Apps, IReadOnlyList<GameEntry> TvAndFilms, IReadOnlyList<GameEntry> OsImages)> ScanAllLibrariesAsync(

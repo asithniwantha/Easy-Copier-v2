@@ -65,6 +65,9 @@ public class AppSettings
     /// <summary>Gets or sets a value indicating whether closing the main window minimizes to the system tray when transfers are active.</summary>
     public bool MinimizeToTrayOnClose { get; set; } = true;
 
+    /// <summary>Gets or sets the maximum concurrent folder scan workers (<c>0</c> selects automatic CPU-scaled parallelism).</summary>
+    public int ScanParallelism { get; set; }
+
     /// <summary>
     /// Creates a deep copy of this <see cref="AppSettings"/> instance so callers cannot mutate shared cached state.
     /// </summary>
@@ -89,7 +92,8 @@ public class AppSettings
         PriceTier3 = PriceTier3,
         PriceTier4 = PriceTier4,
         VerificationMode = VerificationMode,
-        MinimizeToTrayOnClose = MinimizeToTrayOnClose
+        MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+        ScanParallelism = ScanParallelism
     };
 }
 

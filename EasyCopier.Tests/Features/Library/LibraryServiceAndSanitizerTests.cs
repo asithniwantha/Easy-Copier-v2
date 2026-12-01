@@ -4,6 +4,7 @@ using EasyCopier.Features.Library.Scanning;
 using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Shared.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace EasyCopier.Tests.Features.Library;
@@ -119,6 +120,81 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(gameFolder, "data.bin"), "hello updated content");
         CacheValidationOutcome changedOutcome = await cacheService.ValidateCacheAsync(loaded, settings);
         Assert.Equal(CacheValidationResult.ItemsChanged, changedOutcome.Result);
+    }
+
+    [Fact]
+    public async Task LibraryCacheService_ValidateCacheAsync_UsesCheapTopLevelCheckAndDeepValidationDetectsNestedChanges()
+    {
+        string gameRoot = Path.Combine(_tempRoot, "Games");
+        string gameFolder = Path.Combine(gameRoot, "DeepGame");
+        string nestedDir = Path.Combine(gameFolder, "sub", "data");
+        _ = Directory.CreateDirectory(nestedDir);
+        string nestedFile = Path.Combine(nestedDir, "pak.bin");
+        await File.WriteAllTextAsync(Path.Combine(gameFolder, "root.bin"), "root");
+        await File.WriteAllTextAsync(nestedFile, "v1");
+
+        DateTime pinnedTopTime = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(gameFolder, pinnedTopTime);
+
+        string cachePath = Path.Combine(_tempRoot, "deep-cache.json");
+        LibraryCacheService cacheService = new(NullLogger<LibraryCacheService>.Instance, cachePath);
+
+        AppSettings settings = new() { GameSourceFolders = [gameRoot] };
+        GameEntry entry = new("DeepGame", gameFolder, 6, null, DateTime.UtcNow, false, LibraryCategory.Game);
+        await cacheService.CreateAndSaveSnapshotAsync([entry], settings);
+
+        LibraryCacheSnapshot? loaded = await cacheService.LoadCacheAsync();
+        Assert.NotNull(loaded);
+
+        // Modify ONLY a nested file and preserve top-level folder timestamp/entry count/top-level bytes.
+        await File.WriteAllTextAsync(nestedFile, "v2_longer_nested_payload");
+        Directory.SetLastWriteTimeUtc(gameFolder, pinnedTopTime);
+
+        // Fast startup check only inspects top-level mtime + entry count (+ top-level bytes).
+        CacheValidationOutcome quickOutcome = await cacheService.ValidateCacheAsync(loaded, settings);
+        Assert.Equal(CacheValidationResult.Valid, quickOutcome.Result);
+
+        // Lazy deep validation traverses nested directories and detects the change.
+        CacheValidationOutcome deepOutcome = await cacheService.ValidateCacheDeepAsync(loaded, settings);
+        Assert.Equal(CacheValidationResult.ItemsChanged, deepOutcome.Result);
+        Assert.Contains(deepOutcome.ChangedItems, p => p.EndsWith("DeepGame", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GameScannerService_PersistsFolderStatsCacheAcrossInstancesAndUsesConfiguredParallelism()
+    {
+        string gameRoot = Path.Combine(_tempRoot, "GamesStats");
+        string gameFolder = Path.Combine(gameRoot, "BigGame");
+        string subDir = Path.Combine(gameFolder, "sub");
+        _ = Directory.CreateDirectory(subDir);
+        await File.WriteAllBytesAsync(Path.Combine(gameFolder, "main.bin"), new byte[2048]);
+        DateTime fixedTime = new(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(gameFolder, fixedTime);
+
+        string statsPath = Path.Combine(_tempRoot, "folder_stats_cache.json");
+        GameScannerService firstScanner = new(NullLogger<GameScannerService>.Instance, Mock.Of<IThumbnailService>(), statsPath);
+        IReadOnlyList<GameEntry> scanned = await firstScanner.ScanLibraryAsync([gameRoot], LibraryCategory.Game, maxDegreeOfParallelism: 1);
+
+        Assert.Single(scanned);
+        Assert.Equal(2048L, scanned[0].TotalBytes);
+        Assert.True(File.Exists(statsPath));
+
+        // Add nested bytes while keeping top folder timestamp identical to prove second scanner hits persisted cache.
+        await File.WriteAllBytesAsync(Path.Combine(subDir, "extra.bin"), new byte[1024]);
+        Directory.SetLastWriteTimeUtc(gameFolder, fixedTime);
+
+        GameScannerService secondScanner = new(NullLogger<GameScannerService>.Instance, Mock.Of<IThumbnailService>(), statsPath);
+        (long cachedSize, _) = await secondScanner.GetFolderStatsAsync(gameFolder, long.MaxValue);
+        Assert.Equal(2048L, cachedSize);
+
+        // Updating folder mtime invalidates cached stats and recomputes full size.
+        Directory.SetLastWriteTimeUtc(gameFolder, fixedTime.AddSeconds(10));
+        (long refreshedSize, _) = await secondScanner.GetFolderStatsAsync(gameFolder, long.MaxValue);
+        Assert.Equal(3072L, refreshedSize);
+
+        Assert.Equal(1, GameScannerService.ResolveParallelism(1));
+        Assert.Equal(32, GameScannerService.ResolveParallelism(99));
+        Assert.InRange(GameScannerService.ResolveParallelism(0), 2, 6);
     }
 }
 
