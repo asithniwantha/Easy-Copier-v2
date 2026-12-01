@@ -165,7 +165,7 @@ Branch: `perf/history-and-scan`
   - Make directory enumeration async-friendly (`Task.Run`).
   - Keep hash modes only where a stored hash is useful.
 
-- [ ] **4.4 Aggregate batch progress**
+- [x] **4.4 Aggregate batch progress**
   - Files: `FileOperationProgressSink.cs`, `TransferQueueItem`
   - Progress/ETA across the whole batch; fix `hh\:mm\:ss` wrap (days); `FinishOperations` must not force 100% per game.
 

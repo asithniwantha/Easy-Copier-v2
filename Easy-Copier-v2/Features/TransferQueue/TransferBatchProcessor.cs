@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Security;
 using System.Text.Json;
 using EasyCopier.Features.Shell.Contracts;
@@ -130,6 +129,7 @@ public sealed class TransferBatchProcessor
             }
 
             AppSettings settings = _settingsService.LoadSettingsSync();
+            BatchProgressTracker progressTracker = new(progress, request.Items);
 
             for (int i = 0; i < request.Items.Count; i++)
             {
@@ -144,7 +144,9 @@ public sealed class TransferBatchProcessor
                     break;
                 }
 
-                results.Add(ProcessItem(request.Items[i], request, settings, progress, cancellationToken));
+                IProgress<TransferProgress>? itemProgress = progressTracker.CreateItemProgress(request.Items[i]);
+                results.Add(ProcessItem(request.Items[i], request, settings, itemProgress, cancellationToken));
+                progressTracker.CompleteItem(request.Items[i]);
             }
         }
         catch (Exception ex) when (!IsFatal(ex))
@@ -573,7 +575,7 @@ public sealed class TransferBatchProcessor
                     if (progress is not null && totalBytes > 0 && stopwatch.Elapsed - lastReport >= ProgressInterval)
                     {
                         lastReport = stopwatch.Elapsed;
-                        ReportMergeProgress(progress, speed, stopwatch.Elapsed, doneBytes, totalBytes);
+                        progress.Report(BatchProgressTracker.ComputeProgressMetrics(doneBytes, totalBytes, stopwatch.Elapsed, speed));
                     }
                 }
             }
@@ -582,28 +584,7 @@ public sealed class TransferBatchProcessor
             copiedFiles.Add(entry);
         }
 
-        progress?.Report(new TransferProgress(100.0, string.Empty, "Completed", 0));
         return doneBytes;
-    }
-
-    private static void ReportMergeProgress(
-        IProgress<TransferProgress> progress,
-        SlidingWindowSpeedCalculator speed,
-        TimeSpan elapsed,
-        long doneBytes,
-        long totalBytes)
-    {
-        double currentSpeed = speed.AddSample(elapsed, doneBytes);
-        double averageSpeed = elapsed.TotalSeconds > 0 ? doneBytes / elapsed.TotalSeconds : 0;
-        string remaining = averageSpeed > 0
-            ? TimeSpan.FromSeconds((totalBytes - doneBytes) / averageSpeed).ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture)
-            : "Calculating...";
-
-        progress.Report(new TransferProgress(
-            (double)doneBytes / totalBytes * 100.0,
-            FormattingHelpers.FormatBytes((long)currentSpeed) + "/s",
-            remaining,
-            currentSpeed));
     }
 
     private StepResult? Verify(

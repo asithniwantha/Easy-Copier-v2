@@ -280,20 +280,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         try
         {
-            Progress<TransferProgress> progress = new(p =>
-            {
-                RunOnUiThread(() =>
-                {
-                    item.ProgressPercentage = p.Percentage;
-                    item.SpeedText = p.SpeedText;
-                    item.RemainingTimeText = p.RemainingTimeText;
-
-                    if (p.BytesPerSecond is { } bytesPerSecond)
-                    {
-                        item.RecordSpeed(bytesPerSecond);
-                    }
-                });
-            });
+            Progress<TransferProgress> progress = new(p => RunOnUiThread(() => item.ApplyProgress(p)));
 
             TransferRequest request = new(item.Items, item.TargetDrive, item.DestinationPath);
             outcome = await _fileTransferService.TransferGamesAsync(request, progress, item.CancellationToken);

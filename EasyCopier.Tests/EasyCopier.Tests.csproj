@@ -91,6 +91,7 @@
     <Compile Include="..\Easy-Copier-v2\Features\SmartAdder\SmartAdderHistoryViewModel.cs" Link="Linked\Features\SmartAdder\SmartAdderHistoryViewModel.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\SmartAdder\SmartAdderViewModel.cs" Link="Linked\Features\SmartAdder\SmartAdderViewModel.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\Models\*.cs" Link="Linked\Features\TransferQueue\Models\%(Filename)%(Extension)" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\BatchProgressTracker.cs" Link="Linked\Features\TransferQueue\BatchProgressTracker.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveCoordinatorService.cs" Link="Linked\Features\TransferQueue\DriveCoordinatorService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveDiscoveryService.cs" Link="Linked\Features\TransferQueue\DriveDiscoveryService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveValidationService.cs" Link="Linked\Features\TransferQueue\DriveValidationService.cs" />

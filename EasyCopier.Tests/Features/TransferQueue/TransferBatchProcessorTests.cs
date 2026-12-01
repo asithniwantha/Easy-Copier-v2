@@ -14,6 +14,8 @@ internal sealed class FakeShellCopyEngine : IShellCopyEngine
 {
     public Func<string, string, CancellationToken, bool>? CopyBehavior { get; set; }
 
+    public Action<string, IProgress<TransferProgress>?, long>? ProgressBehavior { get; set; }
+
     public bool FailDelete { get; set; }
 
     public List<string> CopiedNames { get; } = [];
@@ -29,6 +31,7 @@ internal sealed class FakeShellCopyEngine : IShellCopyEngine
         }
 
         CopyAll(sourcePath, destination);
+        ProgressBehavior?.Invoke(destName, progress, totalBytes);
         return true;
     }
 
@@ -359,5 +362,36 @@ public sealed class TransferBatchProcessorTests : IDisposable
         Assert.True(mergeOutcome.Success, mergeOutcome.Message);
         Assert.Equal(2, sourceEnumCount);
         Assert.Contains("extra.bin", Assert.Single(mergeOutcome.ItemResults!).SubFilesJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MultiItemBatch_ReportsAggregateProgressAcrossItemsAndNeverForces100MidBatch()
+    {
+        string first = CreateSource("First", ("f.txt", "1"));
+        string second = CreateSource("Second", ("s.txt", "2"));
+
+        List<double> reportedPercentages = [];
+        _engine.ProgressBehavior = (_, progress, _) =>
+        {
+            progress?.Report(new TransferProgress(50.0, "10 MB/s", "00:00:05", 10_000_000));
+            progress?.Report(new TransferProgress(100.0, "10 MB/s", "00:00:00", 10_000_000));
+        };
+
+        CallbackProgress<TransferProgress> outerProgress = new(p => reportedPercentages.Add(p.Percentage));
+
+        // 100 bytes + 300 bytes = 400 bytes total: First finishes at 25% of batch, Second scales 25% -> 100%.
+        TransferOutcome outcome = CreateProcessor(CopyVerificationMode.None).Process(
+            Request(
+                Item("First", first, bytes: 100),
+                Item("Second", second, bytes: 300)),
+            outerProgress,
+            CancellationToken.None);
+
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Equal(4, reportedPercentages.Count);
+        Assert.Equal(12.5, reportedPercentages[0], precision: 2);
+        Assert.Equal(25.0, reportedPercentages[1], precision: 2);
+        Assert.Equal(62.5, reportedPercentages[2], precision: 2);
+        Assert.Equal(100.0, reportedPercentages[3], precision: 2);
     }
 }

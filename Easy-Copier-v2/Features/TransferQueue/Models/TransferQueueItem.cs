@@ -241,6 +241,34 @@ public sealed partial class TransferQueueItem(
         }
     }
 
+    /// <summary>Applies an active batch progress update while this item is running, keeping progress monotonic.</summary>
+    public void ApplyProgress(TransferProgress progress)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+
+        lock (_stateLock)
+        {
+            if (_disposed || Status != TransferQueueItemStatus.InProgress)
+            {
+                return;
+            }
+        }
+
+        double clamped = Math.Clamp(progress.Percentage, 0.0, 100.0);
+        if (clamped >= ProgressPercentage)
+        {
+            ProgressPercentage = clamped;
+        }
+
+        SpeedText = progress.SpeedText;
+        RemainingTimeText = progress.RemainingTimeText;
+
+        if (progress.BytesPerSecond is { } bytesPerSecond)
+        {
+            RecordSpeed(bytesPerSecond);
+        }
+    }
+
     /// <summary>Records the final status of a run that was started with <see cref="TryBeginRun"/>.</summary>
     public void FinishRun(TransferQueueItemStatus finalStatus, string message)
     {
