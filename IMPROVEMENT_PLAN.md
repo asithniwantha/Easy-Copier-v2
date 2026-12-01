@@ -158,7 +158,7 @@ Branch: `perf/history-and-scan`
 - [x] **4.2 Single enumeration of source tree**
   - Reuse the file list from the stats pass for `CaptureSubFilesJson` and verification.
 
-- [ ] **4.3 Verification speedup**
+- [x] **4.3 Verification speedup**
   - Files: `VerificationService.cs`
   - Direct chunked source-vs-destination comparison (early exit); read both files in parallel.
   - `QuickSizeAndCount` must compare counts and detect extra files.

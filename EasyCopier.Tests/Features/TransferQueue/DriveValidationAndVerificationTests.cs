@@ -100,5 +100,89 @@ public sealed class DriveValidationAndVerificationTests : IDisposable
         Assert.False(shaFail.IsSuccess);
         Assert.Contains("data.bin", shaFail.MismatchedFiles![0], StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task VerificationService_QuickSizeAndCount_DetectsMissingAndExtraFiles()
+    {
+        string srcDir = Path.Combine(_tempRoot, "QuickSrc");
+        string dstDir = Path.Combine(_tempRoot, "QuickDst");
+        Directory.CreateDirectory(srcDir);
+        Directory.CreateDirectory(dstDir);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "one.txt"), "1111");
+        await File.WriteAllTextAsync(Path.Combine(dstDir, "one.txt"), "1111");
+
+        VerificationService service = new(NullLogger<VerificationService>.Instance);
+
+        // Extra file at destination must fail full directory QuickSizeAndCount check.
+        string extraPath = Path.Combine(dstDir, "extra.txt");
+        await File.WriteAllTextAsync(extraPath, "unexpected");
+        VerificationResult extraFail = await service.VerifyCopyAsync(srcDir, dstDir, CopyVerificationMode.QuickSizeAndCount);
+        Assert.False(extraFail.IsSuccess);
+        Assert.Contains(extraFail.MismatchedFiles!, m => m.Contains("extra.txt", StringComparison.Ordinal));
+
+        // Same extra file is tolerated when verifying only specific merged files.
+        VerificationResult mergeOk = await service.VerifyFilesAsync(
+            srcDir,
+            dstDir,
+            [new EasyCopier.Features.TransferQueue.Models.SourceFileEntry("one.txt", 4)],
+            CopyVerificationMode.QuickSizeAndCount,
+            checkExtraDestinationFiles: false);
+        Assert.True(mergeOk.IsSuccess);
+
+        // Empty source directory must still detect extra destination files.
+        string emptySrc = Path.Combine(_tempRoot, "EmptySrc");
+        Directory.CreateDirectory(emptySrc);
+        VerificationResult emptySrcFail = await service.VerifyFilesAsync(
+            emptySrc,
+            dstDir,
+            Array.Empty<EasyCopier.Features.TransferQueue.Models.SourceFileEntry>(),
+            CopyVerificationMode.QuickSizeAndCount,
+            checkExtraDestinationFiles: true);
+        Assert.False(emptySrcFail.IsSuccess);
+
+        // Missing expected file at destination must fail.
+        File.Delete(extraPath);
+        File.Delete(Path.Combine(dstDir, "one.txt"));
+        VerificationResult missingFail = await service.VerifyCopyAsync(srcDir, dstDir, CopyVerificationMode.QuickSizeAndCount);
+        Assert.False(missingFail.IsSuccess);
+        Assert.Contains(missingFail.MismatchedFiles!, m => m.Contains("one.txt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task VerificationService_DirectParallelChunkComparison_DetectsEarlyAndTailCorruption()
+    {
+        string srcFile = Path.Combine(_tempRoot, "large-src.bin");
+        string dstFile = Path.Combine(_tempRoot, "large-dst.bin");
+
+        // > 2 MiB so direct chunk comparison spans multiple 1 MiB chunks.
+        byte[] data = new byte[(2 * 1024 * 1024) + 513];
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = (byte)((i * 31) % 251);
+        }
+
+        await File.WriteAllBytesAsync(srcFile, data);
+        await File.WriteAllBytesAsync(dstFile, data);
+
+        VerificationService service = new(NullLogger<VerificationService>.Instance);
+        Assert.True((await service.VerifyCopyAsync(srcFile, dstFile, CopyVerificationMode.FastXxHash64)).IsSuccess);
+        Assert.True((await service.VerifyCopyAsync(srcFile, dstFile, CopyVerificationMode.FullSha256)).IsSuccess);
+
+        // Flip byte in chunk 0 (early exit path).
+        byte[] headCorrupt = [.. data];
+        headCorrupt[0] ^= 0x5A;
+        await File.WriteAllBytesAsync(dstFile, headCorrupt);
+        VerificationResult headFail = await service.VerifyCopyAsync(srcFile, dstFile, CopyVerificationMode.FullSha256);
+        Assert.False(headFail.IsSuccess);
+        Assert.Contains("large-dst.bin", headFail.MismatchedFiles![0], StringComparison.Ordinal);
+
+        // Flip very last byte (final partial chunk).
+        byte[] tailCorrupt = [.. data];
+        tailCorrupt[^1] ^= 0x5A;
+        await File.WriteAllBytesAsync(dstFile, tailCorrupt);
+        VerificationResult tailFail = await service.VerifyCopyAsync(srcFile, dstFile, CopyVerificationMode.FastXxHash64);
+        Assert.False(tailFail.IsSuccess);
+        Assert.Contains("large-dst.bin", tailFail.MismatchedFiles![0], StringComparison.Ordinal);
+    }
 }
 
