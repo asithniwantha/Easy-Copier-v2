@@ -313,16 +313,16 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
         }
 
         string formattedBytes = FormattingHelpers.FormatBytes(itemsToDelete.Sum(i => i.TotalBytes));
-        string message = string.Format(
-            CultureInfo.InvariantCulture,
-            "Are you sure you want to move {0} duplicate item(s) ({1}) to the Windows Recycle Bin?\n\nYou can restore them from the Recycle Bin if needed.",
-            itemsToDelete.Count,
-            formattedBytes);
+        IReadOnlyList<string> permanentPaths = _safeDeletionService.GetPathsWithoutRecycleBin(
+            itemsToDelete.Select(i => i.FolderPath)) ?? [];
+
+        (string dialogTitle, string message, string primaryButtonText, string deletingStatus, string completedFormat) =
+            BuildDeletionMessaging(itemsToDelete.Count, formattedBytes, permanentPaths.Count);
 
         bool confirmed = await _dialogService.ShowConfirmationDialogAsync(
-            "Confirm Recycle Bin Cleanup",
+            dialogTitle,
             message,
-            primaryButtonText: "Recycle Items",
+            primaryButtonText: primaryButtonText,
             closeButtonText: "Cancel").ConfigureAwait(false);
 
         if (!confirmed)
@@ -332,7 +332,7 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
 
         IsDeleting = true;
         DeletionProgress = 0;
-        StatusMessage = "Moving selected duplicates to the Windows Recycle Bin...";
+        StatusMessage = deletingStatus;
 
         try
         {
@@ -381,7 +381,7 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
 
                 StatusMessage = string.Format(
                     CultureInfo.InvariantCulture,
-                    "Recycled {0} item(s) successfully ({1} recovered).",
+                    completedFormat,
                     result.SucceededCount,
                     FormattingHelpers.FormatBytes(result.RecoveredBytes));
             });
@@ -399,6 +399,54 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 DeletionProgress = 0;
             });
         }
+    }
+
+    private static (string DialogTitle, string Message, string PrimaryButtonText, string DeletingStatus, string CompletedFormat) BuildDeletionMessaging(
+        int totalCount,
+        string formattedBytes,
+        int permanentCount)
+    {
+        if (permanentCount <= 0)
+        {
+            return (
+                "Confirm Recycle Bin Cleanup",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Are you sure you want to move {0} duplicate item(s) ({1}) to the Windows Recycle Bin?\n\nYou can restore them from the Recycle Bin if needed.",
+                    totalCount,
+                    formattedBytes),
+                "Recycle Items",
+                "Moving selected duplicates to the Windows Recycle Bin...",
+                "Recycled {0} item(s) successfully ({1} recovered).");
+        }
+
+        if (permanentCount >= totalCount)
+        {
+            return (
+                "Confirm Permanent Deletion",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Warning: {0} selected item(s) ({1}) are on a removable or network drive without a Windows Recycle Bin and will be permanently deleted.\n\nThis action cannot be undone. Are you sure you want to delete them permanently?",
+                    totalCount,
+                    formattedBytes),
+                "Delete Permanently",
+                "Deleting selected duplicates permanently...",
+                "Deleted {0} item(s) permanently ({1} recovered).");
+        }
+
+        int recycleCount = totalCount - permanentCount;
+        return (
+            "Confirm Cleanup (Some Permanent)",
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "Are you sure you want to delete {0} duplicate item(s) ({1})?\n\nWarning: {2} item(s) are on a removable or network drive without a Windows Recycle Bin and will be permanently deleted (cannot be undone). The remaining {3} item(s) will be moved to the Windows Recycle Bin.",
+                totalCount,
+                formattedBytes,
+                permanentCount,
+                recycleCount),
+            "Delete Items",
+            "Cleaning up selected duplicates...",
+            "Cleaned up {0} item(s) successfully ({1} recovered).");
     }
 
     private void RecalculateSelectionMetrics()

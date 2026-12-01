@@ -101,7 +101,7 @@ Branch: `fix/lifecycle-guards`
   - `App_UnhandledException`: log, show a user-facing dialog/toast with "Open log", only set `Handled` when recoverable.
   - Startup: if history DB init fails, show an error and exit/degrade cleanly instead of logging after the window is shown.
 
-- [ ] **2.6 Safer deletion & Explorer args**
+- [x] **2.6 Safer deletion & Explorer args**
   - `SafeDeletionService`: detect removable/network drives (no Recycle Bin) and warn in the confirmation text.
   - `ProcessService.OpenInExplorer`: quote the path argument.
 
@@ -348,8 +348,8 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 
 | Phase | Theme | Status |
 | :-- | :-- | :-- |
-| 1 | Transfer data safety & queue correctness | ☐ |
-| 2 | User-protection guards | ☐ |
+| 1 | Transfer data safety & queue correctness | ☑ |
+| 2 | User-protection guards | ☑ |
 | 3 | Persistence & reliability | ☐ |
 | 4 | Performance | ☐ |
 | 5 | Architecture & product | ☐ |

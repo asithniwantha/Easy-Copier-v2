@@ -39,15 +39,15 @@ public partial class ProcessService : IProcessService
     /// <inheritdoc />
     public void OpenInExplorer(string path)
     {
+        ProcessStartInfo? startInfo = ExplorerLaunchHelper.BuildOpenInExplorerStartInfo(path);
+        if (startInfo is null)
+        {
+            return;
+        }
+
         try
         {
-            // Shell-executing the path itself avoids hand-quoting arguments for explorer.exe
-            // and still opens folders in Explorer and URLs in the default browser.
-            _ = Process.Start(new ProcessStartInfo
-            {
-                FileName = path,
-                UseShellExecute = true
-            });
+            _ = Process.Start(startInfo);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException or PlatformNotSupportedException or IOException)
         {
@@ -141,4 +141,3 @@ public partial class ProcessService : IProcessService
         });
     }
 }
-
