@@ -137,7 +137,7 @@ Branch: `fix/persistence`
   - Add a polling/`WM_DEVICECHANGE` fallback if the WMI watcher fails.
   - Lower per-refresh log level to Debug.
 
-- [ ] **3.5 Better space validation**
+- [x] **3.5 Better space validation**
   - Files: `DriveValidationService.cs`
   - Account for cluster slack, Replace/merge deltas, FAT32 path length, invalid characters, and file-count limits; make the merge/overwrite warning specific.
 
