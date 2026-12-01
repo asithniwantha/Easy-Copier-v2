@@ -29,5 +29,18 @@ public interface IVerificationService
         CopyVerificationMode mode,
         IProgress<double>? progress = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Asynchronously validates pre-enumerated source file entries (relative paths and known sizes)
+    /// against <paramref name="destinationRoot"/> without re-enumerating the source directory.
+    /// </summary>
+    Task<VerificationResult> VerifyFilesAsync(
+        string sourceRoot,
+        string destinationRoot,
+        IReadOnlyCollection<SourceFileEntry> files,
+        CopyVerificationMode mode,
+        bool checkExtraDestinationFiles = false,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default);
 }
 

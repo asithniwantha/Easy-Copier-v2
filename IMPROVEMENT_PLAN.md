@@ -155,7 +155,7 @@ Branch: `perf/history-and-scan`
   - List queries stop selecting `SubFilesJson`; load it lazily for the details drawer.
   - Optionally move sub-files to a child table.
 
-- [ ] **4.2 Single enumeration of source tree**
+- [x] **4.2 Single enumeration of source tree**
   - Reuse the file list from the stats pass for `CaptureSubFilesJson` and verification.
 
 - [ ] **4.3 Verification speedup**

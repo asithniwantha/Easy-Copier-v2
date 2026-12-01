@@ -93,7 +93,61 @@ public sealed class VerificationService : IVerificationService
                 workList.Add((srcFile, Path.Combine(destinationRoot, relPath), relPath, new FileInfo(srcFile).Length));
             }
 
-            return await VerifyWorkListAsync(workList, destinationRoot, mode, progress, cancellationToken);
+            return await VerifyWorkListAsync(workList, destinationRoot, mode, checkExtraDestinationFiles: false, progress, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Verification cancelled by user for {Dest}", destinationRoot);
+            return new VerificationResult(false, "Verification was cancelled by user.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException or CryptographicException)
+        {
+            _logger.LogError(ex, "Unexpected error during verification between {Source} and {Dest}", sourceRoot, destinationRoot);
+            return new VerificationResult(false, $"Verification error: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<VerificationResult> VerifyFilesAsync(
+        string sourceRoot,
+        string destinationRoot,
+        IReadOnlyCollection<SourceFileEntry> files,
+        CopyVerificationMode mode,
+        bool checkExtraDestinationFiles = false,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
+        if (mode == CopyVerificationMode.None)
+        {
+            return new VerificationResult(true);
+        }
+
+        try
+        {
+            if (!Directory.Exists(destinationRoot))
+            {
+                return new VerificationResult(false, $"Destination directory does not exist: {destinationRoot}");
+            }
+
+            if (files.Count == 0 && !checkExtraDestinationFiles)
+            {
+                progress?.Report(100.0);
+                return new VerificationResult(true);
+            }
+
+            List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = new(files.Count);
+            foreach (SourceFileEntry entry in files)
+            {
+                workList.Add((
+                    Path.Combine(sourceRoot, entry.RelativePath),
+                    Path.Combine(destinationRoot, entry.RelativePath),
+                    entry.RelativePath,
+                    entry.Length));
+            }
+
+            return await VerifyWorkListAsync(workList, destinationRoot, mode, checkExtraDestinationFiles, progress, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -170,13 +224,14 @@ public sealed class VerificationService : IVerificationService
             workList.Add((srcFile, Path.Combine(destinationDir, relPath), relPath, new FileInfo(srcFile).Length));
         }
 
-        return await VerifyWorkListAsync(workList, destinationDir, mode, progress, cancellationToken);
+        return await VerifyWorkListAsync(workList, destinationDir, mode, checkExtraDestinationFiles: true, progress, cancellationToken);
     }
 
     private async Task<VerificationResult> VerifyWorkListAsync(
         List<(string SrcPath, string DstPath, string RelPath, long Size)> workList,
         string destinationDir,
         CopyVerificationMode mode,
+        bool checkExtraDestinationFiles,
         IProgress<double>? progress,
         CancellationToken cancellationToken)
     {
@@ -228,6 +283,20 @@ public sealed class VerificationService : IVerificationService
             if (totalBytes > 0)
             {
                 progress?.Report((double)processedBytes / totalBytes * 100.0);
+            }
+        }
+
+        if (checkExtraDestinationFiles)
+        {
+            HashSet<string> expected = new(workList.Select(w => w.RelPath), StringComparer.OrdinalIgnoreCase);
+            foreach (string dstFile in Directory.EnumerateFiles(destinationDir, "*", SearchOption.AllDirectories))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string rel = Path.GetRelativePath(destinationDir, dstFile);
+                if (!expected.Contains(rel))
+                {
+                    mismatchedFiles.Add($"{rel} (unexpected extra file at destination)");
+                }
             }
         }
 

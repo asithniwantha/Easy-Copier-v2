@@ -8,6 +8,7 @@ using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.UI.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.TransferQueue;
@@ -26,6 +27,7 @@ public sealed class TransferBatchProcessor
     private readonly ISettingsService _settingsService;
     private readonly IVerificationService _verificationService;
     private readonly IShellCopyEngine _copyEngine;
+    private readonly Func<string, SourceTreeSnapshot> _sourceTreeEnumerator;
 
     private enum StepOutcome
     {
@@ -39,21 +41,66 @@ public sealed class TransferBatchProcessor
     /// <summary>
     /// Initializes a new instance of the <see cref="TransferBatchProcessor"/> class.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public TransferBatchProcessor(
         ILogger<TransferBatchProcessor> logger,
         ISettingsService settingsService,
         IVerificationService verificationService,
         IShellCopyEngine copyEngine)
+        : this(logger, settingsService, verificationService, copyEngine, EnumerateSourceTree)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TransferBatchProcessor"/> class with a custom source-tree enumerator (used in unit tests).
+    /// </summary>
+    public TransferBatchProcessor(
+        ILogger<TransferBatchProcessor> logger,
+        ISettingsService settingsService,
+        IVerificationService verificationService,
+        IShellCopyEngine copyEngine,
+        Func<string, SourceTreeSnapshot> sourceTreeEnumerator)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(settingsService);
         ArgumentNullException.ThrowIfNull(verificationService);
         ArgumentNullException.ThrowIfNull(copyEngine);
+        ArgumentNullException.ThrowIfNull(sourceTreeEnumerator);
 
         _logger = logger;
         _settingsService = settingsService;
         _verificationService = verificationService;
         _copyEngine = copyEngine;
+        _sourceTreeEnumerator = sourceTreeEnumerator;
+    }
+
+    /// <summary>
+    /// Enumerates subdirectories and files under <paramref name="sourcePath"/> in a single filesystem pass.
+    /// </summary>
+    public static SourceTreeSnapshot EnumerateSourceTree(string sourcePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+
+        List<string> directories = [];
+        List<SourceFileEntry> files = [];
+        long totalBytes = 0;
+
+        DirectoryInfo root = new(sourcePath);
+        foreach (FileSystemInfo entry in root.EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+        {
+            string relative = Path.GetRelativePath(sourcePath, entry.FullName);
+            if (entry is DirectoryInfo)
+            {
+                directories.Add(relative);
+            }
+            else if (entry is FileInfo file)
+            {
+                totalBytes += file.Length;
+                files.Add(new SourceFileEntry(relative, file.Length));
+            }
+        }
+
+        return new SourceTreeSnapshot(directories, files, totalBytes);
     }
 
     /// <summary>
@@ -219,11 +266,31 @@ public sealed class TransferBatchProcessor
                 return Describe(game.Name, game.FolderPath, destPath, "Skipped", 0, 0, string.Empty, string.Empty, stopwatch.Elapsed);
             }
 
+            bool sourceTreeFailed = false;
+            SourceTreeSnapshot? sourceTree = null;
+            SourceTreeSnapshot EnsureSourceTree()
+            {
+                if (sourceTree is null)
+                {
+                    try
+                    {
+                        sourceTree = _sourceTreeEnumerator(game.FolderPath);
+                    }
+                    catch
+                    {
+                        sourceTreeFailed = true;
+                        throw;
+                    }
+                }
+
+                return sourceTree;
+            }
+
             StepResult step = item.Action switch
             {
-                CopyAction.Replace when PathExists(destPath) => ReplaceExisting(game, request.DestinationPath, destPath, settings, progress, cancellationToken),
-                CopyAction.Merge when Directory.Exists(destPath) && Directory.Exists(game.FolderPath) => MergeInto(game, destPath, settings, progress, cancellationToken),
-                _ => CopyNew(game, request.DestinationPath, destPath, settings, progress, cancellationToken)
+                CopyAction.Replace when PathExists(destPath) => ReplaceExisting(game, request.DestinationPath, destPath, EnsureSourceTree, settings, progress, cancellationToken),
+                CopyAction.Merge when Directory.Exists(destPath) && Directory.Exists(game.FolderPath) => MergeInto(game, destPath, EnsureSourceTree, settings, progress, cancellationToken),
+                _ => CopyNew(game, request.DestinationPath, destPath, EnsureSourceTree, settings, progress, cancellationToken)
             };
 
             switch (step.Outcome)
@@ -238,7 +305,7 @@ public sealed class TransferBatchProcessor
                         game.TotalBytes,
                         FormattingHelpers.CalculatePrice(game.TotalBytes, settings),
                         string.Empty,
-                        CaptureSubFilesJson(game.FolderPath),
+                        sourceTreeFailed ? string.Empty : CaptureSubFilesJson(sourceTree ?? TryCaptureSourceTree(game.FolderPath), game.FolderPath),
                         stopwatch.Elapsed);
 
                 case StepOutcome.Cancelled:
@@ -247,7 +314,16 @@ public sealed class TransferBatchProcessor
 
                 default:
                     _logger.LogWarning("Copy failed: {Game}: {Error}", game.Name, step.Error);
-                    return Describe(game.Name, game.FolderPath, destPath, "Failed", 0, 0, step.Error, CaptureSubFilesJson(game.FolderPath), stopwatch.Elapsed);
+                    return Describe(
+                        game.Name,
+                        game.FolderPath,
+                        destPath,
+                        "Failed",
+                        0,
+                        0,
+                        step.Error,
+                        sourceTreeFailed ? string.Empty : CaptureSubFilesJson(sourceTree ?? TryCaptureSourceTree(game.FolderPath), game.FolderPath),
+                        stopwatch.Elapsed);
             }
         }
         catch (OperationCanceledException)
@@ -293,6 +369,7 @@ public sealed class TransferBatchProcessor
         GameEntry game,
         string destFolder,
         string destPath,
+        Func<SourceTreeSnapshot> ensureSourceTree,
         AppSettings settings,
         IProgress<TransferProgress>? progress,
         CancellationToken cancellationToken)
@@ -316,7 +393,7 @@ public sealed class TransferBatchProcessor
             return new StepResult(StepOutcome.Failed, "Copy operation failed");
         }
 
-        StepResult? verificationFailure = Verify(game.FolderPath, destPath, settings, progress, cancellationToken);
+        StepResult? verificationFailure = Verify(game.FolderPath, destPath, ensureSourceTree, settings, progress, cancellationToken);
         if (verificationFailure is not null)
         {
             if (verificationFailure.Outcome == StepOutcome.Cancelled && !existedBefore)
@@ -334,6 +411,7 @@ public sealed class TransferBatchProcessor
         GameEntry game,
         string destFolder,
         string destPath,
+        Func<SourceTreeSnapshot> ensureSourceTree,
         AppSettings settings,
         IProgress<TransferProgress>? progress,
         CancellationToken cancellationToken)
@@ -358,7 +436,7 @@ public sealed class TransferBatchProcessor
                 : new StepResult(StepOutcome.Failed, "Copy operation failed; the original was kept.");
         }
 
-        StepResult? verificationFailure = Verify(game.FolderPath, tempPath, settings, progress, cancellationToken);
+        StepResult? verificationFailure = Verify(game.FolderPath, tempPath, ensureSourceTree, settings, progress, cancellationToken);
         if (verificationFailure is not null)
         {
             TryDeletePartial(tempPath);
@@ -397,16 +475,18 @@ public sealed class TransferBatchProcessor
     private StepResult MergeInto(
         GameEntry game,
         string destPath,
+        Func<SourceTreeSnapshot> ensureSourceTree,
         AppSettings settings,
         IProgress<TransferProgress>? progress,
         CancellationToken cancellationToken)
     {
-        List<string> copiedFiles = [];
+        List<SourceFileEntry> copiedFiles = [];
         string? currentFile = null;
 
         try
         {
-            long copiedBytes = MergeDirectory(game.FolderPath, destPath, copiedFiles, progress, path => currentFile = path, cancellationToken);
+            SourceTreeSnapshot sourceTree = ensureSourceTree();
+            long copiedBytes = MergeDirectory(game.FolderPath, destPath, sourceTree, copiedFiles, progress, path => currentFile = path, cancellationToken);
 
             StepResult? verificationFailure = VerifyFiles(game.FolderPath, destPath, copiedFiles, settings, progress, cancellationToken);
             return verificationFailure ?? new StepResult(StepOutcome.Succeeded, BytesCopied: copiedBytes);
@@ -419,9 +499,9 @@ public sealed class TransferBatchProcessor
             }
 
             // Roll back to the state before the merge so a cancelled merge leaves nothing half-copied.
-            foreach (string relative in copiedFiles)
+            foreach (SourceFileEntry entry in copiedFiles)
             {
-                TryDeletePartial(Path.Combine(destPath, relative));
+                TryDeletePartial(Path.Combine(destPath, entry.RelativePath));
             }
 
             return new StepResult(StepOutcome.Cancelled);
@@ -439,44 +519,44 @@ public sealed class TransferBatchProcessor
     }
 
     /// <summary>
-    /// Copies every source file missing at the destination, recording each in <paramref name="copiedFiles"/> as a relative path.
+    /// Copies every source file missing at the destination, recording each in <paramref name="copiedFiles"/>.
     /// Existing destination files are left untouched.
     /// </summary>
     private static long MergeDirectory(
         string sourceDir,
         string destDir,
-        List<string> copiedFiles,
+        SourceTreeSnapshot sourceTree,
+        List<SourceFileEntry> copiedFiles,
         IProgress<TransferProgress>? progress,
         Action<string?> setCurrentFile,
         CancellationToken cancellationToken)
     {
-        foreach (string directory in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.AllDirectories))
+        foreach (string directory in sourceTree.Directories)
         {
-            _ = Directory.CreateDirectory(Path.Combine(destDir, Path.GetRelativePath(sourceDir, directory)));
+            _ = Directory.CreateDirectory(Path.Combine(destDir, directory));
         }
 
-        List<(string Source, string Relative, long Size)> pending = [];
-        foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+        List<(string Source, SourceFileEntry Entry)> pending = [];
+        foreach (SourceFileEntry entry in sourceTree.Files)
         {
-            string relative = Path.GetRelativePath(sourceDir, file);
-            if (!File.Exists(Path.Combine(destDir, relative)))
+            if (!File.Exists(Path.Combine(destDir, entry.RelativePath)))
             {
-                pending.Add((file, relative, new FileInfo(file).Length));
+                pending.Add((Path.Combine(sourceDir, entry.RelativePath), entry));
             }
         }
 
-        long totalBytes = pending.Sum(p => p.Size);
+        long totalBytes = pending.Sum(p => p.Entry.Length);
         long doneBytes = 0;
         Stopwatch stopwatch = Stopwatch.StartNew();
         SlidingWindowSpeedCalculator speed = new();
         TimeSpan lastReport = -ProgressInterval;
         byte[] buffer = new byte[MergeBufferSize];
 
-        foreach ((string source, string relative, long _) in pending)
+        foreach ((string source, SourceFileEntry entry) in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            string target = Path.Combine(destDir, relative);
+            string target = Path.Combine(destDir, entry.RelativePath);
             _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             setCurrentFile(target);
 
@@ -499,7 +579,7 @@ public sealed class TransferBatchProcessor
             }
 
             setCurrentFile(null);
-            copiedFiles.Add(relative);
+            copiedFiles.Add(entry);
         }
 
         progress?.Report(new TransferProgress(100.0, string.Empty, "Completed", 0));
@@ -529,6 +609,7 @@ public sealed class TransferBatchProcessor
     private StepResult? Verify(
         string sourcePath,
         string destPath,
+        Func<SourceTreeSnapshot> ensureSourceTree,
         AppSettings settings,
         IProgress<TransferProgress>? progress,
         CancellationToken cancellationToken)
@@ -539,10 +620,40 @@ public sealed class TransferBatchProcessor
         }
 
         _logger.LogInformation("Verifying {Dest} with mode {Mode}", destPath, settings.VerificationMode);
-        VerificationResult result = _verificationService
-            .VerifyCopyAsync(sourcePath, destPath, settings.VerificationMode, CreateVerifyProgress(progress), cancellationToken)
-            .GetAwaiter()
-            .GetResult();
+
+        VerificationResult result;
+        if (Directory.Exists(sourcePath))
+        {
+            SourceTreeSnapshot snapshot;
+            try
+            {
+                snapshot = ensureSourceTree();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+            {
+                _logger.LogError(ex, "Verification enumeration failed for {Source}", sourcePath);
+                return new StepResult(StepOutcome.Failed, $"Verification error: {ex.Message}");
+            }
+
+            result = _verificationService
+                .VerifyFilesAsync(
+                    sourcePath,
+                    destPath,
+                    snapshot.Files,
+                    settings.VerificationMode,
+                    checkExtraDestinationFiles: true,
+                    CreateVerifyProgress(progress),
+                    cancellationToken)
+                .GetAwaiter()
+                .GetResult();
+        }
+        else
+        {
+            result = _verificationService
+                .VerifyCopyAsync(sourcePath, destPath, settings.VerificationMode, CreateVerifyProgress(progress), cancellationToken)
+                .GetAwaiter()
+                .GetResult();
+        }
 
         return ToStepFailure(result, cancellationToken);
     }
@@ -550,7 +661,7 @@ public sealed class TransferBatchProcessor
     private StepResult? VerifyFiles(
         string sourceRoot,
         string destRoot,
-        List<string> relativePaths,
+        List<SourceFileEntry> copiedFiles,
         AppSettings settings,
         IProgress<TransferProgress>? progress,
         CancellationToken cancellationToken)
@@ -560,9 +671,16 @@ public sealed class TransferBatchProcessor
             return null;
         }
 
-        _logger.LogInformation("Verifying {Count} merged file(s) in {Dest}", relativePaths.Count, destRoot);
+        _logger.LogInformation("Verifying {Count} merged file(s) in {Dest}", copiedFiles.Count, destRoot);
         VerificationResult result = _verificationService
-            .VerifyFilesAsync(sourceRoot, destRoot, relativePaths, settings.VerificationMode, CreateVerifyProgress(progress), cancellationToken)
+            .VerifyFilesAsync(
+                sourceRoot,
+                destRoot,
+                copiedFiles,
+                settings.VerificationMode,
+                checkExtraDestinationFiles: false,
+                CreateVerifyProgress(progress),
+                cancellationToken)
             .GetAwaiter()
             .GetResult();
 
@@ -597,21 +715,50 @@ public sealed class TransferBatchProcessor
         return new StepResult(StepOutcome.Failed, error);
     }
 
-    private string CaptureSubFilesJson(string sourcePath)
+    private SourceTreeSnapshot? TryCaptureSourceTree(string sourcePath)
     {
         try
         {
             if (Directory.Exists(sourcePath))
             {
-                return JsonSerializer.Serialize(Directory.GetFiles(sourcePath, "*", SearchOption.AllDirectories));
+                return _sourceTreeEnumerator(sourcePath);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
         {
             _logger.LogWarning(ex, "Failed to scan source directory for sub-files: {Path}", sourcePath);
         }
 
-        return string.Empty;
+        return null;
+    }
+
+    private string CaptureSubFilesJson(SourceTreeSnapshot? sourceTree, string sourcePath)
+    {
+        if (sourceTree is null)
+        {
+            return string.Empty;
+        }
+
+        if (sourceTree.Files.Count == 0)
+        {
+            return "[]";
+        }
+
+        try
+        {
+            string[] paths = new string[sourceTree.Files.Count];
+            for (int i = 0; i < sourceTree.Files.Count; i++)
+            {
+                paths[i] = sourceTree.Files[i].RelativePath;
+            }
+
+            return JsonSerializer.Serialize(paths);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            _logger.LogWarning(ex, "Failed to serialize sub-files for: {Path}", sourcePath);
+            return string.Empty;
+        }
     }
 
     /// <summary>Best-effort removal of output this service created itself.</summary>

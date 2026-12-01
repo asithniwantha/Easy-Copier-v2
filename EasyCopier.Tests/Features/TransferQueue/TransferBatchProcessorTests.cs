@@ -317,4 +317,47 @@ public sealed class TransferBatchProcessorTests : IDisposable
         Assert.Equal("Skipped", Assert.Single(outcome.ItemResults!).StatusText);
         Assert.Empty(_engine.CopiedNames);
     }
+
+    [Fact]
+    public void CopyNewAndMerge_EnumerateSourceDirectoryAtMostOnceForStatsVerificationAndSubFiles()
+    {
+        string source = CreateSource("BigGame", ("root.bin", "12345"), (Path.Combine("sub", "nested.bin"), "abcdef"));
+        int sourceEnumCount = 0;
+
+        Mock<ISettingsService> settings = new();
+        settings.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings { VerificationMode = CopyVerificationMode.FastXxHash64 });
+
+        TransferBatchProcessor processor = new(
+            NullLogger<TransferBatchProcessor>.Instance,
+            settings.Object,
+            new VerificationService(NullLogger<VerificationService>.Instance),
+            _engine,
+            path =>
+            {
+                Interlocked.Increment(ref sourceEnumCount);
+                return TransferBatchProcessor.EnumerateSourceTree(path);
+            });
+
+        TransferOutcome copyOutcome = processor.Process(
+            Request(Item("BigGame", source, CopyAction.Default, bytes: 11)),
+            null,
+            CancellationToken.None);
+
+        Assert.True(copyOutcome.Success, copyOutcome.Message);
+        Assert.Equal(1, sourceEnumCount);
+        TransferCompletedItemDescriptor itemResult = Assert.Single(copyOutcome.ItemResults!);
+        Assert.Contains("root.bin", itemResult.SubFilesJson, StringComparison.Ordinal);
+        Assert.Contains("nested.bin", itemResult.SubFilesJson, StringComparison.Ordinal);
+
+        // Add another file and test Merge -> still exactly 1 source enumeration for Merge + Verification + SubFilesJson.
+        File.WriteAllText(Path.Combine(source, "extra.bin"), "xyz");
+        TransferOutcome mergeOutcome = processor.Process(
+            Request(Item("BigGame", source, CopyAction.Merge, bytes: 14)),
+            null,
+            CancellationToken.None);
+
+        Assert.True(mergeOutcome.Success, mergeOutcome.Message);
+        Assert.Equal(2, sourceEnumCount);
+        Assert.Contains("extra.bin", Assert.Single(mergeOutcome.ItemResults!).SubFilesJson, StringComparison.Ordinal);
+    }
 }
