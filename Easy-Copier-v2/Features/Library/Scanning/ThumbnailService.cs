@@ -2,8 +2,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using EasyCopier.Shared.Interop;
 using Microsoft.Extensions.Logging;
 using NReco.VideoConverter;
@@ -44,7 +42,7 @@ public class ThumbnailService : IThumbnailService, IDisposable
             _ = Directory.CreateDirectory(cacheDirectoryPath);
         }
 
-        string fileNameHash = ComputeHash(sourceFilePath);
+        string fileNameHash = ThumbnailCacheKey.ComputeForFile(sourceFilePath);
         string cacheFilePath = Path.Combine(cacheDirectoryPath, $"{fileNameHash}.jpg");
 
         if (File.Exists(cacheFilePath))
@@ -108,12 +106,12 @@ public class ThumbnailService : IThumbnailService, IDisposable
                     }
 
                     _logger.LogWarning("Fallback failed to extract a valid thumbnail for {FilePath}. Attempting NReco FFMpeg extraction...", sourceFilePath);
-                    return ExtractWithFFMpeg(sourceFilePath, cacheFilePath);
+                    return ExtractWithFFMpeg(sourceFilePath, cacheFilePath, cancellationToken);
                 }
                 catch (Exception winrtEx) when (winrtEx is ExternalException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
                 {
                     _logger.LogWarning(winrtEx, "WinRT Fallback error extracting thumbnail for {FilePath}. Attempting NReco FFMpeg extraction...", sourceFilePath);
-                    return ExtractWithFFMpeg(sourceFilePath, cacheFilePath);
+                    return ExtractWithFFMpeg(sourceFilePath, cacheFilePath, cancellationToken);
                 }
             }, cancellationToken).ConfigureAwait(false);
         }
@@ -132,29 +130,51 @@ public class ThumbnailService : IThumbnailService, IDisposable
         }
     }
 
-    private string? ExtractWithFFMpeg(string sourceFilePath, string cacheFilePath)
+    private string? ExtractWithFFMpeg(string sourceFilePath, string cacheFilePath, CancellationToken cancellationToken)
     {
+        FFMpegConverter? ffMpeg = null;
         try
         {
-            FFMpegConverter ffMpeg = new();
+            ffMpeg = new FFMpegConverter();
+            using CancellationTokenRegistration cancellationRegistration = cancellationToken.Register(() => AbortConverterQuietly(ffMpeg));
             using MemoryStream memoryStream = new();
             ffMpeg.GetVideoThumbnail(sourceFilePath, memoryStream, 5f);
             using Image image = Image.FromStream(memoryStream);
             image.Save(cacheFilePath, ImageFormat.Jpeg);
             return cacheFilePath;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
         catch (Exception ffmpegEx) when (ffmpegEx is FFMpegException or ExternalException or Win32Exception or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
             _logger.LogWarning(ffmpegEx, "NReco FFMpeg Fallback error extracting thumbnail for {FilePath}", sourceFilePath);
             return null;
         }
+        finally
+        {
+            if (ffMpeg is not null)
+            {
+                AbortConverterQuietly(ffMpeg);
+                if (ffMpeg is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+            }
+        }
     }
 
-    private static string ComputeHash(string input)
+    private static void AbortConverterQuietly(FFMpegConverter converter)
     {
-        byte[] inputBytes = Encoding.UTF8.GetBytes(input.ToUpperInvariant());
-        byte[] hashBytes = SHA256.HashData(inputBytes);
-        return Convert.ToHexString(hashBytes).ToUpperInvariant();
+        try
+        {
+            converter.Abort();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        {
+            // Process may have already exited before cleanup ran.
+        }
     }
 
     /// <inheritdoc />

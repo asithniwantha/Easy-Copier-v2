@@ -53,6 +53,7 @@
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\ILibraryScannerService.cs" Link="Linked\Features\Library\Scanning\ILibraryScannerService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\ISourceLibraryService.cs" Link="Linked\Features\Library\Scanning\ISourceLibraryService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\IThumbnailService.cs" Link="Linked\Features\Library\Scanning\IThumbnailService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\ThumbnailCacheKey.cs" Link="Linked\Features\Library\Scanning\ThumbnailCacheKey.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\LibraryCacheService.cs" Link="Linked\Features\Library\Scanning\LibraryCacheService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\LibraryFilterService.cs" Link="Linked\Features\Library\Scanning\LibraryFilterService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\LibraryScannerService.cs" Link="Linked\Features\Library\Scanning\LibraryScannerService.cs" />

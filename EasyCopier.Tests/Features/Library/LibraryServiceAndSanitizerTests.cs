@@ -196,5 +196,33 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
         Assert.Equal(32, GameScannerService.ResolveParallelism(99));
         Assert.InRange(GameScannerService.ResolveParallelism(0), 2, 6);
     }
+
+    [Fact]
+    public async Task ThumbnailCacheKey_IncludesPathSizeAndLastWriteTime()
+    {
+        string videoPath = Path.Combine(_tempRoot, "trailer.mp4");
+        await File.WriteAllBytesAsync(videoPath, new byte[128]);
+        DateTime initialTime = new(2025, 2, 1, 12, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(videoPath, initialTime);
+
+        string initialKey = ThumbnailCacheKey.ComputeForFile(videoPath);
+        string sameMetaKey = ThumbnailCacheKey.ComputeKey(videoPath, 128, initialTime);
+        Assert.Equal(initialKey, sameMetaKey);
+
+        // Changing size at same path and mtime changes cache key.
+        string diffSizeKey = ThumbnailCacheKey.ComputeKey(videoPath, 256, initialTime);
+        Assert.NotEqual(initialKey, diffSizeKey);
+
+        // Changing mtime at same path and size changes cache key.
+        string diffTimeKey = ThumbnailCacheKey.ComputeKey(videoPath, 128, initialTime.AddMinutes(5));
+        Assert.NotEqual(initialKey, diffTimeKey);
+
+        // Updating file on disk produces a fresh cache key.
+        await File.WriteAllBytesAsync(videoPath, new byte[256]);
+        File.SetLastWriteTimeUtc(videoPath, initialTime.AddMinutes(5));
+        string updatedFileKey = ThumbnailCacheKey.ComputeForFile(videoPath);
+        Assert.NotEqual(initialKey, updatedFileKey);
+        Assert.Equal(ThumbnailCacheKey.ComputeKey(videoPath, 256, initialTime.AddMinutes(5)), updatedFileKey);
+    }
 }
 

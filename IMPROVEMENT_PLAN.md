@@ -175,7 +175,7 @@ Branch: `perf/history-and-scan`
   - Cheaper fingerprint (top-level mtime + entry count) with lazy deep validation.
   - Persist `_folderStatsCache`; make scan parallelism configurable.
 
-- [ ] **4.6 Thumbnail cache key**
+- [x] **4.6 Thumbnail cache key**
   - `ThumbnailService`: include file size + mtime in the cache key; dispose `FFMpegConverter`.
 
 ---
@@ -351,7 +351,7 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 | 1 | Transfer data safety & queue correctness | ☑ |
 | 2 | User-protection guards | ☑ |
 | 3 | Persistence & reliability | ☑ |
-| 4 | Performance | ☐ |
+| 4 | Performance | ☑ |
 | 5 | Architecture & product | ☐ |
 | 6 | Build, tests, release | ☐ |
 | 7 | UI / UX improvements | ☐ |
