@@ -130,7 +130,7 @@ Branch: `fix/persistence`
   - Replace fire-and-forget with a single-reader channel/semaphore; observe and log exceptions.
   - Stop injecting `IFileTransferService` into the VM only for folder stats (use a smaller abstraction).
 
-- [ ] **3.4 Drive discovery efficiency**
+- [x] **3.4 Drive discovery efficiency**
   - Files: `Features/TransferQueue/DriveDiscoveryService.cs`
   - Short-circuit on `DriveType` (skip fixed/network/CD before WMI).
   - Cache WMI results per drive; debounce `DrivesChanged` (~300–500 ms); lock `_knownDrives`.
