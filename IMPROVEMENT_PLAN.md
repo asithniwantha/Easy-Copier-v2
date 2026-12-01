@@ -141,7 +141,7 @@ Branch: `fix/persistence`
   - Files: `DriveValidationService.cs`
   - Account for cluster slack, Replace/merge deltas, FAT32 path length, invalid characters, and file-count limits; make the merge/overwrite warning specific.
 
-- [ ] **3.6 Logging levels**
+- [x] **3.6 Logging levels**
   - Serilog minimum level: Debug only in DEBUG builds, Information in Release.
 
 ---
@@ -350,7 +350,7 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 | :-- | :-- | :-- |
 | 1 | Transfer data safety & queue correctness | ☑ |
 | 2 | User-protection guards | ☑ |
-| 3 | Persistence & reliability | ☐ |
+| 3 | Persistence & reliability | ☑ |
 | 4 | Performance | ☐ |
 | 5 | Architecture & product | ☐ |
 | 6 | Build, tests, release | ☐ |
