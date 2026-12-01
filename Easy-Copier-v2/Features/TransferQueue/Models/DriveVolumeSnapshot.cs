@@ -11,3 +11,4 @@ public sealed record DriveVolumeSnapshot(
     string DriveFormat,
     long TotalSize,
     long AvailableFreeSpace);
+

@@ -188,3 +188,4 @@ public sealed class SafeDeletionTests
         Assert.Contains("remaining 1 item(s) will be moved to the Windows Recycle Bin", capturedMessage, StringComparison.OrdinalIgnoreCase);
     }
 }
+

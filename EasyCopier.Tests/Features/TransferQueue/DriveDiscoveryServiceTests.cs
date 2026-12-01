@@ -177,3 +177,4 @@ public sealed class DriveDiscoveryServiceTests
         service.StopWatching();
     }
 }
+

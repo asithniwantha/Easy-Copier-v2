@@ -10,3 +10,4 @@ public interface IFolderStatsService
     /// </summary>
     Task<(long Size, int Count)> GetFolderStatsAsync(string path);
 }
+

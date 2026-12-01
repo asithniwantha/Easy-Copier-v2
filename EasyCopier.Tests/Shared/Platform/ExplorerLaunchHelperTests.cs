@@ -74,3 +74,4 @@ public sealed class ExplorerLaunchHelperTests : IDisposable
         Assert.True(info.UseShellExecute);
     }
 }
+
