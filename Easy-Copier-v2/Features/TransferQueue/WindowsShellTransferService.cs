@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
-using System.Security;
 using EasyCopier.Features.TransferQueue.Models;
 using Microsoft.Extensions.Logging;
 
@@ -28,47 +27,6 @@ public sealed partial class WindowsShellTransferService : IFileTransferService
 
         _logger = logger;
         _processor = processor;
-    }
-
-    /// <inheritdoc />
-    public Task<(long Size, int Count)> GetFolderStatsAsync(string path)
-    {
-        return Task.Run(() =>
-        {
-            if (string.IsNullOrEmpty(path))
-            {
-                return (0L, 0);
-            }
-
-            try
-            {
-                if (File.Exists(path))
-                {
-                    return (new FileInfo(path).Length, 1);
-                }
-
-                if (Directory.Exists(path))
-                {
-                    DirectoryInfo dirInfo = new(path);
-                    long size = 0;
-                    int count = 0;
-
-                    foreach (FileInfo file in dirInfo.EnumerateFiles("*", SearchOption.AllDirectories))
-                    {
-                        size += file.Length;
-                        count++;
-                    }
-
-                    return (size, count);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
-            {
-                _logger.LogWarning(ex, "Failed to calculate stats for {Path}", path);
-            }
-
-            return (0L, 0);
-        });
     }
 
     /// <inheritdoc />

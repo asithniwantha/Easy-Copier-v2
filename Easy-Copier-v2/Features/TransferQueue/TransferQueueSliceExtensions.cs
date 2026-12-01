@@ -22,6 +22,7 @@ public static class TransferQueueSliceExtensions
         services.AddSingleton<IVerificationService, VerificationService>();
         services.AddSingleton<IShellCopyEngine, ShellCopyEngine>();
         services.AddSingleton<TransferBatchProcessor>();
+        services.AddSingleton<IFolderStatsService, FolderStatsService>();
         services.AddSingleton<IFileTransferService, WindowsShellTransferService>();
         services.AddSingleton<IBatchNotificationService, BatchNotificationService>();
         services.AddSingleton<ITransferQueueService, TransferQueueService>();

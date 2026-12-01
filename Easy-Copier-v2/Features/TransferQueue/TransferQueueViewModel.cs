@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Diagnostics.CodeAnalysis;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -24,7 +26,7 @@ public sealed partial class TransferQueueViewModel
 {
     private readonly IDriveCoordinatorService _driveCoordinatorService;
     private readonly ITransferQueueService _transferQueueService;
-    private readonly IFileTransferService _fileTransferService;
+    private readonly IFolderStatsService _folderStatsService;
     private readonly IFolderPickerService _folderPickerService;
     private readonly IFileSystemService _fileSystemService;
     private readonly IConflictPromptService _conflictPromptService;
@@ -32,8 +34,15 @@ public sealed partial class TransferQueueViewModel
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcherService;
     private readonly ILogger<TransferQueueViewModel> _logger;
+    private readonly Channel<EnqueueWorkItem> _enqueueChannel = Channel.CreateUnbounded<EnqueueWorkItem>(
+        new UnboundedChannelOptions { SingleReader = true });
 
     private int _isDisposed;
+
+    private sealed record EnqueueWorkItem(
+        IReadOnlyList<GameEntry> Entries,
+        string? TargetDriveLetter,
+        TaskCompletionSource? Completion);
 
     /// <summary>Gets the observable collection of discovered removable drives.</summary>
     public ObservableCollection<RemovableDrive> AvailableDrives { get; } = [];
@@ -97,7 +106,7 @@ public sealed partial class TransferQueueViewModel
     public TransferQueueViewModel(
         IDriveCoordinatorService driveCoordinatorService,
         ITransferQueueService transferQueueService,
-        IFileTransferService fileTransferService,
+        IFolderStatsService folderStatsService,
         IFolderPickerService folderPickerService,
         IFileSystemService fileSystemService,
         IConflictPromptService conflictPromptService,
@@ -110,7 +119,7 @@ public sealed partial class TransferQueueViewModel
     {
         ArgumentNullException.ThrowIfNull(driveCoordinatorService);
         ArgumentNullException.ThrowIfNull(transferQueueService);
-        ArgumentNullException.ThrowIfNull(fileTransferService);
+        ArgumentNullException.ThrowIfNull(folderStatsService);
         ArgumentNullException.ThrowIfNull(folderPickerService);
         ArgumentNullException.ThrowIfNull(fileSystemService);
         ArgumentNullException.ThrowIfNull(conflictPromptService);
@@ -121,7 +130,7 @@ public sealed partial class TransferQueueViewModel
 
         _driveCoordinatorService = driveCoordinatorService;
         _transferQueueService = transferQueueService;
-        _fileTransferService = fileTransferService;
+        _folderStatsService = folderStatsService;
         _folderPickerService = folderPickerService;
         _fileSystemService = fileSystemService;
         _conflictPromptService = conflictPromptService;
@@ -135,6 +144,7 @@ public sealed partial class TransferQueueViewModel
         _transferQueueService.BatchCompleted += OnQueueBatchCompleted;
         TransferQueue.CollectionChanged += OnTransferQueueCollectionChanged;
 
+        _ = Task.Run(RunEnqueueWorkerAsync);
         IsActive = true;
     }
 
@@ -222,12 +232,28 @@ public sealed partial class TransferQueueViewModel
 
     /// <summary>
     /// Validates the supplied <paramref name="entries"/> against the target drive, resolves conflicts,
-    /// and enqueues them for background copying.
+    /// and enqueues them for background copying on the serialized enqueue channel.
     /// </summary>
     public async Task EnqueueEntriesAsync(IReadOnlyList<GameEntry> entries, string? targetDriveLetter = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
 
+        if (IsDisposed || entries.Count == 0)
+        {
+            return;
+        }
+
+        TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_enqueueChannel.Writer.TryWrite(new EnqueueWorkItem(entries, targetDriveLetter, completion)))
+        {
+            return;
+        }
+
+        await completion.Task;
+    }
+
+    private async Task ProcessEnqueueCoreAsync(IReadOnlyList<GameEntry> entries, string? targetDriveLetter)
+    {
         RemovableDrive? targetDrive = !string.IsNullOrWhiteSpace(targetDriveLetter)
             ? AvailableDrives.FirstOrDefault(d => string.Equals(d.DriveLetter, targetDriveLetter, StringComparison.OrdinalIgnoreCase)) ?? SelectedDrive
             : SelectedDrive;
@@ -357,6 +383,11 @@ public sealed partial class TransferQueueViewModel
     {
         ArgumentNullException.ThrowIfNull(message);
 
+        if (IsDisposed || message.Items.Count == 0)
+        {
+            return;
+        }
+
         List<GameEntry> entries = message.Items
             .Select(i => new GameEntry(
                 i.Name,
@@ -367,8 +398,75 @@ public sealed partial class TransferQueueViewModel
                 i.HasFat32OversizedFiles))
             .ToList();
 
-        _ = EnqueueEntriesAsync(entries, message.TargetDriveLetter);
+        if (!_enqueueChannel.Writer.TryWrite(new EnqueueWorkItem(entries, message.TargetDriveLetter, Completion: null)))
+        {
+            _logger.LogWarning("Skipped enqueue transfer request because the queue channel is closed.");
+        }
     }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Enqueue worker boundary observes and logs unexpected exceptions instead of dropping them or terminating the single-reader loop.")]
+    private async Task RunEnqueueWorkerAsync()
+    {
+        try
+        {
+            await foreach (EnqueueWorkItem work in _enqueueChannel.Reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                if (IsDisposed)
+                {
+                    _ = work.Completion?.TrySetCanceled();
+                    continue;
+                }
+
+                try
+                {
+                    await ExecuteOnUiThreadAsync(() => ProcessEnqueueCoreAsync(work.Entries, work.TargetDriveLetter)).ConfigureAwait(false);
+                    _ = work.Completion?.TrySetResult();
+                }
+                catch (Exception ex) when (!IsFatalException(ex))
+                {
+                    _logger.LogError(ex, "Unhandled failure while processing queued transfer enqueue request.");
+                    _ = work.Completion?.TrySetException(ex);
+                }
+            }
+        }
+        catch (Exception ex) when (!IsFatalException(ex))
+        {
+            _logger.LogError(ex, "Transfer enqueue worker terminated unexpectedly.");
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Forwards dispatcher callback exceptions to the awaiting enqueue worker via TaskCompletionSource.")]
+    private Task ExecuteOnUiThreadAsync(Func<Task> action)
+    {
+        if (_dispatcherService.HasThreadAccess)
+        {
+            return action();
+        }
+
+        TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool queued = _dispatcherService.TryEnqueue(async () =>
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                _ = tcs.TrySetResult();
+            }
+            catch (Exception ex) when (!IsFatalException(ex))
+            {
+                _ = tcs.TrySetException(ex);
+            }
+        });
+
+        if (!queued)
+        {
+            _ = tcs.TrySetException(new InvalidOperationException("The UI dispatcher is not available."));
+        }
+
+        return tcs.Task;
+    }
+
+    private static bool IsFatalException(Exception ex) =>
+        ex is OutOfMemoryException or AccessViolationException or InvalidProgramException or BadImageFormatException;
 
     private RemovableDrive GetDriveForValidation(RemovableDrive drive)
     {
@@ -403,8 +501,8 @@ public sealed partial class TransferQueueViewModel
                 }
                 else
                 {
-                    (long srcSize, int srcCount) = await _fileTransferService.GetFolderStatsAsync(game.FolderPath);
-                    (long destSize, int destCount) = await _fileTransferService.GetFolderStatsAsync(destItemPath);
+                    (long srcSize, int srcCount) = await _folderStatsService.GetFolderStatsAsync(game.FolderPath);
+                    (long destSize, int destCount) = await _folderStatsService.GetFolderStatsAsync(destItemPath);
 
                     (CopyAction action, bool applyAll) = await _conflictPromptService.PromptConflictAsync(
                         game.Name,
@@ -501,6 +599,7 @@ public sealed partial class TransferQueueViewModel
         }
 
         IsActive = false;
+        _ = _enqueueChannel.Writer.TryComplete();
         _driveCoordinatorService.DrivesChanged -= OnDrivesChanged;
         _transferQueueService.ItemCompleted -= OnQueueItemCompleted;
         _transferQueueService.BatchCompleted -= OnQueueBatchCompleted;

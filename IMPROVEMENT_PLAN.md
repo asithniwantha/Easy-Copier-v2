@@ -125,7 +125,7 @@ Branch: `fix/persistence`
   - Batch inserts in a transaction where multiple records are written.
   - Tests use in-memory SQLite via `ISqliteConnectionFactory`.
 
-- [ ] **3.3 Serialize enqueue**
+- [x] **3.3 Serialize enqueue**
   - Files: `TransferQueueViewModel.Receive(EnqueueTransferRequestMessage)`
   - Replace fire-and-forget with a single-reader channel/semaphore; observe and log exceptions.
   - Stop injecting `IFileTransferService` into the VM only for folder stats (use a smaller abstraction).

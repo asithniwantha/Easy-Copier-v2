@@ -93,12 +93,14 @@
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\Models\*.cs" Link="Linked\Features\TransferQueue\Models\%(Filename)%(Extension)" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveCoordinatorService.cs" Link="Linked\Features\TransferQueue\DriveCoordinatorService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveValidationService.cs" Link="Linked\Features\TransferQueue\DriveValidationService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\FolderStatsService.cs" Link="Linked\Features\TransferQueue\FolderStatsService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IBatchNotificationService.cs" Link="Linked\Features\TransferQueue\IBatchNotificationService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IConflictPromptService.cs" Link="Linked\Features\TransferQueue\IConflictPromptService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveCoordinatorService.cs" Link="Linked\Features\TransferQueue\IDriveCoordinatorService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveDiscoveryService.cs" Link="Linked\Features\TransferQueue\IDriveDiscoveryService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveValidationService.cs" Link="Linked\Features\TransferQueue\IDriveValidationService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IFileTransferService.cs" Link="Linked\Features\TransferQueue\IFileTransferService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IFolderStatsService.cs" Link="Linked\Features\TransferQueue\IFolderStatsService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\ITransferQueueService.cs" Link="Linked\Features\TransferQueue\ITransferQueueService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IVerificationService.cs" Link="Linked\Features\TransferQueue\IVerificationService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\TransferActivityMonitor.cs" Link="Linked\Features\TransferQueue\TransferActivityMonitor.cs" />

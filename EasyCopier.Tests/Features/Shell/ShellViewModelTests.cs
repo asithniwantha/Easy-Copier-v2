@@ -89,7 +89,7 @@ public sealed class ShellViewModelTests
         TransferQueueViewModel transferQueueVm = new(
             Mock.Of<IDriveCoordinatorService>(),
             queueServiceMock.Object,
-            Mock.Of<IFileTransferService>(),
+            Mock.Of<IFolderStatsService>(),
             Mock.Of<IFolderPickerService>(),
             Mock.Of<IFileSystemService>(),
             Mock.Of<IConflictPromptService>(),

@@ -22,7 +22,7 @@ public sealed class FormatDriveGuardTests
         return new TransferQueueViewModel(
             Mock.Of<IDriveCoordinatorService>(),
             queueService.Object,
-            Mock.Of<IFileTransferService>(),
+            Mock.Of<IFolderStatsService>(),
             Mock.Of<IFolderPickerService>(),
             Mock.Of<IFileSystemService>(),
             Mock.Of<IConflictPromptService>(),

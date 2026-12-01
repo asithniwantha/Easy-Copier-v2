@@ -21,8 +21,6 @@ internal sealed class ControllableTransferService : IFileTransferService
 
     public Func<TransferRequest, Exception?>? ThrowFor { get; set; }
 
-    public Task<(long Size, int Count)> GetFolderStatsAsync(string path) => Task.FromResult((0L, 0));
-
     public Task<TransferOutcome> TransferGamesAsync(
         TransferRequest request,
         IProgress<TransferProgress>? progress = null,
