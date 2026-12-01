@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using EasyCopier.Features.Library.Scanning;
 using EasyCopier.Features.Shell.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Metadata;
@@ -23,13 +24,27 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
     private readonly ILogger<GameInfoDownloadService> _logger;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsClient;
+    private readonly string? _customMetadataRootPath;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GameInfoDownloadService"/> class.
     /// </summary>
-    public GameInfoDownloadService(ILogger<GameInfoDownloadService> logger, HttpClient? httpClient = null)
+    [ActivatorUtilitiesConstructor]
+    public GameInfoDownloadService(ILogger<GameInfoDownloadService> logger)
+        : this(logger, null, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GameInfoDownloadService"/> class with optional test HTTP client and metadata cache root.
+    /// </summary>
+    public GameInfoDownloadService(
+        ILogger<GameInfoDownloadService> logger,
+        HttpClient? httpClient = null,
+        string? customMetadataRootPath = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _customMetadataRootPath = customMetadataRootPath;
         if (httpClient != null)
         {
             _httpClient = httpClient;
@@ -162,10 +177,15 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
 
     private async Task DownloadRequirementsAsync(string gameName, string gameFolder, CancellationToken cancellationToken)
     {
-        string reqFile = Path.Combine(gameFolder, "system_requirements.txt");
-        if (File.Exists(reqFile))
+        string reqFile = GameMetadataStorage.GetRequirementsPath(gameFolder, _customMetadataRootPath);
+        string? existingReq = GameMetadataStorage.ResolveOrMigrateFile(
+            Path.Combine(gameFolder, GameMetadataStorage.RequirementsFileName),
+            reqFile,
+            _logger);
+
+        if (existingReq is not null)
         {
-            string content = await File.ReadAllTextAsync(reqFile, cancellationToken).ConfigureAwait(false);
+            string content = await File.ReadAllTextAsync(existingReq, cancellationToken).ConfigureAwait(false);
             if (content.Contains("Steam Web API", StringComparison.Ordinal))
             {
                 return;
@@ -178,6 +198,12 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
             if (reqs != null)
             {
                 string formatted = FormatRequirements(gameName, reqs);
+                string? dir = Path.GetDirectoryName(reqFile);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    _ = Directory.CreateDirectory(dir);
+                }
+
                 await File.WriteAllTextAsync(reqFile, formatted, cancellationToken).ConfigureAwait(false);
                 await Task.Delay(300, cancellationToken).ConfigureAwait(false);
             }
@@ -191,18 +217,23 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
 
     private async Task<bool> DownloadCoverAsync(string gameName, string gameFolder, bool overwriteExisting, CancellationToken cancellationToken)
     {
-        string coverPath = Path.Combine(gameFolder, "cover.jpg");
+        string coverPath = GameMetadataStorage.GetCoverPath(gameFolder, _customMetadataRootPath);
+        string? existingCover = GameMetadataStorage.ResolveOrMigrateFile(
+            Path.Combine(gameFolder, GameMetadataStorage.CoverFileName),
+            coverPath,
+            _logger);
+
         bool hasValidCover = false;
-        if (File.Exists(coverPath))
+        if (existingCover is not null && File.Exists(existingCover))
         {
-            hasValidCover = new FileInfo(coverPath).Length >= MinValidCoverBytes;
+            hasValidCover = new FileInfo(existingCover).Length >= MinValidCoverBytes;
             if (hasValidCover && !overwriteExisting)
             {
                 return true;
             }
 
             // A valid cover is only replaced once a new image has been downloaded successfully.
-            if (!hasValidCover)
+            if (!hasValidCover && string.Equals(existingCover, coverPath, StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {

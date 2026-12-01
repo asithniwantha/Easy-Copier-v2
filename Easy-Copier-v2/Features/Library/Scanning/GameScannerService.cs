@@ -27,6 +27,7 @@ public class GameScannerService : IGameScannerService
     private readonly ILogger<GameScannerService> _logger;
     private readonly IThumbnailService _thumbnailService;
     private readonly string? _customStatsCacheFilePath;
+    private readonly string? _customMetadataRootPath;
     private readonly ConcurrentDictionary<string, CachedFolderStats> _folderStatsCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _statsIoLock = new();
     private int _statsLoaded;
@@ -38,21 +39,23 @@ public class GameScannerService : IGameScannerService
     /// </summary>
     [ActivatorUtilitiesConstructor]
     public GameScannerService(ILogger<GameScannerService> logger, IThumbnailService thumbnailService)
-        : this(logger, thumbnailService, null)
+        : this(logger, thumbnailService, null, null)
     {
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="GameScannerService"/> class with a custom stats cache file path (used in tests).
+    /// Initializes a new instance of the <see cref="GameScannerService"/> class with custom cache root paths (used in tests).
     /// </summary>
     public GameScannerService(
         ILogger<GameScannerService> logger,
         IThumbnailService thumbnailService,
-        string? customStatsCacheFilePath)
+        string? customStatsCacheFilePath,
+        string? customMetadataRootPath = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _thumbnailService = thumbnailService ?? throw new ArgumentNullException(nameof(thumbnailService));
         _customStatsCacheFilePath = customStatsCacheFilePath;
+        _customMetadataRootPath = customMetadataRootPath;
     }
 
     /// <summary>
@@ -414,15 +417,19 @@ public class GameScannerService : IGameScannerService
             string itemName = Path.GetFileName(itemFolder);
             progress?.Report($"Processing: {itemName}");
 
+            string? coverImage = FindCoverImage(itemFolder);
+            IReadOnlyList<GameCategory> categoriesList = GetCategories(itemFolder);
+            _ = GameMetadataStorage.ResolveOrMigrateFile(
+                Path.Combine(itemFolder, GameMetadataStorage.RequirementsFileName),
+                GameMetadataStorage.GetRequirementsPath(itemFolder, _customMetadataRootPath),
+                _logger);
+
             (long totalSize, bool hasLargeFiles) = await GetFolderStatsAsync(itemFolder, Fat32MaxFileSizeBytes, cancellationToken).ConfigureAwait(false);
 
-            string? coverImage = FindCoverImage(itemFolder);
             if (category == LibraryCategory.TvAndFilm && coverImage == null && !string.IsNullOrWhiteSpace(videoExtensions))
             {
                 coverImage = await TryExtractVideoFolderThumbnailAsync(itemFolder, videoExtensions, cancellationToken).ConfigureAwait(false);
             }
-
-            IReadOnlyList<GameCategory> categoriesList = GetCategories(itemFolder);
 
             DirectoryInfo dirInfo = new(itemFolder);
             DateTime dateCreated = dirInfo.LastWriteTime < dirInfo.CreationTime && dirInfo.LastWriteTime != DateTime.MinValue
@@ -720,8 +727,12 @@ public class GameScannerService : IGameScannerService
 
         try
         {
-            string catPath = Path.Combine(gameFolderPath, "categories.txt");
-            if (File.Exists(catPath))
+            string? catPath = GameMetadataStorage.ResolveOrMigrateFile(
+                Path.Combine(gameFolderPath, GameMetadataStorage.CategoriesFileName),
+                GameMetadataStorage.GetCategoriesPath(gameFolderPath, _customMetadataRootPath),
+                _logger);
+
+            if (catPath is not null && File.Exists(catPath))
             {
                 string[] lines = File.ReadAllLines(catPath);
                 List<GameCategory> categories = [];
@@ -768,8 +779,23 @@ public class GameScannerService : IGameScannerService
 
         try
         {
+            string? centralCover = GameMetadataStorage.ResolveOrMigrateFile(
+                Path.Combine(gameFolderPath, GameMetadataStorage.CoverFileName),
+                GameMetadataStorage.GetCoverPath(gameFolderPath, _customMetadataRootPath),
+                _logger);
+            if (centralCover is not null && File.Exists(centralCover))
+            {
+                _logger.LogDebug("Found cover image: {Path}", centralCover);
+                return centralCover;
+            }
+
             foreach (string fileName in CoverImageFileNames)
             {
+                if (string.Equals(fileName, GameMetadataStorage.CoverFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 string fullPath = Path.Combine(gameFolderPath, fileName);
                 if (File.Exists(fullPath))
                 {

@@ -1,5 +1,6 @@
 using System.Security;
 using System.Text.Json;
+using EasyCopier.Features.Library.Scanning;
 using EasyCopier.Features.Shell.Contracts;
 using Microsoft.Extensions.Logging;
 
@@ -45,8 +46,12 @@ public sealed partial class GameInfoDownloadService
 
     private async Task DownloadCategoriesAsync(string gameName, string gameFolder, bool overwriteExisting, CancellationToken cancellationToken)
     {
-        string catFile = Path.Combine(gameFolder, "categories.txt");
-        if (File.Exists(catFile) && !overwriteExisting)
+        string catFile = GameMetadataStorage.GetCategoriesPath(gameFolder, _customMetadataRootPath);
+        string? existing = GameMetadataStorage.ResolveOrMigrateFile(
+            Path.Combine(gameFolder, GameMetadataStorage.CategoriesFileName),
+            catFile,
+            _logger);
+        if (existing is not null && !overwriteExisting)
         {
             return;
         }
@@ -72,6 +77,12 @@ public sealed partial class GameInfoDownloadService
             }
 
             categories = categories.Distinct().ToList();
+            string? dir = Path.GetDirectoryName(catFile);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                _ = Directory.CreateDirectory(dir);
+            }
+
             await File.WriteAllLinesAsync(catFile, categories.Select(c => c.ToString()), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or ArgumentException or SecurityException

@@ -45,6 +45,7 @@
     <Compile Include="..\Easy-Copier-v2\Features\History\ReportService.cs" Link="Linked\Features\History\ReportService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Models\*.cs" Link="Linked\Features\Library\Models\%(Filename)%(Extension)" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Metadata\*.cs" Link="Linked\Features\Library\Metadata\%(Filename)%(Extension)" />
+    <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\GameMetadataStorage.cs" Link="Linked\Features\Library\Scanning\GameMetadataStorage.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\GameScannerService.cs" Link="Linked\Features\Library\Scanning\GameScannerService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\GameTitleSanitizer.cs" Link="Linked\Features\Library\Scanning\GameTitleSanitizer.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\IGameScannerService.cs" Link="Linked\Features\Library\Scanning\IGameScannerService.cs" />

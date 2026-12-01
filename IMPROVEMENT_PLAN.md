@@ -184,7 +184,7 @@ Branch: `perf/history-and-scan`
 
 Branch: `refactor/metadata-cache`
 
-- [ ] **5.1 Move metadata out of source folders**
+- [x] **5.1 Move metadata out of source folders**
   - Files: `Features/Library/Metadata/GameInfoDownloadService*.cs`, scanner/cache readers
   - Store `cover.jpg`, `system_requirements.txt`, `categories.txt` under `%AppData%\EasyCopier\metadata\<hash>`.
   - One-time migration/reader fallback for existing files; stop copying them to drives.

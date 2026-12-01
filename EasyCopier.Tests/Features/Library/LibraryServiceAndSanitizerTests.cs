@@ -224,5 +224,51 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
         Assert.NotEqual(initialKey, updatedFileKey);
         Assert.Equal(ThumbnailCacheKey.ComputeKey(videoPath, 256, initialTime.AddMinutes(5)), updatedFileKey);
     }
+
+    [Fact]
+    public async Task MetadataStorage_MigratesLegacyFilesFromSourceFolderAndReadersResolveCentralCache()
+    {
+        string sourceRoot = Path.Combine(_tempRoot, "GamesRoot");
+        string gameFolder = Path.Combine(sourceRoot, "Hades");
+        string metadataRoot = Path.Combine(_tempRoot, "MetadataCache");
+        _ = Directory.CreateDirectory(gameFolder);
+
+        // Legacy metadata inside the source folder before Step 5.1 migration.
+        string legacyCover = Path.Combine(gameFolder, "cover.jpg");
+        string legacyCategories = Path.Combine(gameFolder, "categories.txt");
+        string legacyReqs = Path.Combine(gameFolder, "system_requirements.txt");
+        await File.WriteAllBytesAsync(legacyCover, [0xFF, 0xD8, 0xFF, 0xE0]);
+        await File.WriteAllLinesAsync(legacyCategories, ["RPG", "Adventure"]);
+        await File.WriteAllTextAsync(legacyReqs, "Minimum:\nProcessor: Dual Core 2.4 GHz");
+
+        GameScannerService scanner = new(
+            NullLogger<GameScannerService>.Instance,
+            Mock.Of<IThumbnailService>(),
+            Path.Combine(_tempRoot, "stats.json"),
+            metadataRoot);
+        SourceLibraryService sourceLibrary = new(
+            Mock.Of<EasyCopier.Shared.Platform.ISourceFolderValidator>(),
+            metadataRoot);
+
+        IReadOnlyList<GameEntry> entries = await scanner.ScanLibraryAsync([sourceRoot], LibraryCategory.Game);
+        GameEntry scanned = Assert.Single(entries);
+        string centralCover = GameMetadataStorage.GetCoverPath(gameFolder, metadataRoot);
+        string centralCategories = GameMetadataStorage.GetCategoriesPath(gameFolder, metadataRoot);
+        string centralReqs = GameMetadataStorage.GetRequirementsPath(gameFolder, metadataRoot);
+
+        Assert.Equal(centralCover, scanned.CoverImagePath);
+        Assert.Equal([GameCategory.RPG, GameCategory.Adventure], scanned.Categories);
+        Assert.True(File.Exists(centralCover));
+        Assert.True(File.Exists(centralCategories));
+        Assert.True(File.Exists(centralReqs));
+
+        // Migrated out of source folders so transfers never copy downloaded metadata to target drives.
+        Assert.False(File.Exists(legacyCover));
+        Assert.False(File.Exists(legacyCategories));
+        Assert.False(File.Exists(legacyReqs));
+
+        string reqText = await sourceLibrary.GetSystemRequirementsAsync(gameFolder);
+        Assert.Contains("Dual Core", reqText, StringComparison.Ordinal);
+    }
 }
 
