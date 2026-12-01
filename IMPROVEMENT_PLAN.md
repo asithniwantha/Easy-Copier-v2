@@ -111,7 +111,7 @@ Branch: `fix/lifecycle-guards`
 
 Branch: `fix/persistence`
 
-- [ ] **3.1 Atomic settings writes**
+- [x] **3.1 Atomic settings writes**
   - Files: `Shared/Configuration/SettingsService.cs`
   - Write to temp file + `File.Move(overwrite)`, keep `.bak`, on corrupt load restore from `.bak` (do not silently overwrite the bad file).
   - Add a lock around `Save`; return copies or treat `AppSettings` as immutable-per-save.

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
+using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Configuration;
+using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
 using Microsoft.Extensions.Logging;
@@ -12,12 +14,15 @@ namespace EasyCopier.Features.TransferQueue;
 /// <summary>
 /// Evaluates completed drive transfer batches, executes audio alerts, and formats Windows desktop toast notifications.
 /// </summary>
-public sealed class BatchNotificationService : IBatchNotificationService
+public sealed class BatchNotificationService : IBatchNotificationService, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly IAudioPlaybackService _audioPlaybackService;
     private readonly IProcessService _processService;
     private readonly ILogger<BatchNotificationService> _logger;
+    private readonly IMessenger? _messenger;
+    private AppSettings? _cachedSettings;
+    private int _isDisposed;
 
     /// <inheritdoc />
     public event EventHandler<(string Title, string Message, bool IsSuccess)>? BatchCompleted;
@@ -29,12 +34,18 @@ public sealed class BatchNotificationService : IBatchNotificationService
         ISettingsService settingsService,
         IAudioPlaybackService audioPlaybackService,
         IProcessService processService,
-        ILogger<BatchNotificationService> logger)
+        ILogger<BatchNotificationService> logger,
+        IMessenger? messenger = null)
     {
         _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _audioPlaybackService = audioPlaybackService ?? throw new ArgumentNullException(nameof(audioPlaybackService));
         _processService = processService ?? throw new ArgumentNullException(nameof(processService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _messenger = messenger;
+
+        _messenger?.Register<BatchNotificationService, SettingsChangedMessage>(
+            this,
+            static (recipient, _) => Volatile.Write(ref recipient._cachedSettings, null));
     }
 
     /// <inheritdoc />
@@ -47,7 +58,6 @@ public sealed class BatchNotificationService : IBatchNotificationService
             return;
         }
 
-        AppSettings settings = _settingsService.LoadSettingsSync();
         List<TransferQueueItem> itemsList = [.. queueItems];
 
         int activeItemsForDrive = itemsList.Count(i =>
@@ -73,6 +83,7 @@ public sealed class BatchNotificationService : IBatchNotificationService
             return;
         }
 
+        AppSettings settings = GetCachedSettings();
         bool anyFailedOrCancelled = batchItems.Any(i => i.Status is TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled);
 
         if (settings.PlayNotificationSounds)
@@ -91,6 +102,18 @@ public sealed class BatchNotificationService : IBatchNotificationService
         {
             ShowDesktopNotification(batchItems, !anyFailedOrCancelled);
         }
+    }
+
+    private AppSettings GetCachedSettings()
+    {
+        AppSettings? cached = Volatile.Read(ref _cachedSettings);
+        if (cached is null)
+        {
+            cached = _settingsService.LoadSettingsSync();
+            Volatile.Write(ref _cachedSettings, cached);
+        }
+
+        return cached;
     }
 
     private void ShowDesktopNotification(List<TransferQueueItem> batchItems, bool isSuccess)
@@ -149,5 +172,15 @@ public sealed class BatchNotificationService : IBatchNotificationService
             _logger.LogError(ex, "Failed to show desktop notification.");
         }
     }
-}
 
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _isDisposed, 1) != 0)
+        {
+            return;
+        }
+
+        _messenger?.UnregisterAll(this);
+    }
+}

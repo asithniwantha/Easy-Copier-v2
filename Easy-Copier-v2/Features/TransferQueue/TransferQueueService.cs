@@ -27,6 +27,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     private readonly Channel<TransferQueueItem> _channel = Channel.CreateUnbounded<TransferQueueItem>();
     private readonly ConcurrentDictionary<string, Channel<TransferQueueItem>> _driveChannels = new(StringComparer.OrdinalIgnoreCase);
 
+    private AppSettings? _cachedSettings;
     private int _isDisposed;
 
     /// <inheritdoc />
@@ -65,6 +66,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         _batchNotificationService.BatchCompleted += OnNotificationBatchCompleted;
         _messenger.Register<TransferQueueService, DriveConnectionChangedMessage>(this, static (recipient, message) => recipient.OnDriveConnectionChanged(message));
+        _messenger.Register<TransferQueueService, SettingsChangedMessage>(this, static (recipient, _) => Volatile.Write(ref recipient._cachedSettings, null));
 
         _ = Task.Run(ProcessQueueAsync);
     }
@@ -110,7 +112,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(targetDrive);
 
-        AppSettings settings = _settingsService.LoadSettingsSync();
+        AppSettings settings = GetCachedSettings();
         int totalPrice = items.Sum(i => FormattingHelpers.CalculatePrice(i.Game.TotalBytes, settings));
 
         TransferQueueItem item = new(items, targetDrive, destinationPath, totalPrice);
@@ -123,6 +125,18 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             items.Count, targetDrive.DriveLetter, QueueItems.Count);
 
         return item;
+    }
+
+    private AppSettings GetCachedSettings()
+    {
+        AppSettings? cached = Volatile.Read(ref _cachedSettings);
+        if (cached is null)
+        {
+            cached = _settingsService.LoadSettingsSync();
+            Volatile.Write(ref _cachedSettings, cached);
+        }
+
+        return cached;
     }
 
     /// <inheritdoc />

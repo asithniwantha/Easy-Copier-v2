@@ -37,6 +37,7 @@ public sealed partial class ShellViewModel
     private CancellationTokenSource? _notificationCancellationTokenSource;
     private Timer? _updateCheckTimer;
     private DateTimeOffset _lastBatchBannerTimestamp = DateTimeOffset.MinValue;
+    private AppSettings? _cachedSettings;
     private int _isCheckingForUpdates;
     private int _isDisposed;
 
@@ -182,6 +183,7 @@ public sealed partial class ShellViewModel
     protected override void OnActivated()
     {
         Messenger.Register<TransferBatchCompletedMessage>(this);
+        Messenger.Register<ShellViewModel, SettingsChangedMessage>(this, static (recipient, _) => Volatile.Write(ref recipient._cachedSettings, null));
     }
 
     /// <inheritdoc />
@@ -242,7 +244,7 @@ public sealed partial class ShellViewModel
             return;
         }
 
-        AppSettings settings = _settingsService.LoadSettingsSync();
+        AppSettings settings = GetCachedSettings();
         List<TransferSourceItem> items = new(selectedEntries.Count);
         foreach (GameEntry entry in selectedEntries)
         {
@@ -256,6 +258,18 @@ public sealed partial class ShellViewModel
         }
 
         Messenger.Send(new EnqueueTransferRequestMessage(items, selectedDrive.DriveLetter));
+    }
+
+    private AppSettings GetCachedSettings()
+    {
+        AppSettings? cached = Volatile.Read(ref _cachedSettings);
+        if (cached is null)
+        {
+            cached = _settingsService.LoadSettingsSync();
+            Volatile.Write(ref _cachedSettings, cached);
+        }
+
+        return cached;
     }
 
     private bool CanCopyGames()

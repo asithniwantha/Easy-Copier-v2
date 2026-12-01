@@ -178,4 +178,48 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
         Assert.Equal(CopyAction.Replace, enqueuedItems![0].Action);
         Assert.Null(vm.CustomDestinationPath);
     }
+
+    [Fact]
+    public void TransferQueueService_CachesSettingsAcrossEnqueuesAndRefreshesOnSettingsChanged()
+    {
+        Mock<IFileTransferService> transferMock = new();
+        transferMock
+            .Setup(t => t.TransferGamesAsync(It.IsAny<TransferRequest>(), It.IsAny<IProgress<TransferProgress>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransferOutcome(true, "Copied", 1, 1024, DateTime.Now));
+
+        int loadCount = 0;
+        AppSettings currentSettings = new() { PriceTier1 = 100 };
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(() =>
+        {
+            Interlocked.Increment(ref loadCount);
+            return currentSettings;
+        });
+
+        StrongReferenceMessenger messenger = new();
+        using TransferQueueService service = new(
+            transferMock.Object,
+            NullLogger<TransferQueueService>.Instance,
+            CreateSyncDispatcher(),
+            settingsMock.Object,
+            Mock.Of<IBatchNotificationService>(),
+            messenger);
+
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+        IReadOnlyList<TransferItem> items = TransferQueueTestFactory.CreateItems();
+
+        TransferQueueItem first = service.Enqueue(items, drive, @"E:\");
+        TransferQueueItem second = service.Enqueue(items, drive, @"E:\");
+
+        Assert.Equal(100, first.TotalPrice);
+        Assert.Equal(100, second.TotalPrice);
+        Assert.Equal(1, loadCount);
+
+        currentSettings = new AppSettings { PriceTier1 = 250 };
+        messenger.Send(new SettingsChangedMessage(SourcePathsUpdated: false, PriceTiersUpdated: true));
+
+        TransferQueueItem third = service.Enqueue(items, drive, @"E:\");
+        Assert.Equal(250, third.TotalPrice);
+        Assert.Equal(2, loadCount);
+    }
 }

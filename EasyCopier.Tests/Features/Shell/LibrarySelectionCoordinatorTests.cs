@@ -15,7 +15,7 @@ public sealed class LibrarySelectionCoordinatorTests : IDisposable
     public void SelectionCoordinator_EnforcesOsImageTabExclusivity()
     {
         string settingsPath = Path.Combine(_tempDir, "appsettings.json");
-        var settingsService = new SettingsService(NullLogger<SettingsService>.Instance, settingsPath);
+        using var settingsService = new SettingsService(NullLogger<SettingsService>.Instance, settingsPath);
         var coordinator = new LibrarySelectionCoordinator(settingsService);
 
         var game = new GameEntry("Halo", @"D:\Games\Halo", 5L * 1024 * 1024 * 1024, null, DateTime.UtcNow, false, LibraryCategory.Game);
@@ -36,7 +36,7 @@ public sealed class LibrarySelectionCoordinatorTests : IDisposable
     public async Task SelectionCoordinator_RefreshesPricesWhenSettingsChangedMessageReceived()
     {
         string settingsPath = Path.Combine(_tempDir, "appsettings.json");
-        var settingsService = new SettingsService(NullLogger<SettingsService>.Instance, settingsPath);
+        using var settingsService = new SettingsService(NullLogger<SettingsService>.Instance, settingsPath);
         var messenger = new WeakReferenceMessenger();
         var coordinator = new LibrarySelectionCoordinator(settingsService, messenger);
 

@@ -57,7 +57,7 @@ public sealed class SettingsChangedMessagingTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(isoFolder, "debian-13.iso"), new byte[1024]);
 
         string settingsPath = Path.Combine(_tempRoot, "appsettings.json");
-        SettingsService settingsService = new(NullLogger<SettingsService>.Instance, settingsPath);
+        using SettingsService settingsService = new(NullLogger<SettingsService>.Instance, settingsPath);
         await settingsService.SaveSettingsAsync(new AppSettings
         {
             PriceTier1 = 100

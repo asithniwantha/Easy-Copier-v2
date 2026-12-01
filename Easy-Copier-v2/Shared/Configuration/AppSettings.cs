@@ -64,5 +64,32 @@ public class AppSettings
 
     /// <summary>Gets or sets a value indicating whether closing the main window minimizes to the system tray when transfers are active.</summary>
     public bool MinimizeToTrayOnClose { get; set; } = true;
+
+    /// <summary>
+    /// Creates a deep copy of this <see cref="AppSettings"/> instance so callers cannot mutate shared cached state.
+    /// </summary>
+    public AppSettings Clone() => new()
+    {
+        GameSourceFolders = [.. GameSourceFolders ?? []],
+        AppSourceFolders = [.. AppSourceFolders ?? []],
+        TvAndFilmSourceFolders = [.. TvAndFilmSourceFolders ?? []],
+        OsImageSourceFolders = [.. OsImageSourceFolders ?? []],
+        RufusExecutablePath = RufusExecutablePath,
+        VideoFileExtensions = VideoFileExtensions,
+        AppFileExtensions = AppFileExtensions,
+        AutoScanOnStartup = AutoScanOnStartup,
+        StartOnLogon = StartOnLogon,
+        AutoDownloadUpdates = AutoDownloadUpdates,
+        PlayNotificationSounds = PlayNotificationSounds,
+        ShowDesktopNotifications = ShowDesktopNotifications,
+        LastSelectedDrive = LastSelectedDrive,
+        LastScanTime = LastScanTime,
+        PriceTier1 = PriceTier1,
+        PriceTier2 = PriceTier2,
+        PriceTier3 = PriceTier3,
+        PriceTier4 = PriceTier4,
+        VerificationMode = VerificationMode,
+        MinimizeToTrayOnClose = MinimizeToTrayOnClose
+    };
 }
 

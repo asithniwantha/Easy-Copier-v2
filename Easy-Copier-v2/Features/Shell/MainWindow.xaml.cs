@@ -1,5 +1,7 @@
+using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Interop;
+using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Platform;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI;
@@ -19,6 +21,8 @@ public sealed partial class MainWindow : Window
     private readonly ISettingsService _settingsService;
     private readonly IDialogService _dialogService;
     private readonly ILogger<MainWindow> _logger;
+    private readonly IMessenger? _messenger;
+    private bool? _cachedMinimizeToTrayOnClose;
     private bool _exitConfirmed;
     private bool _exitPromptOpen;
 
@@ -31,7 +35,8 @@ public sealed partial class MainWindow : Window
         ITransferActivityMonitor transferActivityMonitor,
         ISettingsService settingsService,
         IDialogService dialogService,
-        ILogger<MainWindow> logger)
+        ILogger<MainWindow> logger,
+        IMessenger? messenger = null)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         _systemTrayService = systemTrayService ?? throw new ArgumentNullException(nameof(systemTrayService));
@@ -39,6 +44,14 @@ public sealed partial class MainWindow : Window
         _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _messenger = messenger;
+
+        _messenger?.Register<MainWindow, SettingsChangedMessage>(
+            this,
+            static (recipient, message) =>
+            {
+                _ = recipient.RefreshMinimizeToTrayPreferenceAsync();
+            });
 
         InitializeComponent();
 
@@ -51,6 +64,7 @@ public sealed partial class MainWindow : Window
 
         _systemTrayService.Initialize(this);
         ConfigureWindowLifecycle();
+        _ = RefreshMinimizeToTrayPreferenceAsync();
 
         _ = RootFrame.Navigate(typeof(MainPage), viewModel);
     }
@@ -75,6 +89,8 @@ public sealed partial class MainWindow : Window
 
         _systemTrayService.ExitRequested += (_, _) => _ = ConfirmExitAsync(allowMinimize: false);
 
+        Closed += (_, _) => _messenger?.UnregisterAll(this);
+
         appWindow?.Closing += (sender, args) =>
             {
                 if (_exitConfirmed || !_transferActivityMonitor.HasActiveTransfers)
@@ -84,8 +100,8 @@ public sealed partial class MainWindow : Window
                 }
 
                 args.Cancel = true;
-                AppSettings settings = _settingsService.LoadSettingsSync();
-                if (settings.MinimizeToTrayOnClose)
+                bool minimizeToTray = _cachedMinimizeToTrayOnClose ?? _settingsService.LoadSettingsSync().MinimizeToTrayOnClose;
+                if (minimizeToTray)
                 {
                     _systemTrayService.MinimizeToTray();
                     return;
@@ -93,6 +109,19 @@ public sealed partial class MainWindow : Window
 
                 _ = ConfirmExitAsync(allowMinimize: true);
             };
+    }
+
+    private async Task RefreshMinimizeToTrayPreferenceAsync()
+    {
+        try
+        {
+            AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+            _cachedMinimizeToTrayOnClose = settings.MinimizeToTrayOnClose;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to pre-warm MinimizeToTrayOnClose setting.");
+        }
     }
 
     private async Task ConfirmExitAsync(bool allowMinimize)
