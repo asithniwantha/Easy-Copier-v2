@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="EasyCopier.Features.Shell.Contracts.LibraryToolbar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:contracts="using:EasyCopier.Features.Shell.Contracts"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:interactivity="using:Microsoft.Xaml.Interactivity"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <AutoSuggestBox x:Name="SearchBox"
+                        Grid.Column="0"
+                        MinWidth="180"
+                        MaxWidth="360"
+                        MinHeight="36"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Center"
+                        QueryIcon="Find"
+                        PlaceholderText="{x:Bind SearchPlaceholderText, Mode=OneWay}"
+                        Text="{x:Bind SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        AutomationProperties.Name="{x:Bind SearchAutomationName, Mode=OneWay}">
+            <interactivity:Interaction.Behaviors>
+                <contracts:AutoSuggestBoxSearchBehavior SearchableViewModel="{x:Bind SearchableViewModel, Mode=OneWay}" />
+            </interactivity:Interaction.Behaviors>
+        </AutoSuggestBox>
+
+        <StackPanel Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center">
+            <ContentPresenter x:Name="FilterContentHost"
+                              Content="{x:Bind FilterContent, Mode=OneWay}"
+                              VerticalAlignment="Center" />
+
+            <Rectangle Width="1"
+                       Height="20"
+                       Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                       VerticalAlignment="Center"
+                       Margin="2,0" />
+
+            <Button x:Name="SelectAllButton"
+                    MinHeight="34"
+                    Padding="10,4"
+                    Click="SelectAllButton_Click"
+                    IsEnabled="{x:Bind CanSelectAll, Mode=OneWay}"
+                    AutomationProperties.Name="Select all visible items"
+                    ToolTipService.ToolTip="Select all visible items">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE8B3;" FontSize="14" />
+                    <TextBlock Text="Select all" />
+                </StackPanel>
+            </Button>
+
+            <ToggleButton x:Name="CardDensityToggle"
+                          MinWidth="34"
+                          MinHeight="34"
+                          Padding="8,4"
+                          IsChecked="{x:Bind IsCompactCards, Mode=TwoWay}"
+                          AutomationProperties.Name="Toggle compact card size"
+                          ToolTipService.ToolTip="Toggle compact card size">
+                <FontIcon Glyph="&#xE80A;" FontSize="14" />
+            </ToggleButton>
+
+            <ToggleButton x:Name="ViewModeToggle"
+                          MinWidth="34"
+                          MinHeight="34"
+                          Padding="8,4"
+                          IsChecked="{x:Bind IsListView, Mode=TwoWay}"
+                          AutomationProperties.Name="Toggle between grid cards and compact list view"
+                          ToolTipService.ToolTip="Toggle compact list view">
+                <FontIcon Glyph="&#xE8FD;" FontSize="14" />
+            </ToggleButton>
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -96,14 +96,29 @@ public sealed partial class ShellViewModel
     public partial string StatusMessage { get; set; } = "Ready";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGamesTabActive))]
+    [NotifyPropertyChangedFor(nameof(IsAppsTabActive))]
+    [NotifyPropertyChangedFor(nameof(IsTvAndFilmsTabActive))]
     [NotifyPropertyChangedFor(nameof(IsOsImagesTabActive))]
     public partial int CurrentTabIndex { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsActionCenterOpen { get; set; } = true;
 
     /// <summary>Gets a value indicating whether the update-available notification bar should be shown.</summary>
     public bool ShowUpdateAvailableNotification => IsUpdateAvailable && !IsUpdateReadyToInstall;
 
     /// <summary>Gets a value indicating whether the global notification InfoBar can be shown beneath higher-priority update alerts.</summary>
     public bool CanDisplayGlobalNotification => IsGlobalNotificationVisible && !IsUpdateReadyToInstall && !IsUpdateAvailable;
+
+    /// <summary>Gets a value indicating whether the active tab is the Games tab.</summary>
+    public bool IsGamesTabActive => CurrentTabIndex == (int)LibraryTabIndex.Games;
+
+    /// <summary>Gets a value indicating whether the active tab is the Apps tab.</summary>
+    public bool IsAppsTabActive => CurrentTabIndex == (int)LibraryTabIndex.Apps;
+
+    /// <summary>Gets a value indicating whether the active tab is the Films &amp; TV tab.</summary>
+    public bool IsTvAndFilmsTabActive => CurrentTabIndex == (int)LibraryTabIndex.TvAndFilms;
 
     /// <summary>Gets a value indicating whether the active tab is the OS Images tab.</summary>
     public bool IsOsImagesTabActive => CurrentTabIndex == (int)LibraryTabIndex.OsImages;
@@ -311,6 +326,13 @@ public sealed partial class ShellViewModel
     private void ClearSelection()
     {
         SelectionCoordinator.ClearAll();
+    }
+
+    /// <summary>Toggles visibility of the Action Center split pane.</summary>
+    [RelayCommand]
+    private void ToggleActionCenter()
+    {
+        IsActionCenterOpen = !IsActionCenterOpen;
     }
 
     /// <summary>Launches Rufus with the currently selected OS image via the OsImageLauncher slice.</summary>

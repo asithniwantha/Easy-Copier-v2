@@ -19,6 +19,10 @@ namespace EasyCopier.Features.Shell.Contracts;
 public sealed partial class LibraryCardControl : UserControl
 {
     private const int PreviewDelayMs = 500;
+    private const double NormalCardWidth = 200;
+    private const double NormalCardHeight = 280;
+    private const double CompactCardWidth = 164;
+    private const double CompactCardHeight = 230;
 
     private static readonly GameSizeToPriceConverter PriceConverter = new();
     private static readonly HashSet<string> PreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -43,6 +47,13 @@ public sealed partial class LibraryCardControl : UserControl
             typeof(LibraryCardControl),
             new PropertyMetadata(string.Empty));
 
+    public static readonly DependencyProperty IsCompactProperty =
+        DependencyProperty.Register(
+            nameof(IsCompact),
+            typeof(bool),
+            typeof(LibraryCardControl),
+            new PropertyMetadata(false, OnIsCompactPropertyChanged));
+
     public GameEntry? Entry
     {
         get => (GameEntry?)GetValue(EntryProperty);
@@ -53,6 +64,13 @@ public sealed partial class LibraryCardControl : UserControl
     {
         get => (string)GetValue(AccessibleCardNameProperty);
         private set => SetValue(AccessibleCardNameProperty, value);
+    }
+
+    /// <summary>Gets or sets a value indicating whether the card uses compact sizing.</summary>
+    public bool IsCompact
+    {
+        get => (bool)GetValue(IsCompactProperty);
+        set => SetValue(IsCompactProperty, value);
     }
 
     public LibraryCardControl()
@@ -69,6 +87,7 @@ public sealed partial class LibraryCardControl : UserControl
             }
         };
 
+        Loaded += (_, _) => ApplyCardDensity();
         Unloaded += (_, _) => StopPreview();
     }
 
@@ -78,6 +97,25 @@ public sealed partial class LibraryCardControl : UserControl
         {
             control.UpdateAccessibleName(e.NewValue as GameEntry);
         }
+    }
+
+    private static void OnIsCompactPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is LibraryCardControl control)
+        {
+            control.ApplyCardDensity();
+        }
+    }
+
+    private void ApplyCardDensity()
+    {
+        if (CardBorder is null)
+        {
+            return;
+        }
+
+        CardBorder.Width = IsCompact ? CompactCardWidth : NormalCardWidth;
+        CardBorder.Height = IsCompact ? CompactCardHeight : NormalCardHeight;
     }
 
     private void UpdateAccessibleName(GameEntry? entry)

@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 
 namespace EasyCopier.Features.Shell.Contracts;
@@ -22,6 +23,26 @@ public abstract partial class LibraryTabViewModelBase : ObservableRecipient, IDi
     /// <summary>Gets or sets a value indicating whether library scanning is active for this tab.</summary>
     [ObservableProperty]
     public partial bool IsScanning { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether items are displayed in compact list rows instead of cards.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGridView))]
+    public partial bool IsListView { get; set; }
+
+    /// <summary>Gets a value indicating whether items are displayed in a card grid.</summary>
+    public bool IsGridView => !IsListView;
+
+    /// <summary>Gets or sets a value indicating whether cards use compact sizing.</summary>
+    [ObservableProperty]
+    public partial bool IsCompactCards { get; set; }
+
+    /// <summary>Toggles between grid card view and compact list view.</summary>
+    [RelayCommand]
+    private void ToggleViewMode() => IsListView = !IsListView;
+
+    /// <summary>Toggles between normal and compact card sizes.</summary>
+    [RelayCommand]
+    private void ToggleCardDensity() => IsCompactCards = !IsCompactCards;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryTabViewModelBase"/> class.

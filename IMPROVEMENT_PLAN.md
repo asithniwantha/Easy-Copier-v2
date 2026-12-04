@@ -268,20 +268,20 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 
 ### 7B — Main window layout & navigation
 
-- [ ] **7.7 Separate library actions from app-level commands**
+- [x] **7.7 Separate library actions from app-level commands**
   - `MainPage` mixes `Add Folder / Scan / Deselect All` with `History / Settings / About` in one `CommandBar`. Keep library actions in the library header; move History/Settings/About to the title-bar area or a right-aligned overflow (`SecondaryCommands`) so the primary workflow is clear.
 
-- [ ] **7.8 Unify the four library tab views**
+- [x] **7.8 Unify the four library tab views**
   - `GamesTabView`, `AppsTabView`, `TvAndFilmsTabView` and `OsImagesTabView` are near-copies (72–82 lines each) including the duplicated 24 px `AutoSuggestBox` style override block. Extract a shared `LibraryToolbar` (search + category + sort + view options) and a shared empty/scan-state template into `Features/Shell/Contracts/`; keep each tab to its specific bits.
   - Replace the oversized `FontSize="24"` search box hack with a normal-size, full-width search (about 36–40 px high) via a proper style.
 
-- [ ] **7.9 Library toolbar: search, filter, sort, density in one row**
+- [x] **7.9 Library toolbar: search, filter, sort, density in one row**
   - Today the category combo sits alone in a right-aligned row under the search box (wasted space), and sorting exists only on some tabs. Put search left, filter/sort/size-slider right; add a card-size / list-view toggle and "Select all visible".
 
-- [ ] **7.10 Responsive Action Center**
+- [x] **7.10 Responsive Action Center**
   - `MainPage` visual states set the panel to 400 or 340 px, and `NarrowLayout` triggers at `MinWindowWidth="0"`, so there is no real narrow layout (library `MinWidth=480` + panel 340 already needs about 820 px). Add a compact state below about 1000 px (collapsible panel / `SplitView` with overlay) and a persistent badge for queue count.
 
-- [ ] **7.11 Pivot → consider `NavigationView` (decision step)**
+- [x] **7.11 Pivot → consider `NavigationView` (decision step)**
   - Evaluate replacing the `Pivot` tabs with a `SelectorBar` or top `NavigationView`: Pivot lazily loads and animates poorly with heavy grids. Decide after 7.8; do not start if it adds risk.
 
 ### 7C — Transfer & queue experience

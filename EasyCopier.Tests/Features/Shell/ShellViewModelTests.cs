@@ -295,5 +295,60 @@ public sealed class ShellViewModelTests
         Assert.Equal("Cyberpunk 2077, 5 GB, Rs. 200, contains files larger than 4 GB", full);
         Assert.Equal(string.Empty, GameEntry.BuildAccessibleName(null));
     }
+
+    [Fact]
+    public void ToggleActionCenterCommand_TogglesIsActionCenterOpen()
+    {
+        (ShellViewModel sut, _, _, _, _) = CreateShellSut();
+
+        Assert.True(sut.IsActionCenterOpen);
+
+        sut.ToggleActionCenterCommand.Execute(null);
+        Assert.False(sut.IsActionCenterOpen);
+
+        sut.ToggleActionCenterCommand.Execute(null);
+        Assert.True(sut.IsActionCenterOpen);
+    }
+
+    [Fact]
+    public void CurrentTabIndex_UpdatesAllTabVisibilityFlags()
+    {
+        (ShellViewModel sut, _, _, _, _) = CreateShellSut();
+
+        Assert.True(sut.IsGamesTabActive);
+        Assert.False(sut.IsAppsTabActive);
+        Assert.False(sut.IsTvAndFilmsTabActive);
+        Assert.False(sut.IsOsImagesTabActive);
+
+        sut.CurrentTabIndex = (int)LibraryTabIndex.Apps;
+        Assert.False(sut.IsGamesTabActive);
+        Assert.True(sut.IsAppsTabActive);
+        Assert.False(sut.IsTvAndFilmsTabActive);
+        Assert.False(sut.IsOsImagesTabActive);
+
+        sut.CurrentTabIndex = (int)LibraryTabIndex.TvAndFilms;
+        Assert.True(sut.IsTvAndFilmsTabActive);
+
+        sut.CurrentTabIndex = (int)LibraryTabIndex.OsImages;
+        Assert.True(sut.IsOsImagesTabActive);
+    }
+
+    [Fact]
+    public void LibraryTabViewModel_ToggleViewModeAndCardDensity_UpdatesFlags()
+    {
+        (ShellViewModel sut, _, _, _, _) = CreateShellSut();
+        GamesTabViewModel gamesTab = sut.GamesTabViewModel;
+
+        Assert.False(gamesTab.IsListView);
+        Assert.True(gamesTab.IsGridView);
+        Assert.False(gamesTab.IsCompactCards);
+
+        gamesTab.ToggleCardDensityCommand.Execute(null);
+        Assert.True(gamesTab.IsCompactCards);
+
+        gamesTab.ToggleViewModeCommand.Execute(null);
+        Assert.True(gamesTab.IsListView);
+        Assert.False(gamesTab.IsGridView);
+    }
 }
 

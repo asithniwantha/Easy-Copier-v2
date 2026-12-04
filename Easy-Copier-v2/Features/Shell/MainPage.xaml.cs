@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using EasyCopier.Features.Shell.Contracts;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
@@ -11,6 +13,8 @@ namespace EasyCopier.Features.Shell;
 /// </summary>
 public sealed partial class MainPage : Page
 {
+    private bool _isSyncingTab;
+
     /// <summary>Gets the <see cref="ShellViewModel"/> bound to this page.</summary>
     public ShellViewModel ViewModel { get; private set; } = null!;
 
@@ -39,10 +43,83 @@ public sealed partial class MainPage : Page
 
     private void FocusSearchAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (LibraryPivot.SelectedItem is PivotItem { Content: ILibraryTabView activeTab })
+        GetActiveTabView().FocusSearchBox();
+        args.Handled = true;
+    }
+
+    private ILibraryTabView GetActiveTabView() => ViewModel?.CurrentTabIndex switch
+    {
+        (int)LibraryTabIndex.Apps => AppsTab,
+        (int)LibraryTabIndex.TvAndFilms => TvAndFilmsTab,
+        (int)LibraryTabIndex.OsImages => OsImagesTab,
+        _ => GamesTab
+    };
+
+    private void LibrarySelectorBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_isSyncingTab || ViewModel is null || sender.SelectedItem is not SelectorBarItem selectedItem)
         {
-            activeTab.FocusSearchBox();
-            args.Handled = true;
+            return;
+        }
+
+        if (selectedItem.Tag is string tagText && int.TryParse(tagText, out int tabIndex))
+        {
+            ViewModel.CurrentTabIndex = tabIndex;
+        }
+    }
+
+    private void SyncSelectorBarToCurrentTab()
+    {
+        if (ViewModel is null || LibrarySelectorBar is null)
+        {
+            return;
+        }
+
+        _isSyncingTab = true;
+        try
+        {
+            SelectorBarItem targetItem = ViewModel.CurrentTabIndex switch
+            {
+                (int)LibraryTabIndex.Apps => AppsSelectorItem,
+                (int)LibraryTabIndex.TvAndFilms => TvAndFilmsSelectorItem,
+                (int)LibraryTabIndex.OsImages => OsImagesSelectorItem,
+                _ => GamesSelectorItem
+            };
+
+            if (!ReferenceEquals(LibrarySelectorBar.SelectedItem, targetItem))
+            {
+                LibrarySelectorBar.SelectedItem = targetItem;
+            }
+        }
+        finally
+        {
+            _isSyncingTab = false;
+        }
+    }
+
+    private void OnShellViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShellViewModel.CurrentTabIndex))
+        {
+            SyncSelectorBarToCurrentTab();
+        }
+    }
+
+    private void LayoutVisualStateGroup_CurrentStateChanged(object sender, VisualStateChangedEventArgs e)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        if (e.NewState?.Name == nameof(CompactLayout) && e.OldState?.Name != nameof(CompactLayout))
+        {
+            ViewModel.IsActionCenterOpen = false;
+        }
+        else if (e.NewState?.Name is nameof(MediumLayout) or nameof(WideLayout) &&
+                 e.OldState?.Name == nameof(CompactLayout))
+        {
+            ViewModel.IsActionCenterOpen = true;
         }
     }
 
@@ -120,9 +197,21 @@ public sealed partial class MainPage : Page
         base.OnNavigatedTo(e);
         if (e.Parameter is ShellViewModel viewModel)
         {
+            if (ViewModel is not null)
+            {
+                ViewModel.PropertyChanged -= OnShellViewModelPropertyChanged;
+            }
+
             ViewModel = viewModel;
+            ViewModel.PropertyChanged += OnShellViewModelPropertyChanged;
             DataContext = ViewModel;
             Bindings.Update();
+
+            SyncSelectorBarToCurrentTab();
+            if (LayoutVisualStateGroup.CurrentState?.Name == nameof(CompactLayout))
+            {
+                ViewModel.IsActionCenterOpen = false;
+            }
 
             _ = ViewModel.InitializeAsync();
         }

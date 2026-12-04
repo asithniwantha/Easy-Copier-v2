@@ -6,10 +6,24 @@
     <contracts:CategoryFormatConverter x:Key="CategoryFormatConverter" />
     <contracts:GameCategoryToVisibilityConverter x:Key="GameCategoryToVisibilityConverter" />
 
-    <!-- Shared Library Card Template -->
+    <!-- Shared Library Card Templates -->
     <DataTemplate x:Key="LibraryItemTemplate">
         <contracts:LibraryCardControl />
     </DataTemplate>
+
+    <DataTemplate x:Key="LibraryCompactItemTemplate">
+        <contracts:LibraryCardControl IsCompact="True" />
+    </DataTemplate>
+
+    <DataTemplate x:Key="LibraryListItemTemplate">
+        <contracts:LibraryListRowControl />
+    </DataTemplate>
+
+    <Style x:Key="LibraryListViewItemStyle" TargetType="ListViewItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0,2" />
+    </Style>
 
 </ResourceDictionary>
 

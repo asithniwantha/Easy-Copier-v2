@@ -75,78 +75,164 @@
 
         <Grid Grid.Row="1">
             <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup>
+                <VisualStateGroup x:Name="LayoutVisualStateGroup"
+                                  CurrentStateChanged="LayoutVisualStateGroup_CurrentStateChanged">
                     <VisualState x:Name="WideLayout">
                         <VisualState.StateTriggers>
                             <AdaptiveTrigger MinWindowWidth="1200" />
                         </VisualState.StateTriggers>
                         <VisualState.Setters>
-                            <Setter Target="ActionCenterBorder.Width" Value="400" />
+                            <Setter Target="ActionCenterSplitView.DisplayMode" Value="Inline" />
+                            <Setter Target="ActionCenterSplitView.OpenPaneLength" Value="400" />
                         </VisualState.Setters>
                     </VisualState>
-                    <VisualState x:Name="NarrowLayout">
+                    <VisualState x:Name="MediumLayout">
+                        <VisualState.StateTriggers>
+                            <AdaptiveTrigger MinWindowWidth="1000" />
+                        </VisualState.StateTriggers>
+                        <VisualState.Setters>
+                            <Setter Target="ActionCenterSplitView.DisplayMode" Value="Inline" />
+                            <Setter Target="ActionCenterSplitView.OpenPaneLength" Value="340" />
+                        </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="CompactLayout">
                         <VisualState.StateTriggers>
                             <AdaptiveTrigger MinWindowWidth="0" />
                         </VisualState.StateTriggers>
                         <VisualState.Setters>
-                            <Setter Target="ActionCenterBorder.Width" Value="340" />
+                            <Setter Target="ActionCenterSplitView.DisplayMode" Value="Overlay" />
+                            <Setter Target="ActionCenterSplitView.OpenPaneLength" Value="340" />
                         </VisualState.Setters>
                     </VisualState>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
 
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="480" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-            <Grid Grid.Column="0" Padding="16,16,8,16">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+            <!-- Top Shell Header: Library Actions (left) + App Commands & Action Center Toggle (right) -->
+            <Grid Grid.Row="0" Padding="16,12,16,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Row="0" Text="Library" Style="{StaticResource SectionHeaderStyle}" Margin="0,10,0,0" />
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock Text="Library" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" />
 
-                <CommandBar Grid.Row="1" DefaultLabelPosition="Right"
-                            Background="Transparent" HorizontalAlignment="Left"
-                            Margin="0,0,0,8">
-                    <AppBarButton Icon="Add" Label="Add Folder" Command="{x:Bind ViewModel.AddSourceFolderCommand}"
-                                  ToolTipService.ToolTip="Add a source folder to the active library" />
-                    <AppBarButton Icon="Refresh" Label="Scan Library" Command="{x:Bind ViewModel.ScanLibraryCommand}"
-                                  ToolTipService.ToolTip="Scan library folders (Ctrl+R or F5)" />
-                    <AppBarButton Icon="ClearSelection" Label="Deselect All" Command="{x:Bind ViewModel.ClearSelectionCommand}"
-                                  ToolTipService.ToolTip="Deselect all selected items (Ctrl+Shift+A)" />
-                    <AppBarSeparator />
-                    <AppBarButton Icon="Clock" Label="History" Command="{x:Bind ViewModel.OpenHistoryCommand}"
-                                  ToolTipService.ToolTip="Open transfer history (Ctrl+H)" />
-                    <AppBarButton Icon="Setting" Label="Settings" Command="{x:Bind ViewModel.OpenSettingsCommand}"
-                                  ToolTipService.ToolTip="Open settings (Ctrl+,)" />
-                    <AppBarButton Icon="Help" Label="About" Command="{x:Bind ViewModel.OpenAboutCommand}"
-                                  ToolTipService.ToolTip="About Easy Copier" />
-                </CommandBar>
+                    <CommandBar DefaultLabelPosition="Right"
+                                Background="Transparent"
+                                OverflowButtonVisibility="Collapsed"
+                                VerticalAlignment="Center">
+                        <AppBarButton Icon="Add" Label="Add Folder" Command="{x:Bind ViewModel.AddSourceFolderCommand}"
+                                      ToolTipService.ToolTip="Add a source folder to the active library" />
+                        <AppBarButton Icon="Refresh" Label="Scan Library" Command="{x:Bind ViewModel.ScanLibraryCommand}"
+                                      ToolTipService.ToolTip="Scan library folders (Ctrl+R or F5)" />
+                        <AppBarButton Icon="ClearSelection" Label="Deselect All" Command="{x:Bind ViewModel.ClearSelectionCommand}"
+                                      ToolTipService.ToolTip="Deselect all selected items (Ctrl+Shift+A)" />
+                    </CommandBar>
+                </StackPanel>
 
-                <Pivot x:Name="LibraryPivot" Grid.Row="2" SelectedIndex="{x:Bind ViewModel.CurrentTabIndex, Mode=TwoWay}">
-                    <PivotItem Header="Games">
-                        <libraryTabs:GamesTabView x:Name="GamesTab" ViewModel="{x:Bind ViewModel.GamesTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <CommandBar DefaultLabelPosition="Right"
+                                Background="Transparent"
+                                VerticalAlignment="Center">
+                        <AppBarButton Icon="Clock" Label="History" Command="{x:Bind ViewModel.OpenHistoryCommand}"
+                                      ToolTipService.ToolTip="Open transfer history (Ctrl+H)" />
+                        <AppBarButton Icon="Setting" Label="Settings" Command="{x:Bind ViewModel.OpenSettingsCommand}"
+                                      ToolTipService.ToolTip="Open settings (Ctrl+,)" />
+                        <CommandBar.SecondaryCommands>
+                            <AppBarButton Icon="Help" Label="About" Command="{x:Bind ViewModel.OpenAboutCommand}"
+                                          ToolTipService.ToolTip="About Easy Copier" />
+                        </CommandBar.SecondaryCommands>
+                    </CommandBar>
 
-                    <PivotItem Header="Apps">
-                        <libraryTabs:AppsTabView x:Name="AppsTab" ViewModel="{x:Bind ViewModel.AppsTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
-
-                    <PivotItem Header="Films &amp; TV">
-                        <libraryTabs:TvAndFilmsTabView x:Name="TvAndFilmsTab" ViewModel="{x:Bind ViewModel.TvAndFilmsTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
-
-                    <PivotItem Header="OS Images">
-                        <osImages:OsImagesTabView x:Name="OsImagesTab" ViewModel="{x:Bind ViewModel.OsImagesTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
-                </Pivot>
+                    <ToggleButton x:Name="ActionCenterToggleButton"
+                                  IsChecked="{x:Bind ViewModel.IsActionCenterOpen, Mode=TwoWay}"
+                                  MinHeight="36"
+                                  Padding="10,4"
+                                  VerticalAlignment="Center"
+                                  AutomationProperties.Name="Toggle Action Center panel"
+                                  ToolTipService.ToolTip="Show or hide Action Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A9;" FontSize="14" />
+                            <TextBlock Text="Action Center" VerticalAlignment="Center" />
+                            <InfoBadge Value="{x:Bind ViewModel.TransferQueueViewModel.QueueCount, Mode=OneWay}"
+                                       Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasQueueItems, Mode=OneWay}"
+                                       AutomationProperties.Name="Queued transfer count" />
+                        </StackPanel>
+                    </ToggleButton>
+                </StackPanel>
             </Grid>
 
-            <Border x:Name="ActionCenterBorder" Grid.Column="1" Style="{StaticResource ActionPanelStyle}" Width="380" MinWidth="320" MaxWidth="440">
+            <SplitView x:Name="ActionCenterSplitView"
+                       Grid.Row="1"
+                       PanePlacement="Right"
+                       DisplayMode="Inline"
+                       OpenPaneLength="400"
+                       IsPaneOpen="{x:Bind ViewModel.IsActionCenterOpen, Mode=TwoWay}"
+                       PaneBackground="Transparent">
+                <SplitView.Content>
+                    <Grid Padding="16,4,12,16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <SelectorBar x:Name="LibrarySelectorBar"
+                                     Grid.Row="0"
+                                     HorizontalAlignment="Left"
+                                     SelectionChanged="LibrarySelectorBar_SelectionChanged"
+                                     Margin="0,0,0,8">
+                            <SelectorBarItem x:Name="GamesSelectorItem" Text="Games" Tag="0" IsSelected="True">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE7FC;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="AppsSelectorItem" Text="Apps" Tag="1">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE74C;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="TvAndFilmsSelectorItem" Text="Films &amp; TV" Tag="2">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE714;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="OsImagesSelectorItem" Text="OS Images" Tag="3">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE7F4;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                        </SelectorBar>
+
+                        <Grid Grid.Row="1">
+                            <libraryTabs:GamesTabView x:Name="GamesTab"
+                                                      ViewModel="{x:Bind ViewModel.GamesTabViewModel, Mode=OneWay}"
+                                                      Visibility="{x:Bind ViewModel.IsGamesTabActive, Mode=OneWay}" />
+                            <libraryTabs:AppsTabView x:Name="AppsTab"
+                                                     ViewModel="{x:Bind ViewModel.AppsTabViewModel, Mode=OneWay}"
+                                                     Visibility="{x:Bind ViewModel.IsAppsTabActive, Mode=OneWay}" />
+                            <libraryTabs:TvAndFilmsTabView x:Name="TvAndFilmsTab"
+                                                           ViewModel="{x:Bind ViewModel.TvAndFilmsTabViewModel, Mode=OneWay}"
+                                                           Visibility="{x:Bind ViewModel.IsTvAndFilmsTabActive, Mode=OneWay}" />
+                            <osImages:OsImagesTabView x:Name="OsImagesTab"
+                                                      ViewModel="{x:Bind ViewModel.OsImagesTabViewModel, Mode=OneWay}"
+                                                      Visibility="{x:Bind ViewModel.IsOsImagesTabActive, Mode=OneWay}" />
+                        </Grid>
+
+                        <smartAdder:SmartAdderControl Grid.RowSpan="2"
+                                                      ViewModel="{x:Bind ViewModel.SmartAdderViewModel}"
+                                                      HorizontalAlignment="Right"
+                                                      VerticalAlignment="Top"
+                                                      Margin="0,0,4,0" />
+                    </Grid>
+                </SplitView.Content>
+
+                <SplitView.Pane>
+                    <Border x:Name="ActionCenterBorder" Style="{StaticResource ActionPanelStyle}" HorizontalAlignment="Stretch">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -608,14 +694,10 @@
                                    Style="{ThemeResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Grid>
-                </Grid>
-            </Border>
-
-            <smartAdder:SmartAdderControl Grid.Column="0"
-                                          ViewModel="{x:Bind ViewModel.SmartAdderViewModel}"
-                                          HorizontalAlignment="Right"
-                                          VerticalAlignment="Top"
-                                          Margin="0,0,8,0" />
+                    </Grid>
+                </Border>
+                </SplitView.Pane>
+            </SplitView>
         </Grid>
     </Grid>
 </Page>
