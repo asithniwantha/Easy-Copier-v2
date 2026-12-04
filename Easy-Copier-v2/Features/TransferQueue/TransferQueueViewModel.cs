@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Management;
 using System.Runtime.InteropServices;
@@ -27,6 +28,10 @@ namespace EasyCopier.Features.TransferQueue;
 public sealed partial class TransferQueueViewModel
     : ObservableRecipient, IRecipient<EnqueueTransferRequestMessage>, IDisposable
 {
+    private const long CancelConfirmationThresholdBytes = 25L * 1024 * 1024;
+    private const double CancelConfirmationThresholdPercent = 10.0;
+    private const double LowSpaceThresholdPercent = 85.0;
+
     private readonly IDriveCoordinatorService _driveCoordinatorService;
     private readonly ITransferQueueService _transferQueueService;
     private readonly IFolderStatsService _folderStatsService;
@@ -45,6 +50,7 @@ public sealed partial class TransferQueueViewModel
     private string? _profileAppliedDestination;
     private int _profileLoadVersion;
     private int _isDisposed;
+    private readonly List<TransferQueueItem> _observedQueueItems = [];
 
     private sealed record EnqueueWorkItem(
         IReadOnlyList<GameEntry> Entries,
@@ -60,10 +66,18 @@ public sealed partial class TransferQueueViewModel
     /// <summary>Gets the live collection of transfer queue jobs.</summary>
     public ObservableCollection<TransferQueueItem> TransferQueue => _transferQueueService.QueueItems;
 
+    /// <summary>Gets aggregated active progress summaries grouped by target drive letter.</summary>
+    public ObservableCollection<DriveTransferSummary> ActiveDriveSummaries { get; } = [];
+
+    /// <summary>Gets a value indicating whether at least one drive has active transfers.</summary>
+    public bool HasActiveDriveSummaries => ActiveDriveSummaries.Count > 0;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedDrive))]
     [NotifyPropertyChangedFor(nameof(DriveSpaceSummary))]
     [NotifyPropertyChangedFor(nameof(DriveDetailsSummary))]
+    [NotifyPropertyChangedFor(nameof(IsSelectedDriveLowSpace))]
+    [NotifyPropertyChangedFor(nameof(DriveUsedPercentLabel))]
     public partial RemovableDrive? SelectedDrive { get; set; }
 
     [ObservableProperty]
@@ -132,6 +146,18 @@ public sealed partial class TransferQueueViewModel
 
     /// <summary>Gets a value indicating whether a target removable drive is currently selected.</summary>
     public bool HasSelectedDrive => SelectedDrive is not null;
+
+    /// <summary>Gets a value indicating whether any removable drives were detected.</summary>
+    public bool HasAvailableDrives => AvailableDrives.Count > 0;
+
+    /// <summary>Gets a value indicating whether no removable drives are currently connected.</summary>
+    public bool HasNoDrives => AvailableDrives.Count == 0;
+
+    /// <summary>Gets a value indicating whether the selected drive is at or above the low-space warning threshold.</summary>
+    public bool IsSelectedDriveLowSpace => SelectedDrive is { UsedPercentage: >= LowSpaceThresholdPercent };
+
+    /// <summary>Gets a short formatted percentage label for the selected drive's used capacity.</summary>
+    public string DriveUsedPercentLabel => SelectedDrive is null ? string.Empty : $"{SelectedDrive.UsedPercentage:0}% used";
 
     /// <summary>Gets a value indicating whether a custom destination directory override is specified.</summary>
     public bool HasCustomDestination => !string.IsNullOrEmpty(CustomDestinationPath);
@@ -208,7 +234,10 @@ public sealed partial class TransferQueueViewModel
         _driveCoordinatorService.DrivesChanged += OnDrivesChanged;
         _transferQueueService.ItemCompleted += OnQueueItemCompleted;
         _transferQueueService.BatchCompleted += OnQueueBatchCompleted;
+        AvailableDrives.CollectionChanged += OnAvailableDrivesCollectionChanged;
         TransferQueue.CollectionChanged += OnTransferQueueCollectionChanged;
+        SyncQueueItemSubscriptions();
+        UpdateActiveDriveSummaries();
 
         _ = Task.Run(RunEnqueueWorkerAsync);
         IsActive = true;
@@ -653,11 +682,48 @@ public sealed partial class TransferQueueViewModel
     [RelayCommand]
     private void ClearFinishedQueueItems() => _transferQueueService.ClearFinished();
 
-    /// <summary>Cancels a queued or in-progress transfer queue item.</summary>
+    /// <summary>Toggles expanded speed graph visibility for the given queue card.</summary>
     [RelayCommand]
-    private void CancelQueueItem(TransferQueueItem? item)
+    private static void ToggleSpeedGraph(TransferQueueItem? item)
     {
         if (item is not null)
+        {
+            item.IsSpeedGraphExpanded = !item.IsSpeedGraphExpanded;
+        }
+    }
+
+    /// <summary>Cancels a queued or in-progress transfer queue item, confirming when significant progress was already made.</summary>
+    [RelayCommand]
+    private Task CancelQueueItemAsync(TransferQueueItem? item)
+    {
+        if (item is null || !item.IsActive)
+        {
+            return Task.CompletedTask;
+        }
+
+        bool needsConfirmation = item.Status == TransferQueueItemStatus.InProgress
+            && (item.EstimatedBytesCopied >= CancelConfirmationThresholdBytes
+                || item.ProgressPercentage >= CancelConfirmationThresholdPercent);
+
+        if (!needsConfirmation)
+        {
+            _transferQueueService.CancelItem(item);
+            return Task.CompletedTask;
+        }
+
+        return ConfirmAndCancelRunningItemAsync(item);
+    }
+
+    private async Task ConfirmAndCancelRunningItemAsync(TransferQueueItem item)
+    {
+        string copiedText = FormattingHelpers.FormatBytes(item.EstimatedBytesCopied);
+        bool confirmed = await _dialogService.ShowConfirmationDialogAsync(
+            "Cancel transfer?",
+            $"About {copiedText} ({item.ProgressPercentage:0}%) of \"{item.ItemsSummary}\" has already been copied. Cancel anyway?",
+            "Cancel transfer",
+            "Keep copying");
+
+        if (confirmed && !IsDisposed)
         {
             _transferQueueService.CancelItem(item);
         }
@@ -700,10 +766,47 @@ public sealed partial class TransferQueueViewModel
     [RelayCommand]
     private void OpenDriveInExplorer()
     {
-        if (SelectedDrive is not null)
+        OpenDriveInExplorerByLetter(SelectedDrive?.DriveLetter);
+    }
+
+    /// <summary>Opens the root directory of the specified drive letter in Windows File Explorer.</summary>
+    public void OpenDriveInExplorerByLetter(string? driveLetter)
+    {
+        if (!string.IsNullOrWhiteSpace(driveLetter))
         {
-            _processService.OpenInExplorer($"{SelectedDrive.DriveLetter}\\");
+            string normalized = driveLetter.Trim().TrimEnd('\\');
+            _processService.OpenInExplorer($"{normalized}\\");
         }
+    }
+
+    /// <summary>Retries all failed queue items targeting <paramref name="driveLetter"/> (or all drives when omitted).</summary>
+    public int RetryFailedItemsForDrive(string? driveLetter = null)
+    {
+        string? normalized = string.IsNullOrWhiteSpace(driveLetter) ? null : driveLetter.Trim().TrimEnd('\\');
+        List<TransferQueueItem> failedItems = TransferQueue
+            .Where(i => i.Status == TransferQueueItemStatus.Failed
+                        && (normalized is null
+                            || string.Equals(i.TargetDrive.DriveLetter.Trim().TrimEnd('\\'), normalized, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        foreach (TransferQueueItem item in failedItems)
+        {
+            if (item.CanRetryFailedFilesOnly)
+            {
+                _transferQueueService.RetryFailedFiles(item);
+            }
+            else
+            {
+                _transferQueueService.RetryItem(item);
+            }
+        }
+
+        if (failedItems.Count > 0)
+        {
+            IsTransferring = TransferQueue.Any(i => i.IsActive);
+        }
+
+        return failedItems.Count;
     }
 
     /// <summary>Opens the Windows native format dialog for the selected drive after safety checks and confirmation.</summary>
@@ -892,12 +995,93 @@ public sealed partial class TransferQueueViewModel
         return itemsToQueue;
     }
 
+    private void OnAvailableDrivesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(HasAvailableDrives));
+        OnPropertyChanged(nameof(HasNoDrives));
+    }
+
     private void OnTransferQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        SyncQueueItemSubscriptions();
         OnPropertyChanged(nameof(HasQueueItems));
         OnPropertyChanged(nameof(IsQueueEmpty));
         OnPropertyChanged(nameof(QueueCount));
         IsTransferring = TransferQueue.Any(i => i.IsActive);
+        UpdateActiveDriveSummaries();
+    }
+
+    private void SyncQueueItemSubscriptions()
+    {
+        HashSet<TransferQueueItem> current = [.. TransferQueue];
+
+        for (int i = _observedQueueItems.Count - 1; i >= 0; i--)
+        {
+            TransferQueueItem existing = _observedQueueItems[i];
+            if (!current.Contains(existing))
+            {
+                existing.PropertyChanged -= OnQueueItemPropertyChanged;
+                _observedQueueItems.RemoveAt(i);
+            }
+        }
+
+        foreach (TransferQueueItem item in TransferQueue)
+        {
+            if (!_observedQueueItems.Contains(item))
+            {
+                item.PropertyChanged += OnQueueItemPropertyChanged;
+                _observedQueueItems.Add(item);
+            }
+        }
+    }
+
+    private void OnQueueItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TransferQueueItem.Status)
+            or nameof(TransferQueueItem.ProgressPercentage)
+            or nameof(TransferQueueItem.CurrentSpeedMBps))
+        {
+            UpdateActiveDriveSummaries();
+        }
+    }
+
+    private void UpdateActiveDriveSummaries()
+    {
+        var activeGroups = TransferQueue
+            .Where(i => i.IsActive)
+            .GroupBy(i => i.TargetDrive.DriveLetter, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        HashSet<string> activeDriveKeys = new(activeGroups.Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
+
+        for (int i = ActiveDriveSummaries.Count - 1; i >= 0; i--)
+        {
+            if (!activeDriveKeys.Contains(ActiveDriveSummaries[i].DriveLetter))
+            {
+                ActiveDriveSummaries.RemoveAt(i);
+            }
+        }
+
+        foreach (var group in activeGroups)
+        {
+            long totalBytes = group.Sum(i => Math.Max(1L, i.TotalBytes));
+            double completedBytes = group.Sum(i =>
+                Math.Max(1L, i.TotalBytes) * (Math.Clamp(i.ProgressPercentage, 0.0, 100.0) / 100.0));
+            double overallPercent = totalBytes > 0 ? (completedBytes / totalBytes) * 100.0 : 0.0;
+            double combinedSpeed = group.Where(i => i.IsInProgress).Sum(i => i.CurrentSpeedMBps);
+
+            DriveTransferSummary? summary = ActiveDriveSummaries.FirstOrDefault(
+                s => string.Equals(s.DriveLetter, group.Key, StringComparison.OrdinalIgnoreCase));
+            if (summary is null)
+            {
+                summary = new DriveTransferSummary(group.Key);
+                ActiveDriveSummaries.Add(summary);
+            }
+
+            summary.Update(group.Count(), overallPercent, combinedSpeed);
+        }
+
+        OnPropertyChanged(nameof(HasActiveDriveSummaries));
     }
 
     private void OnDrivesChanged(object? sender, EventArgs e)
@@ -963,7 +1147,14 @@ public sealed partial class TransferQueueViewModel
         _driveCoordinatorService.DrivesChanged -= OnDrivesChanged;
         _transferQueueService.ItemCompleted -= OnQueueItemCompleted;
         _transferQueueService.BatchCompleted -= OnQueueBatchCompleted;
+        AvailableDrives.CollectionChanged -= OnAvailableDrivesCollectionChanged;
         TransferQueue.CollectionChanged -= OnTransferQueueCollectionChanged;
+        foreach (TransferQueueItem item in _observedQueueItems)
+        {
+            item.PropertyChanged -= OnQueueItemPropertyChanged;
+        }
+
+        _observedQueueItems.Clear();
         _driveCoordinatorService.StopWatching();
     }
 }

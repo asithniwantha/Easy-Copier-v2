@@ -12,33 +12,63 @@
         <StackPanel Spacing="16">
             <TextBlock Text="Games Settings" Style="{StaticResource SectionHeaderStyle}" />
 
-            <!-- Pricing Tiers SettingsExpander -->
-            <controls:SettingsExpander Header="Pricing Tiers (Rs.)"
-                                       Description="Configure game copy charges by file size thresholds"
+            <!-- Pricing & Currency SettingsExpander -->
+            <controls:SettingsExpander Header="Pricing &amp; Currency"
+                                       Description="Configure currency symbol, per-GB pricing, and size-tier charges"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>
                     <FontIcon Glyph="&#xE8D8;"/>
                 </controls:SettingsExpander.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.EnablePricing, Mode=TwoWay}"
+                              OnContent="On"
+                              OffContent="Off"
+                              AutomationProperties.Name="Enable copy pricing" />
                 <controls:SettingsExpander.Items>
-                    <controls:SettingsCard Header="Tier 1 (Up to 5 GB)"
-                                           Description="Base price for smaller games under 5 GB"
+                    <controls:SettingsCard Header="Currency Symbol"
+                                           Description="Symbol or prefix shown alongside prices (e.g., Rs., $, EUR)"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier1, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.CurrencySymbol, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="Rs."
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"
+                                 AutomationProperties.Name="Currency symbol" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Per-GB Rate (optional)"
+                                           Description="When above 0, charges per GB instead of fixed size tiers"
+                                           ContentAlignment="Right">
+                        <TextBox Text="{x:Bind ViewModel.PricePerGb, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="0"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"
+                                 AutomationProperties.Name="Per-GB copy price" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Tier 1 (Up to 5 GB)"
+                                           Description="Base price for smaller games under 5 GB (used when Per-GB Rate is 0)"
+                                           ContentAlignment="Right">
+                        <TextBox Text="{x:Bind ViewModel.PriceTier1, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                     <controls:SettingsCard Header="Tier 2 (5.1 GB to 10 GB)"
                                            Description="Price for games between 5.1 GB and 10 GB"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.PriceTier2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                     <controls:SettingsCard Header="Tier 3 (10.1 GB to 15.9 GB)"
                                            Description="Price for mid-sized games between 10.1 GB and 15.9 GB"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier3, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.PriceTier3, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                     <controls:SettingsCard Header="Tier 4 (16 GB and above)"
                                            Description="Price for large games 16 GB and above"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier4, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.PriceTier4, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>

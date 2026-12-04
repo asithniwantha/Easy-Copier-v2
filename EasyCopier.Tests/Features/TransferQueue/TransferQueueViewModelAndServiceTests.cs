@@ -362,4 +362,73 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
         Assert.Equal(120, fileSize);
         Assert.Equal(1, fileCount);
     }
+
+    [Fact]
+    public async Task TransferQueueViewModel_DriveEmptyState_AggregateSummaries_AndCancelConfirmationWork()
+    {
+        System.Collections.ObjectModel.ObservableCollection<TransferQueueItem> queue = [];
+        Mock<ITransferQueueService> queueMock = new();
+        queueMock.SetupGet(q => q.QueueItems).Returns(queue);
+        queueMock.Setup(q => q.CancelItem(It.IsAny<TransferQueueItem>()))
+            .Callback<TransferQueueItem>(i => i.Cancel());
+
+        Mock<IDialogService> dialogMock = new();
+        dialogMock.Setup(d => d.ShowConfirmationDialogAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()))
+            .ReturnsAsync(false);
+
+        using TransferQueueViewModel vm = new(
+            Mock.Of<IDriveCoordinatorService>(),
+            queueMock.Object,
+            Mock.Of<IFolderStatsService>(),
+            Mock.Of<IFolderPickerService>(),
+            Mock.Of<IFileSystemService>(),
+            Mock.Of<IConflictPromptService>(),
+            Mock.Of<IProcessService>(),
+            dialogMock.Object,
+            CreateSyncDispatcher(),
+            new StrongReferenceMessenger(),
+            NullLogger<TransferQueueViewModel>.Instance);
+
+        Assert.True(vm.HasNoDrives);
+        Assert.False(vm.HasAvailableDrives);
+
+        RemovableDrive lowDrive = new("E:", "USB", "exFAT", 100_000_000_000L, 10_000_000_000L, 90.0);
+        vm.AvailableDrives.Add(lowDrive);
+        vm.SelectedDrive = lowDrive;
+
+        Assert.False(vm.HasNoDrives);
+        Assert.True(vm.HasAvailableDrives);
+        Assert.True(vm.IsSelectedDriveLowSpace);
+        Assert.Equal("90% used", vm.DriveUsedPercentLabel);
+
+        GameEntry game = new("Cyberpunk", @"D:\Games\CP2077", 50_000_000_000L, null, DateTime.UtcNow, false);
+        using TransferQueueItem item = new([new TransferItem(game)], lowDrive, @"E:\", 400);
+        Assert.True(item.TryBeginRun());
+        item.ProgressPercentage = 20.0;
+        item.CurrentSpeedMBps = 50.0;
+
+        queue.Add(item);
+
+        Assert.True(vm.HasActiveDriveSummaries);
+        DriveTransferSummary summary = Assert.Single(vm.ActiveDriveSummaries);
+        Assert.Equal("E:", summary.DriveLetter);
+        Assert.Equal(20.0, summary.OverallProgressPercentage);
+        Assert.Contains("20%", summary.SummaryText, StringComparison.Ordinal);
+
+        Assert.False(item.ShowSpeedGraph);
+        vm.ToggleSpeedGraphCommand.Execute(item);
+        Assert.True(item.ShowSpeedGraph);
+
+        await vm.CancelQueueItemCommand.ExecuteAsync(item);
+        dialogMock.Verify(d => d.ShowConfirmationDialogAsync(
+            "Cancel transfer?",
+            It.IsAny<string>(),
+            "Cancel transfer",
+            "Keep copying"), Times.Once);
+        Assert.Equal(TransferQueueItemStatus.InProgress, item.Status);
+    }
 }

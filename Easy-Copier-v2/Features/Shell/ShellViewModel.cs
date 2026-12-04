@@ -29,6 +29,8 @@ namespace EasyCopier.Features.Shell;
 public sealed partial class ShellViewModel
     : ObservableRecipient, IRecipient<TransferBatchCompletedMessage>, IDisposable
 {
+    private static readonly Uri DefaultReleaseNotesUri = new("https://github.com/asithniwantha/Easy-Copier-v2/releases");
+
     private readonly ILogger<ShellViewModel> _logger;
     private readonly IWindowService _windowService;
     private readonly ISettingsService _settingsService;
@@ -80,14 +82,36 @@ public sealed partial class ShellViewModel
     public partial ValidationSeverity GlobalNotificationSeverity { get; set; } = ValidationSeverity.Success;
 
     [ObservableProperty]
+    public partial string? NotificationDriveLetter { get; set; }
+
+    [ObservableProperty]
+    public partial bool NotificationCanOpenDrive { get; set; }
+
+    [ObservableProperty]
+    public partial bool NotificationCanViewHistory { get; set; }
+
+    [ObservableProperty]
+    public partial bool NotificationCanRetryFailed { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowUpdateAvailableNotification))]
-    [NotifyPropertyChangedFor(nameof(CanDisplayGlobalNotification))]
     public partial bool IsUpdateAvailable { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowUpdateAvailableNotification))]
-    [NotifyPropertyChangedFor(nameof(CanDisplayGlobalNotification))]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateReadyNotification))]
     public partial bool IsUpdateReadyToInstall { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateAvailableNotification))]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateReadyNotification))]
+    public partial bool IsUpdateNotificationDismissed { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsUpdateDownloading { get; set; }
+
+    [ObservableProperty]
+    public partial int UpdateDownloadProgress { get; set; }
 
     [ObservableProperty]
     public partial string UpdateMessage { get; set; } = string.Empty;
@@ -106,10 +130,16 @@ public sealed partial class ShellViewModel
     public partial bool IsActionCenterOpen { get; set; } = true;
 
     /// <summary>Gets a value indicating whether the update-available notification bar should be shown.</summary>
-    public bool ShowUpdateAvailableNotification => IsUpdateAvailable && !IsUpdateReadyToInstall;
+    public bool ShowUpdateAvailableNotification => IsUpdateAvailable && !IsUpdateReadyToInstall && !IsUpdateNotificationDismissed;
 
-    /// <summary>Gets a value indicating whether the global notification InfoBar can be shown beneath higher-priority update alerts.</summary>
-    public bool CanDisplayGlobalNotification => IsGlobalNotificationVisible && !IsUpdateReadyToInstall && !IsUpdateAvailable;
+    /// <summary>Gets a value indicating whether the update-ready notification bar should be shown.</summary>
+    public bool ShowUpdateReadyNotification => IsUpdateReadyToInstall && !IsUpdateNotificationDismissed;
+
+    /// <summary>Gets the release notes URI opened by update notification links.</summary>
+    public Uri UpdateReleaseNotesUri => _updateService.ReleaseNotesUri ?? DefaultReleaseNotesUri;
+
+    /// <summary>Gets a value indicating whether the global notification InfoBar can be shown.</summary>
+    public bool CanDisplayGlobalNotification => IsGlobalNotificationVisible;
 
     /// <summary>Gets a value indicating whether the active tab is the Games tab.</summary>
     public bool IsGamesTabActive => CurrentTabIndex == (int)LibraryTabIndex.Games;
@@ -132,14 +162,67 @@ public sealed partial class ShellViewModel
     /// <summary>Gets the total byte size of currently selected library items.</summary>
     public long SelectedGamesTotalBytes => SelectionCoordinator.SelectedTotalBytes;
 
+    /// <summary>Gets a value indicating whether pricing display is enabled in application settings.</summary>
+    public bool IsPricingEnabled => GetCachedSettings().EnablePricing;
+
     /// <summary>Gets the total calculated price of currently selected library items.</summary>
     public int SelectedGamesTotalPrice => SelectionCoordinator.SelectedTotalPrice;
+
+    /// <summary>Gets the formatted price text for the active library selection.</summary>
+    public string FormattedSelectedGamesTotalPrice => FormattingHelpers.FormatPrice(SelectedGamesTotalPrice, GetCachedSettings());
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasBatchPreflight))]
     [NotifyPropertyChangedFor(nameof(BatchPreflightSummaryText))]
     [NotifyPropertyChangedFor(nameof(BatchPreflightSeverity))]
+    [NotifyPropertyChangedFor(nameof(ShowFitBadge))]
+    [NotifyPropertyChangedFor(nameof(DoesBatchFit))]
+    [NotifyPropertyChangedFor(nameof(FitBadgeText))]
+    [NotifyPropertyChangedFor(nameof(AddToQueueTooltip))]
     public partial BatchPreflightSummary? BatchPreflight { get; set; }
+
+    /// <summary>Gets a value indicating whether a batch capacity badge should be displayed in the selection summary card.</summary>
+    public bool ShowFitBadge => HasSelectedGames && BatchPreflight is not null;
+
+    /// <summary>Gets a value indicating whether the current batch preflight check passed or no drive issue exists.</summary>
+    public bool DoesBatchFit => BatchPreflight?.WillFit ?? true;
+
+    /// <summary>Gets a concise status label ("Fits" or "Won't fit") for the selection summary badge.</summary>
+    public string FitBadgeText => BatchPreflight switch
+    {
+        null => string.Empty,
+        { WillFit: true } => "Fits",
+        _ => "Won't fit"
+    };
+
+    /// <summary>Gets a context-sensitive tooltip explaining whether items can be queued or why adding is disabled.</summary>
+    public string AddToQueueTooltip
+    {
+        get
+        {
+            if (IsOsImagesTabActive)
+            {
+                return "Switch to Games, Apps, or Films & TV to queue copies.";
+            }
+
+            if (!SelectionCoordinator.HasSelection)
+            {
+                return "Select one or more items from the library first.";
+            }
+
+            if (TransferQueueViewModel.SelectedDrive is null)
+            {
+                return "Insert or select a target USB drive first.";
+            }
+
+            if (BatchPreflight is { WillFit: false })
+            {
+                return BatchPreflight.SummaryText;
+            }
+
+            return "Add selected items to copy queue (Ctrl+Enter)";
+        }
+    }
 
     /// <summary>Gets a value indicating whether whole-batch capacity preflight feedback is available.</summary>
     public bool HasBatchPreflight => BatchPreflight is not null;
@@ -216,7 +299,16 @@ public sealed partial class ShellViewModel
     protected override void OnActivated()
     {
         Messenger.Register<TransferBatchCompletedMessage>(this);
-        Messenger.Register<ShellViewModel, SettingsChangedMessage>(this, static (recipient, _) => Volatile.Write(ref recipient._cachedSettings, null));
+        Messenger.Register<ShellViewModel, SettingsChangedMessage>(this, static (recipient, _) =>
+        {
+            Volatile.Write(ref recipient._cachedSettings, null);
+            recipient.PostToUi(() =>
+            {
+                recipient.OnPropertyChanged(nameof(IsPricingEnabled));
+                recipient.OnPropertyChanged(nameof(SelectedGamesTotalPrice));
+                recipient.OnPropertyChanged(nameof(FormattedSelectedGamesTotalPrice));
+            });
+        });
     }
 
     /// <inheritdoc />
@@ -231,6 +323,7 @@ public sealed partial class ShellViewModel
         CopySelectedGamesCommand.NotifyCanExecuteChanged();
         RunBatchPreflightCommand.NotifyCanExecuteChanged();
         RefreshBatchPreflight();
+        OnPropertyChanged(nameof(AddToQueueTooltip));
     }
 
     /// <summary>
@@ -318,7 +411,8 @@ public sealed partial class ShellViewModel
     {
         return !IsOsImagesTabActive
             && SelectionCoordinator.HasSelection
-            && TransferQueueViewModel.SelectedDrive is not null;
+            && TransferQueueViewModel.SelectedDrive is not null
+            && BatchPreflight is not { WillFit: false };
     }
 
     /// <summary>Clears all active item selections across library tabs.</summary>
@@ -382,7 +476,14 @@ public sealed partial class ShellViewModel
     }
 
     /// <summary>Displays the global in-app notification InfoBar and auto-dismisses it after 60 seconds.</summary>
-    public void ShowGlobalNotification(string title, string message, bool isSuccess = true)
+    public void ShowGlobalNotification(
+        string title,
+        string message,
+        bool isSuccess = true,
+        string? driveLetter = null,
+        bool canOpenDrive = false,
+        bool canViewHistory = false,
+        bool canRetryFailed = false)
     {
         if (IsDisposed)
         {
@@ -398,6 +499,10 @@ public sealed partial class ShellViewModel
 
             GlobalNotificationTitle = title;
             GlobalNotificationMessage = message;
+            NotificationDriveLetter = driveLetter;
+            NotificationCanOpenDrive = canOpenDrive;
+            NotificationCanViewHistory = canViewHistory;
+            NotificationCanRetryFailed = canRetryFailed;
             IsGlobalNotificationVisible = true;
             GlobalNotificationSeverity = isSuccess ? ValidationSeverity.Success : ValidationSeverity.Error;
 
@@ -426,6 +531,32 @@ public sealed partial class ShellViewModel
         });
     }
 
+    /// <summary>Opens the target drive associated with the active completion notification in File Explorer.</summary>
+    [RelayCommand]
+    private void OpenNotificationDrive() =>
+        TransferQueueViewModel.OpenDriveInExplorerByLetter(NotificationDriveLetter);
+
+    /// <summary>Retries failed queue items targeting the drive associated with the active notification.</summary>
+    [RelayCommand]
+    private void RetryNotificationFailed() =>
+        RetryFailedForDrive(NotificationDriveLetter);
+
+    /// <summary>Retries all failed transfers for the specified drive letter and clears retry banner affordances when started.</summary>
+    public void RetryFailedForDrive(string? driveLetter)
+    {
+        if (TransferQueueViewModel.RetryFailedItemsForDrive(driveLetter) > 0)
+        {
+            NotificationCanRetryFailed = false;
+        }
+    }
+
+    /// <summary>Dismisses the active update-available or update-ready banner for later.</summary>
+    [RelayCommand]
+    private void DismissUpdateNotification()
+    {
+        IsUpdateNotificationDismissed = true;
+    }
+
     /// <inheritdoc />
     public void Receive(TransferBatchCompletedMessage message)
     {
@@ -437,6 +568,7 @@ public sealed partial class ShellViewModel
         }
 
         bool isSuccess = message.FailureCount == 0;
+        string extraCounts = BuildExtraCountsSuffix(message.FailureCount, message.SkippedCount);
         string summary;
         string title;
         if (message.IsDryRun)
@@ -445,8 +577,8 @@ public sealed partial class ShellViewModel
                 ? $"Dry Run Complete ({message.TargetDriveLetter})"
                 : $"Dry Run Finished With Issues ({message.TargetDriveLetter})";
             summary = isSuccess
-                ? $"Dry run simulated {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)}) \u2014 no files written"
-                : $"Dry run finished on {message.TargetDriveLetter}: {message.SuccessCount} simulated, {message.FailureCount} issue(s)";
+                ? $"Dry run simulated {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)}) \u2014 no files written{extraCounts}"
+                : $"Dry run finished on {message.TargetDriveLetter}: {message.SuccessCount} simulated, {message.FailureCount} issue(s){(message.SkippedCount > 0 ? $", {message.SkippedCount} skipped" : string.Empty)}";
         }
         else
         {
@@ -454,8 +586,8 @@ public sealed partial class ShellViewModel
                 ? $"Transfer Complete ({message.TargetDriveLetter})"
                 : $"Transfer Finished With Errors ({message.TargetDriveLetter})";
             summary = isSuccess
-                ? $"Completed {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)})"
-                : $"Transfer finished on {message.TargetDriveLetter}: {message.SuccessCount} succeeded, {message.FailureCount} failed";
+                ? $"Completed {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)}){extraCounts}"
+                : $"Transfer finished on {message.TargetDriveLetter}: {message.SuccessCount} copied, {message.FailureCount} failed{(message.SkippedCount > 0 ? $", {message.SkippedCount} skipped" : string.Empty)}";
         }
 
         _ = _dispatcherService.TryEnqueue(() =>
@@ -466,10 +598,24 @@ public sealed partial class ShellViewModel
             }
         });
 
+        bool canOpenDrive = !string.IsNullOrWhiteSpace(message.TargetDriveLetter);
+        bool canViewHistory = !message.IsDryRun;
+        bool canRetryFailed = message.FailureCount > 0;
+
         if ((DateTimeOffset.UtcNow - _lastBatchBannerTimestamp) > TimeSpan.FromSeconds(2))
         {
-            ShowGlobalNotification(title, summary, isSuccess);
+            ShowGlobalNotification(title, summary, isSuccess, message.TargetDriveLetter, canOpenDrive, canViewHistory, canRetryFailed);
         }
+    }
+
+    private static string BuildExtraCountsSuffix(int failureCount, int skippedCount)
+    {
+        if (failureCount <= 0 && skippedCount <= 0)
+        {
+            return string.Empty;
+        }
+
+        return $" ({skippedCount} skipped)";
     }
 
     /// <summary>Initiates manual download of an available application update.</summary>
@@ -498,11 +644,24 @@ public sealed partial class ShellViewModel
     {
         PostToUi(() =>
         {
+            IsUpdateNotificationDismissed = false;
             IsUpdateAvailable = true;
+            IsUpdateDownloading = true;
+            UpdateDownloadProgress = 0;
             UpdateMessage = startMessage;
+            OnPropertyChanged(nameof(UpdateReleaseNotesUri));
         });
 
-        Progress<int> progress = new(percent => PostToUi(() => UpdateMessage = $"{startMessage.TrimEnd('.')} ({percent}%)"));
+        Progress<int> progress = new(percent => PostToUi(() =>
+        {
+            if (!IsUpdateDownloading)
+            {
+                return;
+            }
+
+            UpdateDownloadProgress = Math.Clamp(percent, 0, 100);
+            UpdateMessage = $"{startMessage.TrimEnd('.')} ({UpdateDownloadProgress}%)";
+        }));
 
         try
         {
@@ -511,21 +670,33 @@ public sealed partial class ShellViewModel
             {
                 PostToUi(() =>
                 {
+                    IsUpdateDownloading = false;
+                    UpdateDownloadProgress = 100;
+                    IsUpdateNotificationDismissed = false;
                     IsUpdateAvailable = false;
                     IsUpdateReadyToInstall = true;
                     UpdateMessage = "Update ready to install. Restart to apply.";
                     RestartAndApplyUpdateCommand.NotifyCanExecuteChanged();
+                    OnPropertyChanged(nameof(UpdateReleaseNotesUri));
                 });
                 return true;
             }
 
             string failure = result?.ErrorMessage ?? "Failed to download update.";
-            PostToUi(() => UpdateMessage = failure);
+            PostToUi(() =>
+            {
+                IsUpdateDownloading = false;
+                UpdateMessage = failure;
+            });
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception or ChecksumFailedException or NotInstalledException)
         {
             _logger.LogWarning(ex, "Error downloading application update.");
-            PostToUi(() => UpdateMessage = "Failed to download update.");
+            PostToUi(() =>
+            {
+                IsUpdateDownloading = false;
+                UpdateMessage = "Failed to download update.";
+            });
         }
 
         return false;
@@ -547,15 +718,19 @@ public sealed partial class ShellViewModel
         OnPropertyChanged(nameof(SelectedGamesCount));
         OnPropertyChanged(nameof(SelectedGamesTotalBytes));
         OnPropertyChanged(nameof(SelectedGamesTotalPrice));
+        OnPropertyChanged(nameof(FormattedSelectedGamesTotalPrice));
         OnPropertyChanged(nameof(HasSelectedGames));
+        RefreshBatchPreflight();
         CopySelectedGamesCommand.NotifyCanExecuteChanged();
         RunBatchPreflightCommand.NotifyCanExecuteChanged();
-        RefreshBatchPreflight();
+        OnPropertyChanged(nameof(ShowFitBadge));
+        OnPropertyChanged(nameof(AddToQueueTooltip));
     }
 
     private void OnTransferQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         RefreshBatchPreflight();
+        CopySelectedGamesCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshBatchPreflight()
@@ -577,7 +752,16 @@ public sealed partial class ShellViewModel
         }
 
         _lastBatchBannerTimestamp = DateTimeOffset.UtcNow;
-        ShowGlobalNotification(args.Title, args.Message, args.IsSuccess);
+        bool hasFailure = !args.IsSuccess;
+        string? activeDrive = TransferQueueViewModel.SelectedDrive?.DriveLetter;
+        ShowGlobalNotification(
+            args.Title,
+            args.Message,
+            args.IsSuccess,
+            driveLetter: activeDrive,
+            canOpenDrive: !string.IsNullOrWhiteSpace(activeDrive),
+            canViewHistory: true,
+            canRetryFailed: hasFailure);
     }
 
     private void OnTransferQueueViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -585,12 +769,15 @@ public sealed partial class ShellViewModel
         switch (e.PropertyName)
         {
             case nameof(TransferQueueViewModel.SelectedDrive):
+                RefreshBatchPreflight();
                 CopySelectedGamesCommand.NotifyCanExecuteChanged();
                 RunBatchPreflightCommand.NotifyCanExecuteChanged();
-                RefreshBatchPreflight();
+                OnPropertyChanged(nameof(ShowFitBadge));
+                OnPropertyChanged(nameof(AddToQueueTooltip));
                 break;
             case nameof(TransferQueueViewModel.QueueCount):
                 RefreshBatchPreflight();
+                CopySelectedGamesCommand.NotifyCanExecuteChanged();
                 break;
             case nameof(TransferQueueViewModel.IsTransferring):
                 RestartAndApplyUpdateCommand.NotifyCanExecuteChanged();
@@ -652,8 +839,10 @@ public sealed partial class ShellViewModel
                 {
                     if (!IsDisposed)
                     {
+                        IsUpdateNotificationDismissed = false;
                         IsUpdateAvailable = true;
                         UpdateMessage = "A new update is available!";
+                        OnPropertyChanged(nameof(UpdateReleaseNotesUri));
                     }
                 });
             }

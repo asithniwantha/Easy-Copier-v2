@@ -286,24 +286,24 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 
 ### 7C — Transfer & queue experience
 
-- [ ] **7.12 Drive picker empty state and guidance**
+- [x] **7.12 Drive picker empty state and guidance**
   - When no drive is present the `ComboBox` only shows "No removable drives found". Show an inline guided state ("Insert a USB drive" + Refresh button), and surface used/free as a labeled bar with colors for low space (reuse `AppWarningBrush`).
   - Separate the destructive **Format drive** button visually from "Open"/"Refresh" (spacing, critical-colored icon or move into a `MenuFlyout`).
 
-- [ ] **7.13 Selection summary + clear "Add to queue" flow**
+- [x] **7.13 Selection summary + clear "Add to queue" flow**
   - Make the selected-items card actionable: show count, total size, "fits / does not fit" status vs. free space (red/green), and a primary button that is disabled with a reason tooltip when it cannot run. Reuses the pre-flight check from 3.5.
 
-- [ ] **7.14 Cleaner queue cards**
+- [x] **7.14 Cleaner queue cards**
   - Each active item renders a full 56 px speed graph, status label, badges, message and progress — heavy in a 340 px panel. Show the graph only for the focused/expanded item (or a single shared graph per drive), show one overall progress bar per drive (after 4.4), and use consistent plain-language statuses.
   - Add confirmation for **Cancel** when more than a small amount is already copied, and an undo-style "Cancelled — Retry" affordance.
 
-- [ ] **7.15 Completion feedback with actions**
+- [x] **7.15 Completion feedback with actions**
   - Toast and in-app `InfoBar` should offer "Open drive", "View history", and "Retry failed" actions; show a per-batch summary (copied / failed / skipped).
 
-- [ ] **7.16 Better notification bars**
+- [x] **7.16 Better notification bars**
   - "Update Available" and "Update Ready" `InfoBar`s are `IsClosable="False"`; add "Later"/dismiss and release-notes link, and show download progress (depends on 2.2). Stack bars with `StackPanel` instead of overlapping in one `Grid` cell.
 
-- [ ] **7.17 Currency and price display**
+- [x] **7.17 Currency and price display**
   - "Rs." is hard-coded in `MainPage.xaml`, `BatchNotificationService` and the price converter. Move currency symbol/format and per-GB price into settings; hide price UI when pricing is turned off.
 
 ### 7D — Library & details

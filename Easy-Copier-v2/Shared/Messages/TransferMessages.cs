@@ -47,4 +47,5 @@ public sealed record TransferBatchCompletedMessage(
     TimeSpan Duration,
     string TargetDriveLabel = "",
     IReadOnlyList<TransferCompletedItemDescriptor>? ItemResults = null,
-    bool IsDryRun = false);
+    bool IsDryRun = false,
+    int SkippedCount = 0);

@@ -68,6 +68,9 @@ public sealed partial class SettingsViewModel
         RufusExecutablePath = settings.RufusExecutablePath ?? string.Empty;
         VideoFileExtensions = settings.VideoFileExtensions ?? ".mp4,.mkv,.avi";
         AppFileExtensions = settings.AppFileExtensions ?? ".exe,.msi,.rar,.zip";
+        EnablePricing = settings.EnablePricing;
+        CurrencySymbol = string.IsNullOrWhiteSpace(settings.CurrencySymbol) ? "Rs." : settings.CurrencySymbol;
+        PricePerGb = settings.PricePerGb.ToString("0.##", CultureInfo.InvariantCulture);
         PriceTier1 = settings.PriceTier1.ToString(CultureInfo.InvariantCulture);
         PriceTier2 = settings.PriceTier2.ToString(CultureInfo.InvariantCulture);
         PriceTier3 = settings.PriceTier3.ToString(CultureInfo.InvariantCulture);
@@ -112,6 +115,9 @@ public sealed partial class SettingsViewModel
             RufusExecutablePath = RufusExecutablePath,
             VideoFileExtensions = VideoFileExtensions,
             AppFileExtensions = AppFileExtensions,
+            EnablePricing = EnablePricing,
+            CurrencySymbol = string.IsNullOrWhiteSpace(CurrencySymbol) ? "Rs." : CurrencySymbol.Trim(),
+            PricePerGb = double.TryParse(PricePerGb, NumberStyles.Float, CultureInfo.InvariantCulture, out double ppg) && ppg >= 0 ? ppg : 0,
             PriceTier1 = int.TryParse(PriceTier1, out int p1) ? p1 : 100,
             PriceTier2 = int.TryParse(PriceTier2, out int p2) ? p2 : 200,
             PriceTier3 = int.TryParse(PriceTier3, out int p3) ? p3 : 300,
@@ -147,7 +153,10 @@ public sealed partial class SettingsViewModel
             || !string.Equals(previous.AppFileExtensions, current.AppFileExtensions, StringComparison.OrdinalIgnoreCase);
 
         bool pricesChanged =
-            previous.PriceTier1 != current.PriceTier1
+            previous.EnablePricing != current.EnablePricing
+            || !string.Equals(previous.CurrencySymbol, current.CurrencySymbol, StringComparison.Ordinal)
+            || Math.Abs(previous.PricePerGb - current.PricePerGb) > 0.0001
+            || previous.PriceTier1 != current.PriceTier1
             || previous.PriceTier2 != current.PriceTier2
             || previous.PriceTier3 != current.PriceTier3
             || previous.PriceTier4 != current.PriceTier4;

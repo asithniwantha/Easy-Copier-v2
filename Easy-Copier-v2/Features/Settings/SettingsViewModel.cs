@@ -81,6 +81,15 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     }
 
     [ObservableProperty]
+    public partial bool EnablePricing { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string CurrencySymbol { get; set; } = "Rs.";
+
+    [ObservableProperty]
+    public partial string PricePerGb { get; set; } = "0";
+
+    [ObservableProperty]
     public partial string PriceTier1 { get; set; } = "100";
 
     [ObservableProperty]

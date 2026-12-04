@@ -136,7 +136,9 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             destinationPath,
             totalPrice,
             options.IsDryRun,
-            options.VerificationModeOverride);
+            options.VerificationModeOverride,
+            showPrice: settings.EnablePricing && !options.IsDryRun,
+            currencySymbol: settings.CurrencySymbol);
 
         QueueItems.Add(item);
         if (!options.IsDryRun)
@@ -425,6 +427,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         }
 
         int successCount = descriptors.Count(d => d.IsSuccess && !string.Equals(d.StatusText, "Skipped", StringComparison.OrdinalIgnoreCase));
+        int skippedCount = descriptors.Count(d => string.Equals(d.StatusText, "Skipped", StringComparison.OrdinalIgnoreCase));
         int failureCount = descriptors.Count(d => !d.IsSuccess && !string.Equals(d.StatusText, "Cancelled", StringComparison.OrdinalIgnoreCase));
         long bytesTransferred = outcome?.BytesTransferred ?? descriptors.Sum(d => d.BytesTransferred);
 
@@ -437,7 +440,8 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             outcome?.Duration ?? TimeSpan.Zero,
             item.TargetDrive.DriveLabel,
             descriptors,
-            item.IsDryRun));
+            item.IsDryRun,
+            skippedCount));
     }
 
     private static string NormalizeDriveKey(string driveLetter) =>

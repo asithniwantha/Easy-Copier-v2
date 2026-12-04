@@ -18,8 +18,6 @@ public class GameSizeToPriceConverter : IValueConverter
     {
         if (value is long bytes)
         {
-            double gb = bytes / (1024.0 * 1024.0 * 1024.0);
-
             try
             {
                 AppSettings settings = new();
@@ -30,15 +28,22 @@ public class GameSizeToPriceConverter : IValueConverter
                     settings = settingsService.LoadSettingsSync();
                 }
 
-                return $"Rs. {FormattingHelpers.CalculatePrice(bytes, settings)}";
+                if (!settings.EnablePricing)
+                {
+                    return string.Empty;
+                }
+
+                int price = FormattingHelpers.CalculatePrice(bytes, settings);
+                return FormattingHelpers.FormatPrice(price, settings);
             }
             catch (Exception ex) when (ex is InvalidOperationException or COMException or IOException or UnauthorizedAccessException or JsonException)
             {
-                return gb <= 5.0 ? "Rs. 100" : gb <= 10.0 ? "Rs. 200" : gb < 16.0 ? "Rs. 300" : "Rs. 400";
+                AppSettings fallback = new();
+                return FormattingHelpers.FormatPrice(FormattingHelpers.CalculatePrice(bytes, fallback), fallback);
             }
         }
 
-        return "Rs. -";
+        return string.Empty;
     }
 
     /// <inheritdoc />

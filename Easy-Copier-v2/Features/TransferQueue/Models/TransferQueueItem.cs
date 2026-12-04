@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
+using EasyCopier.Shared.UI.Helpers;
 
 namespace EasyCopier.Features.TransferQueue.Models;
 
@@ -27,7 +28,9 @@ public sealed partial class TransferQueueItem(
     string destinationPath,
     int totalPrice,
     bool isDryRun = false,
-    CopyVerificationMode? verificationModeOverride = null) : ObservableObject, IDisposable
+    CopyVerificationMode? verificationModeOverride = null,
+    bool showPrice = true,
+    string currencySymbol = "Rs.") : ObservableObject, IDisposable
 {
     private readonly TransferSpeedHistory _speedHistory = new();
     private readonly Lock _stateLock = new();
@@ -57,6 +60,14 @@ public sealed partial class TransferQueueItem(
 
     /// <summary>Gets the total calculated price for this batch transfer.</summary>
     public int TotalPrice { get; } = totalPrice;
+
+    /// <summary>Gets a value indicating whether pricing should be displayed for this batch.</summary>
+    public bool ShowPrice { get; } = showPrice;
+
+    /// <summary>Gets the formatted price text with configured currency symbol.</summary>
+    public string FormattedTotalPrice { get; } = showPrice
+        ? FormattingHelpers.FormatPrice(totalPrice, new AppSettings { EnablePricing = true, CurrencySymbol = currencySymbol })
+        : string.Empty;
 
     /// <summary>Gets a value indicating whether this queued transfer is a dry-run simulation.</summary>
     public bool IsDryRun { get; } = isDryRun;
@@ -167,6 +178,20 @@ public sealed partial class TransferQueueItem(
 
     /// <summary>Gets a value indicating whether this item is currently being transferred.</summary>
     public bool IsInProgress => Status is TransferQueueItemStatus.InProgress;
+
+    /// <summary>Gets or sets a value indicating whether the real-time speed graph is expanded on this queue card.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSpeedGraph))]
+    public partial bool IsSpeedGraphExpanded { get; set; }
+
+    /// <summary>Gets a value indicating whether the speed graph section should be displayed for this card.</summary>
+    public bool ShowSpeedGraph => IsInProgress && IsSpeedGraphExpanded;
+
+    /// <summary>Gets a value indicating whether this queue item ended in a user-cancelled state.</summary>
+    public bool IsCancelled => Status == TransferQueueItemStatus.Cancelled;
+
+    /// <summary>Gets the estimated number of bytes copied so far for confirmation prompts.</summary>
+    public long EstimatedBytesCopied => (long)Math.Round(TotalBytes * (Math.Clamp(ProgressPercentage, 0.0, 100.0) / 100.0));
 
     /// <summary>Gets a value indicating whether this item can be retried (only when failed or cancelled).</summary>
     public bool CanRetry => Status is TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled;
@@ -464,10 +489,17 @@ public sealed partial class TransferQueueItem(
 
     partial void OnStatusChanged(TransferQueueItemStatus value)
     {
+        if (value != TransferQueueItemStatus.InProgress && IsSpeedGraphExpanded)
+        {
+            IsSpeedGraphExpanded = false;
+        }
+
         OnPropertyChanged(nameof(StatusGlyph));
         OnPropertyChanged(nameof(StatusLabel));
         OnPropertyChanged(nameof(IsActive));
         OnPropertyChanged(nameof(IsInProgress));
+        OnPropertyChanged(nameof(ShowSpeedGraph));
+        OnPropertyChanged(nameof(IsCancelled));
         OnPropertyChanged(nameof(CanRetry));
         OnPropertyChanged(nameof(CanRetryFailedFilesOnly));
     }

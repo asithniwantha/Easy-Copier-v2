@@ -100,7 +100,7 @@ public sealed class BatchNotificationService : IBatchNotificationService, IDispo
 
         if (settings.ShowDesktopNotifications)
         {
-            ShowDesktopNotification(batchItems, !anyFailedOrCancelled);
+            ShowDesktopNotification(batchItems, !anyFailedOrCancelled, settings);
         }
     }
 
@@ -116,7 +116,7 @@ public sealed class BatchNotificationService : IBatchNotificationService, IDispo
         return cached;
     }
 
-    private void ShowDesktopNotification(List<TransferQueueItem> batchItems, bool isSuccess)
+    private void ShowDesktopNotification(List<TransferQueueItem> batchItems, bool isSuccess, AppSettings settings)
     {
         try
         {
@@ -129,17 +129,36 @@ public sealed class BatchNotificationService : IBatchNotificationService, IDispo
             int totalPrice = batchItems.Sum(x => x.TotalPrice);
             List<string> allGames = batchItems.SelectMany(x => x.Items).Select(x => x.Game.Name).ToList();
             int totalItems = allGames.Count;
+            int succeededCount = batchItems.Count(i => i.Status == TransferQueueItemStatus.Completed);
+            int failedCount = batchItems.Count(i => i.Status == TransferQueueItemStatus.Failed);
+            int cancelledCount = batchItems.Count(i => i.Status == TransferQueueItemStatus.Cancelled);
 
             string namesText = totalItems > 3
                 ? $"{totalItems} items: {string.Join(", ", allGames.Take(3))} and {totalItems - 3} more."
                 : $"{totalItems} items: {string.Join(", ", allGames)}.";
-            string body = $"{namesText} Size: {FormattingHelpers.FormatBytes(totalBytes)}. Price: Rs. {totalPrice}";
+            string countsText = $"{succeededCount} copied, {failedCount} failed, {cancelledCount} cancelled.";
+            string priceSegment = settings.EnablePricing
+                ? $" Price: {FormattingHelpers.FormatPrice(totalPrice, settings)}."
+                : string.Empty;
+            string body = $"{namesText} {countsText} Size: {FormattingHelpers.FormatBytes(totalBytes)}.{priceSegment}";
 
             BatchCompleted?.Invoke(this, (title, body, isSuccess));
 
             AppNotificationBuilder builder = new AppNotificationBuilder()
                 .AddText(title)
-                .AddText(body);
+                .AddText(body)
+                .AddButton(new AppNotificationButton("Open drive")
+                    .AddArgument("action", "openDrive")
+                    .AddArgument("drive", firstItem.TargetDrive.DriveLetter))
+                .AddButton(new AppNotificationButton("View history")
+                    .AddArgument("action", "viewHistory"));
+
+            if (!isSuccess)
+            {
+                _ = builder.AddButton(new AppNotificationButton("Retry failed")
+                    .AddArgument("action", "retryFailed")
+                    .AddArgument("drive", firstItem.TargetDrive.DriveLetter));
+            }
 
             _logger.LogInformation("Attempting to show desktop notification: {Title}", title);
             AppNotification notification = builder.BuildNotification();

@@ -32,9 +32,16 @@ internal sealed record UpdateCheckMatch(string TargetVersion, UpdateInfo? RawInf
 /// </summary>
 public sealed partial class UpdateService : IUpdateService
 {
+    private static readonly Uri DefaultReleaseNotesUri = new("https://github.com/asithniwantha/Easy-Copier-v2/releases");
+
     private readonly ILogger<UpdateService> _logger;
     private readonly IUpdateClient? _updateClient;
     private UpdateCheckMatch? _pendingUpdate;
+
+    /// <inheritdoc />
+    public Uri ReleaseNotesUri => _pendingUpdate is { TargetVersion: { Length: > 0 } version }
+        ? new Uri($"{DefaultReleaseNotesUri}/tag/v{version.TrimStart('v', 'V')}")
+        : DefaultReleaseNotesUri;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="UpdateService"/> class and sets up the Velopack update source.

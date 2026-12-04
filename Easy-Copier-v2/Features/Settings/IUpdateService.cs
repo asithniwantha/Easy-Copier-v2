@@ -19,6 +19,9 @@ public sealed record UpdateDownloadResult(bool Succeeded, string? ErrorMessage =
 /// </summary>
 public interface IUpdateService
 {
+    /// <summary>Gets the release notes URI for the latest or current application release.</summary>
+    Uri ReleaseNotesUri { get; }
+
     /// <summary>
     /// Asynchronously checks if a newer version of the application is available from the release feed.
     /// </summary>
@@ -36,4 +39,3 @@ public interface IUpdateService
     /// </summary>
     void RestartAndApplyUpdate();
 }
-

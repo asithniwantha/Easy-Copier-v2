@@ -41,6 +41,11 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void UpdateNotification_CloseButtonClick(InfoBar sender, object args)
+    {
+        ViewModel?.DismissUpdateNotificationCommand.Execute(null);
+    }
+
     private void FocusSearchAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         GetActiveTabView().FocusSearchBox();

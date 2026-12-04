@@ -240,10 +240,35 @@ public partial class App : Application
 
     private void AppNotificationManager_NotificationInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
-        if (_serviceProvider is not null)
+        if (_serviceProvider is null)
         {
-            ILogger<App> logger = _serviceProvider.GetRequiredService<ILogger<App>>();
-            logger.LogInformation("App notification invoked: {Arguments}", args.Argument);
+            return;
+        }
+
+        ILogger<App> logger = _serviceProvider.GetRequiredService<ILogger<App>>();
+        logger.LogInformation("App notification invoked: {Arguments}", args.Argument);
+
+        if (!args.Arguments.TryGetValue("action", out string? action))
+        {
+            return;
+        }
+
+        switch (action)
+        {
+            case "openDrive" when args.Arguments.TryGetValue("drive", out string? driveLetter) && !string.IsNullOrWhiteSpace(driveLetter):
+                _serviceProvider.GetRequiredService<IProcessService>().OpenInExplorer($"{driveLetter.Trim().TrimEnd('\\')}\\");
+                break;
+
+            case "viewHistory":
+                _ = _serviceProvider.GetRequiredService<IDispatcherService>().TryEnqueue(() =>
+                    _serviceProvider.GetRequiredService<IWindowService>().ShowWindow(AppWindowKind.History));
+                break;
+
+            case "retryFailed":
+                args.Arguments.TryGetValue("drive", out string? retryDrive);
+                _ = _serviceProvider.GetRequiredService<IDispatcherService>().TryEnqueue(() =>
+                    _serviceProvider.GetRequiredService<ShellViewModel>().RetryFailedForDrive(retryDrive));
+                break;
         }
     }
 

@@ -47,6 +47,15 @@ public class AppSettings
     /// <summary>Gets or sets the timestamp of the last library scan.</summary>
     public DateTime LastScanTime { get; set; } = DateTime.MinValue;
 
+    /// <summary>Gets or sets a value indicating whether item copy pricing is enabled and displayed.</summary>
+    public bool EnablePricing { get; set; } = true;
+
+    /// <summary>Gets or sets the currency symbol or prefix displayed alongside prices (e.g., "Rs.", "$").</summary>
+    public string CurrencySymbol { get; set; } = "Rs.";
+
+    /// <summary>Gets or sets the per-GB copy price when greater than zero; zero uses size bracket tiers.</summary>
+    public double PricePerGb { get; set; }
+
     /// <summary>Gets or sets the base price for tier 1 content (e.g., &lt; 5 GB).</summary>
     public int PriceTier1 { get; set; } = 100;
 
@@ -111,6 +120,9 @@ public class AppSettings
         ShowDesktopNotifications = ShowDesktopNotifications,
         LastSelectedDrive = LastSelectedDrive,
         LastScanTime = LastScanTime,
+        EnablePricing = EnablePricing,
+        CurrencySymbol = CurrencySymbol,
+        PricePerGb = PricePerGb,
         PriceTier1 = PriceTier1,
         PriceTier2 = PriceTier2,
         PriceTier3 = PriceTier3,
