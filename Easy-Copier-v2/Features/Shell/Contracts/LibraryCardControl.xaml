@@ -7,14 +7,35 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Border x:Name="CardBorder"
-            Style="{StaticResource GameCardStyle}"
-            Width="{StaticResource GameCardWidth}"
-            Height="{StaticResource GameCardHeight}"
-            RightTapped="Card_RightTapped"
-            PointerEntered="Card_PointerEntered"
-            PointerExited="Card_PointerExited"
-            PointerCanceled="Card_PointerExited">
+    <Grid x:Name="RootGrid">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal">
+                    <VisualState.Setters>
+                        <Setter Target="CardBorder.Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+                        <Setter Target="OpenFolderButton.Opacity" Value="0" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="PointerOver">
+                    <VisualState.Setters>
+                        <Setter Target="CardBorder.Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                        <Setter Target="OpenFolderButton.Opacity" Value="1" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <Border x:Name="CardBorder"
+                Style="{StaticResource GameCardStyle}"
+                Width="{StaticResource GameCardWidth}"
+                Height="{StaticResource GameCardHeight}"
+                AutomationProperties.Name="{x:Bind Entry.Name, Mode=OneWay}"
+                RightTapped="Card_RightTapped"
+                PointerEntered="Card_PointerEntered"
+                PointerExited="Card_PointerExited"
+                PointerCanceled="Card_PointerExited"
+                GotFocus="Card_GotFocus"
+                LostFocus="Card_LostFocus">
         <Border.BackgroundTransition>
             <BrushTransition Duration="0:0:0.15"/>
         </Border.BackgroundTransition>
@@ -51,6 +72,7 @@
                            HorizontalAlignment="Right" VerticalAlignment="Top"
                            Margin="4,4,36,4"
                            Visibility="{x:Bind Entry.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                           AutomationProperties.Name="Contains files larger than 4 GB"
                            ToolTipService.ToolTip="Contains files larger than 4GB (FAT32 incompatible)"/>
                 <Button x:Name="OpenFolderButton"
                         HorizontalAlignment="Right"
@@ -60,6 +82,7 @@
                         MinWidth="0"
                         Opacity="0"
                         Click="OpenFolderButton_Click"
+                        AutomationProperties.Name="Open folder in File Explorer"
                         ToolTipService.ToolTip="Open folder in File Explorer">
                     <Button.OpacityTransition>
                         <ScalarTransition Duration="0:0:0.15"/>
@@ -100,6 +123,7 @@
                            Visibility="{x:Bind Entry.Category, Mode=OneWay, Converter={StaticResource GameCategoryToVisibilityConverter}}"/>
             </Grid>
         </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </UserControl>
 

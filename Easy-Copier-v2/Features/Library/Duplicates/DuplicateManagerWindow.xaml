@@ -126,15 +126,21 @@
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                            <Button ToolTipService.ToolTip="Keep newest copy in this group" Padding="6,4"
+                                            <Button ToolTipService.ToolTip="Keep newest copy in this group"
+                                                    AutomationProperties.Name="Keep newest copy in this group"
+                                                    Padding="6,4"
                                                     Click="GroupSelectOlder_Click">
                                                 <FontIcon Glyph="&#xE898;" FontSize="12"/>
                                             </Button>
-                                            <Button ToolTipService.ToolTip="Keep oldest copy in this group" Padding="6,4"
+                                            <Button ToolTipService.ToolTip="Keep oldest copy in this group"
+                                                    AutomationProperties.Name="Keep oldest copy in this group"
+                                                    Padding="6,4"
                                                     Click="GroupSelectNewer_Click">
                                                 <FontIcon Glyph="&#xE81C;" FontSize="12"/>
                                             </Button>
-                                            <Button ToolTipService.ToolTip="Deselect all copies in this group" Padding="6,4"
+                                            <Button ToolTipService.ToolTip="Deselect all copies in this group"
+                                                    AutomationProperties.Name="Deselect all copies in this group"
+                                                    Padding="6,4"
                                                     Click="GroupDeselectAll_Click">
                                                 <FontIcon Glyph="&#xE894;" FontSize="12"/>
                                             </Button>

@@ -24,6 +24,7 @@
 
         <AutoSuggestBox x:Name="SearchBox" Grid.Row="0" Margin="0,0,0,8"
                         PlaceholderText="Search OS images..."
+                        AutomationProperties.Name="Search OS images"
                         QueryIcon="Find"
                         FontSize="24" MinHeight="40"
                         Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -47,9 +48,11 @@
             <TextBlock Text="Sort by:" VerticalAlignment="Center" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             <ComboBox ItemsSource="{x:Bind ViewModel.AvailableOsImageSortOptions}"
                       SelectedItem="{x:Bind ViewModel.SelectedOsImageSortOption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      AutomationProperties.Name="Sort OS images by"
                       Width="130" VerticalAlignment="Center"/>
             <Button Command="{x:Bind ViewModel.ToggleOsImageSortDirectionCommand}"
                     Padding="8" VerticalAlignment="Center"
+                    AutomationProperties.Name="Toggle sort direction"
                     ToolTipService.ToolTip="{x:Bind ViewModel.IsOsImageSortAscending, Mode=OneWay, Converter={StaticResource SortDirectionToolTipConverter}}">
                 <FontIcon Glyph="{x:Bind ViewModel.IsOsImageSortAscending, Mode=OneWay, Converter={StaticResource SortDirectionGlyphConverter}}" FontSize="12"/>
             </Button>

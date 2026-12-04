@@ -151,6 +151,7 @@
                                       ItemsSource="{x:Bind ViewModel.TransferQueueViewModel.AvailableDrives, Mode=OneWay}"
                                       SelectedItem="{x:Bind ViewModel.TransferQueueViewModel.SelectedDrive, Mode=TwoWay}"
                                       HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="Target removable drive"
                                       PlaceholderText="No removable drives found">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="transferModels:RemovableDrive">
@@ -191,6 +192,7 @@
                                     VerticalAlignment="Stretch"
                                     IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.OpenDriveInExplorerCommand}"
+                                    AutomationProperties.Name="Open drive in File Explorer"
                                     ToolTipService.ToolTip="Open drive in File Explorer">
                                 <FontIcon Glyph="&#xE838;" FontSize="14" />
                             </Button>
@@ -199,6 +201,7 @@
                                     VerticalAlignment="Stretch"
                                     IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.FormatDriveCommand}"
+                                    AutomationProperties.Name="Format drive"
                                     ToolTipService.ToolTip="Format drive">
                                 <FontIcon Glyph="&#xE75C;" FontSize="14" />
                             </Button>
@@ -206,6 +209,7 @@
                                     Padding="8"
                                     VerticalAlignment="Stretch"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.RefreshDrivesCommand}"
+                                    AutomationProperties.Name="Refresh drives"
                                     ToolTipService.ToolTip="Refresh drives">
                                 <FontIcon Glyph="&#xE72C;" FontSize="14" />
                             </Button>
@@ -219,6 +223,7 @@
                             </Grid.RowDefinitions>
                             <ProgressBar Grid.Row="0"
                                          Value="{x:Bind ViewModel.TransferQueueViewModel.SelectedDrive.UsedPercentage, Mode=OneWay}"
+                                         AutomationProperties.Name="Drive used space"
                                          Maximum="100" MinHeight="8" CornerRadius="4" Margin="0,4,0,4" />
                             <TextBlock Grid.Row="1" FontSize="12" Opacity="0.7"
                                        Text="{x:Bind ViewModel.TransferQueueViewModel.DriveSpaceSummary, Mode=OneWay}" />
@@ -241,6 +246,7 @@
                             <Button Grid.Column="1"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.ClearCustomDestinationCommand}"
                                     Background="Transparent" BorderThickness="0" Padding="4" Margin="4,0,0,0"
+                                    AutomationProperties.Name="Clear custom destination"
                                     ToolTipService.ToolTip="Clear custom destination">
                                 <FontIcon Glyph="&#xE711;" FontSize="10" />
                             </Button>
@@ -337,6 +343,7 @@
                                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="6,0,0,0" VerticalAlignment="Center">
                                                             <Button Style="{StaticResource SubtleButtonStyle}"
                                                                     Padding="4"
+                                                                    AutomationProperties.Name="Retry transfer"
                                                                     ToolTipService.ToolTip="Retry transfer"
                                                                     Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                     Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.RetryQueueItemCommand}"
@@ -345,6 +352,7 @@
                                                             </Button>
                                                             <Button Style="{StaticResource SubtleButtonStyle}"
                                                                     Padding="4"
+                                                                    AutomationProperties.Name="Cancel transfer"
                                                                     ToolTipService.ToolTip="Cancel transfer"
                                                                     Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                     Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.CancelQueueItemCommand}"
@@ -471,6 +479,7 @@
                         <Button Grid.Column="1" Padding="8" VerticalAlignment="Stretch"
                                 Command="{x:Bind ViewModel.TransferQueueViewModel.SelectCustomDestinationCommand}"
                                 IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
+                                AutomationProperties.Name="Define destination folder"
                                 ToolTipService.ToolTip="Define destination folder">
                             <FontIcon Glyph="&#xE8D5;" FontSize="14" />
                         </Button>

@@ -24,6 +24,7 @@
 
         <AutoSuggestBox x:Name="SearchBox" Grid.Row="0" Margin="0,0,0,8"
                         PlaceholderText="Search films &amp; TV..."
+                        AutomationProperties.Name="Search films and TV"
                         QueryIcon="Find"
                         FontSize="24" MinHeight="40"
                         Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -47,9 +48,11 @@
             <TextBlock Text="Sort by:" VerticalAlignment="Center" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             <ComboBox ItemsSource="{x:Bind ViewModel.AvailableTvAndFilmsSortOptions}"
                       SelectedItem="{x:Bind ViewModel.SelectedTvAndFilmsSortOption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      AutomationProperties.Name="Sort films and TV by"
                       Width="170" VerticalAlignment="Center"/>
             <Button Command="{x:Bind ViewModel.ToggleTvAndFilmsSortDirectionCommand}"
                     Padding="8" VerticalAlignment="Center"
+                    AutomationProperties.Name="Toggle sort direction"
                     ToolTipService.ToolTip="{x:Bind ViewModel.IsTvAndFilmsSortAscending, Mode=OneWay, Converter={StaticResource SortDirectionToolTipConverter}}">
                 <FontIcon Glyph="{x:Bind ViewModel.IsTvAndFilmsSortAscending, Mode=OneWay, Converter={StaticResource SortDirectionGlyphConverter}}" FontSize="12"/>
             </Button>

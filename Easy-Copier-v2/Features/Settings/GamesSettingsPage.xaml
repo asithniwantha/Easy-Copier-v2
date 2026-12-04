@@ -65,6 +65,7 @@
                             </controls:SettingsCard.HeaderIcon>
                             <Button Command="{Binding ElementName=RootPage, Path=ViewModel.RemoveSourceFolderByPathCommand}"
                                     CommandParameter="{x:Bind}"
+                                    AutomationProperties.Name="Remove game folder"
                                     ToolTipService.ToolTip="Remove folder"
                                     Padding="8,6">
                                 <FontIcon Glyph="&#xE74D;" FontSize="14"/>

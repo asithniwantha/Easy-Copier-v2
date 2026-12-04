@@ -195,7 +195,7 @@ Branch: `refactor/metadata-cache`
 - [ ] **5.3 Persist the transfer queue**
   - Save pending items to SQLite; offer "Resume previous queue" on startup.
 
-- [ ] **5.4 Accessibility pass**
+- [x] **5.4 Accessibility pass**
   - Add `AutomationProperties.Name` to icon-only buttons and key controls; verify keyboard navigation.
   - Replace brush lookups in `LibraryCardControl` pointer handlers with `VisualStateManager`/`ThemeResource`.
 

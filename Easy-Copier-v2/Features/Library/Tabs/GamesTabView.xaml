@@ -18,6 +18,7 @@
 
         <AutoSuggestBox x:Name="SearchBox" Grid.Row="0" Margin="0,0,0,8"
                         PlaceholderText="Search games..."
+                        AutomationProperties.Name="Search games"
                         QueryIcon="Find"
                         FontSize="24" MinHeight="40"
                         Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -41,6 +42,7 @@
             <TextBlock Text="Category:" VerticalAlignment="Center" Style="{StaticResource BodyTextBlockStyle}"/>
             <ComboBox ItemsSource="{x:Bind ViewModel.AvailableCategories, Mode=OneWay}"
                       SelectedItem="{x:Bind ViewModel.SelectedCategory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                      AutomationProperties.Name="Filter games by category"
                       Width="150"/>
         </StackPanel>
 

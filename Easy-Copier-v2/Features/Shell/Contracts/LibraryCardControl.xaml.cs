@@ -57,22 +57,16 @@ public sealed partial class LibraryCardControl : UserControl
     }
 
     private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        OpenFolderButton.Opacity = 1.0;
-        if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorDefaultBrush", out object? brush) && brush is Brush b)
-        {
-            CardBorder.Background = b;
-        }
-    }
+        => _ = VisualStateManager.GoToState(this, "PointerOver", useTransitions: true);
 
     private void Card_PointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        OpenFolderButton.Opacity = 0.0;
-        if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorSecondaryBrush", out object? brush) && brush is Brush b)
-        {
-            CardBorder.Background = b;
-        }
-    }
+        => _ = VisualStateManager.GoToState(this, "Normal", useTransitions: true);
+
+    private void Card_GotFocus(object sender, RoutedEventArgs e)
+        => _ = VisualStateManager.GoToState(this, "PointerOver", useTransitions: true);
+
+    private void Card_LostFocus(object sender, RoutedEventArgs e)
+        => _ = VisualStateManager.GoToState(this, "Normal", useTransitions: true);
 
     private void CoverImage_ImageOpened(object sender, RoutedEventArgs e)
     {
