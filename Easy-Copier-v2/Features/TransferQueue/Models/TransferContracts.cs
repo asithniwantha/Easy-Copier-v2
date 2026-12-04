@@ -1,4 +1,5 @@
 using EasyCopier.Features.Shell.Contracts;
+using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 
 namespace EasyCopier.Features.TransferQueue.Models;
@@ -15,11 +16,19 @@ public enum CopyAction
 }
 
 /// <summary>
+/// Options controlling how a queued transfer batch is executed.
+/// </summary>
+public readonly record struct TransferEnqueueOptions(
+    bool IsDryRun = false,
+    CopyVerificationMode? VerificationModeOverride = null);
+
+/// <summary>
 /// Represents an individual item in a transfer batch along with its assigned copy action.
 /// </summary>
 public record TransferItem(
     GameEntry Game,
-    CopyAction Action = CopyAction.Default);
+    CopyAction Action = CopyAction.Default,
+    IReadOnlyList<string>? OnlyRelativePaths = null);
 
 /// <summary>
 /// Represents the progress of an active file copy or transfer operation.
@@ -33,7 +42,9 @@ public record TransferProgress(double Percentage, string SpeedText, string Remai
 public record TransferRequest(
     IReadOnlyList<TransferItem> Items,
     RemovableDrive TargetDrive,
-    string DestinationPath);
+    string DestinationPath,
+    bool IsDryRun = false,
+    CopyVerificationMode? VerificationModeOverride = null);
 
 /// <summary>
 /// Represents the outcome of a post-copy data verification check.
@@ -41,7 +52,8 @@ public record TransferRequest(
 public record VerificationResult(
     bool IsSuccess,
     string? ErrorMessage = null,
-    IReadOnlyList<string>? MismatchedFiles = null);
+    IReadOnlyList<string>? MismatchedFiles = null,
+    IReadOnlyList<string>? FailedRelativePaths = null);
 
 /// <summary>
 /// Represents the final outcome of a completed transfer batch.
@@ -54,5 +66,6 @@ public record TransferOutcome(
     DateTime CompletedAt,
     TimeSpan Duration = default,
     IReadOnlyList<TransferCompletedItemDescriptor>? ItemResults = null,
-    bool WasCancelled = false);
+    bool WasCancelled = false,
+    bool IsDryRun = false);
 

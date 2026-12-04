@@ -534,7 +534,31 @@ public partial class HistoryViewModel
     }
 
     [RelayCommand]
-    private async Task ExportToCsvAsync()
+    private Task ExportToCsvAsync() => ExportHistoryCoreAsync(
+        "CSV",
+        ".csv",
+        "CSV File",
+        (filePath, records) => _reportService.ExportHistoryToCsvAsync(filePath, records));
+
+    [RelayCommand]
+    private Task ExportToXlsxAsync() => ExportHistoryCoreAsync(
+        "XLSX",
+        ".xlsx",
+        "Excel Workbook",
+        (filePath, records) => _reportService.ExportHistoryToXlsxAsync(filePath, records));
+
+    [RelayCommand]
+    private Task ExportToPdfAsync() => ExportHistoryCoreAsync(
+        "PDF",
+        ".pdf",
+        "PDF Document",
+        (filePath, records) => _reportService.ExportHistoryToPdfAsync(filePath, records, $"Easy-Copier Transfer History ({SelectedDateFilterString} / {SelectedStatusFilterString})"));
+
+    private async Task ExportHistoryCoreAsync(
+        string formatLabel,
+        string extension,
+        string fileTypeDescription,
+        Func<string, List<CopyHistoryRecord>, Task<bool>> exportAction)
     {
         if (TotalRecordCount == 0)
         {
@@ -542,20 +566,20 @@ public partial class HistoryViewModel
             return;
         }
 
-        string fileName = $"EasyCopier_History_Export_{DateTime.Now:yyyy_MM_dd}.csv";
+        string fileName = $"EasyCopier_History_Export_{DateTime.Now:yyyy_MM_dd}{extension}";
         Dictionary<string, IList<string>> choices = new()
         {
-            { "CSV File", new List<string> { ".csv" } }
+            { fileTypeDescription, (string[])[extension] }
         };
 
         string? filePath = await _filePickerService.PickSaveFileAsync(fileName, choices);
 
         if (filePath != null)
         {
-            StatusMessage = "Exporting records...";
+            StatusMessage = $"Exporting {formatLabel} records...";
             (DateTime? startDate, DateTime? endDate, TransferStatus? statusFilter, string? search) = BuildQueryFilters();
             List<CopyHistoryRecord> allFiltered = await _copyHistoryService.GetAllFilteredRecordsAsync(startDate, endDate, statusFilter, search);
-            bool success = await _reportService.ExportHistoryToCsvAsync(filePath, allFiltered);
+            bool success = await exportAction(filePath, allFiltered);
             StatusMessage = success
                 ? $"Exported {allFiltered.Count} record(s) to {Path.GetFileName(filePath)}"
                 : "Export failed. Check logs.";

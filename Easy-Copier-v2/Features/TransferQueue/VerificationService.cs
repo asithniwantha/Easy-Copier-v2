@@ -175,7 +175,8 @@ public sealed class VerificationService : IVerificationService
     {
         if (!File.Exists(destinationFile))
         {
-            return new VerificationResult(false, $"Destination file does not exist: {destinationFile}", (string[])[Path.GetFileName(destinationFile)]);
+            string missingName = Path.GetFileName(destinationFile);
+            return new VerificationResult(false, $"Destination file does not exist: {destinationFile}", (string[])[missingName], (string[])[missingName]);
         }
 
         FileInfo srcInfo = new(sourceFile);
@@ -184,7 +185,8 @@ public sealed class VerificationService : IVerificationService
         if (srcInfo.Length != dstInfo.Length)
         {
             string msg = $"File size mismatch: source ({srcInfo.Length:N0} bytes) != destination ({dstInfo.Length:N0} bytes)";
-            return new VerificationResult(false, msg, (string[])[Path.GetFileName(destinationFile)]);
+            string mismatchName = Path.GetFileName(destinationFile);
+            return new VerificationResult(false, msg, (string[])[mismatchName], (string[])[mismatchName]);
         }
 
         if (mode == CopyVerificationMode.QuickSizeAndCount)
@@ -199,7 +201,8 @@ public sealed class VerificationService : IVerificationService
 
         if (!matches)
         {
-            return new VerificationResult(false, "Byte content mismatch", (string[])[Path.GetFileName(destinationFile)]);
+            string contentName = Path.GetFileName(destinationFile);
+            return new VerificationResult(false, "Byte content mismatch", (string[])[contentName], (string[])[contentName]);
         }
 
         return new VerificationResult(true);
@@ -243,6 +246,7 @@ public sealed class VerificationService : IVerificationService
         CancellationToken cancellationToken)
     {
         List<string> mismatchedFiles = [];
+        List<string> failedRelativePaths = [];
         long totalBytes = workList.Sum(w => w.Size);
         long processedBytes = 0;
 
@@ -254,6 +258,7 @@ public sealed class VerificationService : IVerificationService
             if (!dstInfo.Exists)
             {
                 mismatchedFiles.Add($"{relPath} (missing at destination)");
+                failedRelativePaths.Add(relPath);
                 processedBytes += size;
                 continue;
             }
@@ -261,6 +266,7 @@ public sealed class VerificationService : IVerificationService
             if (size != dstInfo.Length)
             {
                 mismatchedFiles.Add($"{relPath} (size mismatch: {size:N0} != {dstInfo.Length:N0} bytes)");
+                failedRelativePaths.Add(relPath);
                 processedBytes += size;
                 continue;
             }
@@ -280,6 +286,7 @@ public sealed class VerificationService : IVerificationService
             if (!matches)
             {
                 mismatchedFiles.Add($"{relPath} (content mismatch)");
+                failedRelativePaths.Add(relPath);
             }
 
             processedBytes += size;
@@ -321,7 +328,7 @@ public sealed class VerificationService : IVerificationService
                 destinationDir,
                 summary,
                 string.Join("; ", mismatchedFiles));
-            return new VerificationResult(false, summary, mismatchedFiles);
+            return new VerificationResult(false, summary, mismatchedFiles, failedRelativePaths);
         }
 
         _logger.LogInformation(

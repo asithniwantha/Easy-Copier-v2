@@ -35,7 +35,11 @@ public sealed class TransferBatchProcessor
         Cancelled
     }
 
-    private sealed record StepResult(StepOutcome Outcome, string Error = "", long BytesCopied = 0);
+    private sealed record StepResult(
+        StepOutcome Outcome,
+        string Error = "",
+        long BytesCopied = 0,
+        IReadOnlyList<string>? FailedRelativePaths = null);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TransferBatchProcessor"/> class.
@@ -122,13 +126,20 @@ public sealed class TransferBatchProcessor
 
         try
         {
-            if (!Directory.Exists(request.DestinationPath))
+            if (!request.IsDryRun && !Directory.Exists(request.DestinationPath))
             {
                 _ = Directory.CreateDirectory(request.DestinationPath);
                 _logger.LogInformation("Created destination directory: {Path}", request.DestinationPath);
             }
 
             AppSettings settings = _settingsService.LoadSettingsSync();
+            AppSettings effectiveSettings = settings;
+            if (request.VerificationModeOverride is { } overrideMode && overrideMode != settings.VerificationMode)
+            {
+                effectiveSettings = settings.Clone();
+                effectiveSettings.VerificationMode = overrideMode;
+            }
+
             BatchProgressTracker progressTracker = new(progress, request.Items);
 
             for (int i = 0; i < request.Items.Count; i++)
@@ -145,7 +156,7 @@ public sealed class TransferBatchProcessor
                 }
 
                 IProgress<TransferProgress>? itemProgress = progressTracker.CreateItemProgress(request.Items[i]);
-                results.Add(ProcessItem(request.Items[i], request, settings, itemProgress, cancellationToken));
+                results.Add(ProcessItem(request.Items[i], request, effectiveSettings, itemProgress, cancellationToken));
                 progressTracker.CompleteItem(request.Items[i]);
             }
         }
@@ -188,7 +199,15 @@ public sealed class TransferBatchProcessor
         bool allSuccess = !wasCancelled && errors.Count == 0 && successCount + skippedCount == request.Items.Count;
 
         string message;
-        if (allSuccess)
+        if (request.IsDryRun)
+        {
+            message = allSuccess
+                ? $"Dry run: would copy {successCount} item(s) ({FormattingHelpers.FormatBytes(totalBytes)})"
+                : wasCancelled && errors.Count == 0
+                    ? $"Dry run cancelled. Simulated {successCount} of {request.Items.Count} items."
+                    : $"Dry run: simulated {successCount} of {request.Items.Count} items. Issues: {string.Join("; ", errors)}";
+        }
+        else if (allSuccess)
         {
             message = $"Successfully copied {successCount} item(s)";
         }
@@ -209,7 +228,8 @@ public sealed class TransferBatchProcessor
             DateTime.Now,
             duration,
             finalized,
-            wasCancelled);
+            wasCancelled,
+            request.IsDryRun);
     }
 
     private static bool IsStatus(TransferCompletedItemDescriptor descriptor, string status) =>
@@ -260,13 +280,19 @@ public sealed class TransferBatchProcessor
                 ? Path.Combine(request.DestinationPath, Path.GetFileName(game.FolderPath))
                 : Path.Combine(request.DestinationPath, game.Name);
 
-            _logger.LogInformation("Copying {Game} to {Dest} with action {Action}", game.Name, destPath, item.Action);
-
             if (item.Action == CopyAction.Skip)
             {
                 _logger.LogInformation("Skipping {Game}", game.Name);
-                return Describe(game.Name, game.FolderPath, destPath, "Skipped", 0, 0, string.Empty, string.Empty, stopwatch.Elapsed);
+                string skipError = request.IsDryRun ? "Dry run: would skip" : string.Empty;
+                return Describe(game.Name, game.FolderPath, destPath, "Skipped", 0, 0, skipError, string.Empty, stopwatch.Elapsed);
             }
+
+            if (request.IsDryRun)
+            {
+                return SimulateItem(game, item, destPath, progress, stopwatch, cancellationToken);
+            }
+
+            _logger.LogInformation("Copying {Game} to {Dest} with action {Action}", game.Name, destPath, item.Action);
 
             bool sourceTreeFailed = false;
             SourceTreeSnapshot? sourceTree = null;
@@ -288,12 +314,14 @@ public sealed class TransferBatchProcessor
                 return sourceTree;
             }
 
-            StepResult step = item.Action switch
-            {
-                CopyAction.Replace when PathExists(destPath) => ReplaceExisting(game, request.DestinationPath, destPath, EnsureSourceTree, settings, progress, cancellationToken),
-                CopyAction.Merge when Directory.Exists(destPath) && Directory.Exists(game.FolderPath) => MergeInto(game, destPath, EnsureSourceTree, settings, progress, cancellationToken),
-                _ => CopyNew(game, request.DestinationPath, destPath, EnsureSourceTree, settings, progress, cancellationToken)
-            };
+            StepResult step = item.OnlyRelativePaths is { Count: > 0 } && Directory.Exists(game.FolderPath)
+                ? CopySelectedFiles(game, destPath, item.OnlyRelativePaths, settings, progress, cancellationToken)
+                : item.Action switch
+                {
+                    CopyAction.Replace when PathExists(destPath) => ReplaceExisting(game, request.DestinationPath, destPath, EnsureSourceTree, settings, progress, cancellationToken),
+                    CopyAction.Merge when Directory.Exists(destPath) && Directory.Exists(game.FolderPath) => MergeInto(game, destPath, EnsureSourceTree, settings, progress, cancellationToken),
+                    _ => CopyNew(game, request.DestinationPath, destPath, EnsureSourceTree, settings, progress, cancellationToken)
+                };
 
             switch (step.Outcome)
             {
@@ -325,7 +353,8 @@ public sealed class TransferBatchProcessor
                         0,
                         step.Error,
                         sourceTreeFailed ? string.Empty : CaptureSubFilesJson(sourceTree ?? TryCaptureSourceTree(game.FolderPath), game.FolderPath),
-                        stopwatch.Elapsed);
+                        stopwatch.Elapsed,
+                        step.FailedRelativePaths);
             }
         }
         catch (OperationCanceledException)
@@ -339,6 +368,70 @@ public sealed class TransferBatchProcessor
         }
     }
 
+    private TransferCompletedItemDescriptor SimulateItem(
+        GameEntry game,
+        TransferItem item,
+        string destPath,
+        IProgress<TransferProgress>? progress,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        bool isFile = File.Exists(game.FolderPath);
+        bool isDir = Directory.Exists(game.FolderPath);
+        if (!isFile && !isDir)
+        {
+            return Describe(game.Name, game.FolderPath, destPath, "Failed", 0, 0, "Source path not found", string.Empty, stopwatch.Elapsed);
+        }
+
+        long simulatedBytes;
+        int fileCount;
+        if (isFile)
+        {
+            fileCount = 1;
+            simulatedBytes = Math.Max(0, new FileInfo(game.FolderPath).Length);
+        }
+        else
+        {
+            SourceTreeSnapshot snapshot = _sourceTreeEnumerator(game.FolderPath);
+            IEnumerable<SourceFileEntry> selectedFiles = snapshot.Files;
+            if (item.OnlyRelativePaths is { Count: > 0 })
+            {
+                HashSet<string> filter = new(item.OnlyRelativePaths, StringComparer.OrdinalIgnoreCase);
+                selectedFiles = selectedFiles.Where(f => filter.Contains(f.RelativePath));
+            }
+
+            if (item.Action == CopyAction.Merge && Directory.Exists(destPath))
+            {
+                selectedFiles = selectedFiles.Where(f => !File.Exists(Path.Combine(destPath, f.RelativePath)));
+            }
+
+            List<SourceFileEntry> targetFiles = [.. selectedFiles];
+            fileCount = targetFiles.Count;
+            simulatedBytes = targetFiles.Sum(f => f.Length);
+        }
+
+        progress?.Report(new TransferProgress(100.0, "Dry run", "0s"));
+        string actionLabel = item.Action == CopyAction.Replace && PathExists(destPath)
+            ? "Dry run: would replace"
+            : item.Action == CopyAction.Merge && Directory.Exists(destPath)
+                ? "Dry run: would merge"
+                : "Dry run: would copy";
+        _logger.LogInformation("{ActionLabel} {Game} ({FileCount} file(s), {Bytes} bytes) to {Dest}", actionLabel, game.Name, fileCount, simulatedBytes, destPath);
+
+        return Describe(
+            game.Name,
+            game.FolderPath,
+            destPath,
+            "Completed",
+            simulatedBytes,
+            amount: 0,
+            error: $"{actionLabel} ({fileCount} file(s))",
+            subFilesJson: string.Empty,
+            duration: stopwatch.Elapsed);
+    }
+
     private static TransferCompletedItemDescriptor Describe(
         string name,
         string source,
@@ -348,7 +441,8 @@ public sealed class TransferBatchProcessor
         int amount,
         string error,
         string subFilesJson,
-        TimeSpan duration)
+        TimeSpan duration,
+        IReadOnlyList<string>? failedRelativePaths = null)
     {
         return new TransferCompletedItemDescriptor(
             name,
@@ -362,7 +456,8 @@ public sealed class TransferBatchProcessor
             SubFilesJson: subFilesJson,
             Duration: duration,
             StatusText: status,
-            Timestamp: DateTime.Now);
+            Timestamp: DateTime.Now,
+            FailedRelativePaths: failedRelativePaths);
     }
 
     private static bool PathExists(string path) => Directory.Exists(path) || File.Exists(path);
@@ -483,12 +578,35 @@ public sealed class TransferBatchProcessor
         CancellationToken cancellationToken)
     {
         List<SourceFileEntry> copiedFiles = [];
+        List<(string Source, SourceFileEntry Entry)> pendingFiles = [];
         string? currentFile = null;
+        int failedIndex = 0;
 
         try
         {
             SourceTreeSnapshot sourceTree = ensureSourceTree();
-            long copiedBytes = MergeDirectory(game.FolderPath, destPath, sourceTree, copiedFiles, progress, path => currentFile = path, cancellationToken);
+            foreach (string directory in sourceTree.Directories)
+            {
+                _ = Directory.CreateDirectory(Path.Combine(destPath, directory));
+            }
+
+            foreach (SourceFileEntry entry in sourceTree.Files)
+            {
+                if (!File.Exists(Path.Combine(destPath, entry.RelativePath)))
+                {
+                    pendingFiles.Add((Path.Combine(game.FolderPath, entry.RelativePath), entry));
+                }
+            }
+
+            long copiedBytes = CopyFileBatch(
+                pendingFiles,
+                destPath,
+                copiedFiles,
+                progress,
+                path => currentFile = path,
+                idx => failedIndex = idx,
+                overwrite: false,
+                cancellationToken);
 
             StepResult? verificationFailure = VerifyFiles(game.FolderPath, destPath, copiedFiles, settings, progress, cancellationToken);
             return verificationFailure ?? new StepResult(StepOutcome.Succeeded, BytesCopied: copiedBytes);
@@ -516,46 +634,170 @@ public sealed class TransferBatchProcessor
                 TryDeletePartial(currentFile);
             }
 
-            return new StepResult(StepOutcome.Failed, $"Merge failed: {ex.Message}");
+            string[] remaining = pendingFiles.Count > failedIndex
+                ? pendingFiles.Skip(failedIndex).Select(p => p.Entry.RelativePath).ToArray()
+                : [];
+            return new StepResult(StepOutcome.Failed, $"Merge failed: {ex.Message}", FailedRelativePaths: remaining.Length > 0 ? remaining : null);
         }
     }
 
-    /// <summary>
-    /// Copies every source file missing at the destination, recording each in <paramref name="copiedFiles"/>.
-    /// Existing destination files are left untouched.
-    /// </summary>
-    private static long MergeDirectory(
-        string sourceDir,
-        string destDir,
-        SourceTreeSnapshot sourceTree,
-        List<SourceFileEntry> copiedFiles,
+    private StepResult CopySelectedFiles(
+        GameEntry game,
+        string destPath,
+        IReadOnlyList<string> relativePaths,
+        AppSettings settings,
         IProgress<TransferProgress>? progress,
-        Action<string?> setCurrentFile,
         CancellationToken cancellationToken)
     {
-        foreach (string directory in sourceTree.Directories)
-        {
-            _ = Directory.CreateDirectory(Path.Combine(destDir, directory));
-        }
+        string normalizedSourceRoot = EnsureTrailingSeparator(Path.GetFullPath(game.FolderPath));
+        string normalizedDestRoot = EnsureTrailingSeparator(Path.GetFullPath(destPath));
+        _ = Directory.CreateDirectory(normalizedDestRoot);
 
-        List<(string Source, SourceFileEntry Entry)> pending = [];
-        foreach (SourceFileEntry entry in sourceTree.Files)
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        List<SourceFileEntry> copiedEntries = [];
+        List<string> stillFailed = [];
+        List<(string Source, string Target, SourceFileEntry Entry)> planned = [];
+
+        foreach (string rawRel in relativePaths)
         {
-            if (!File.Exists(Path.Combine(destDir, entry.RelativePath)))
+            if (string.IsNullOrWhiteSpace(rawRel) || Path.IsPathRooted(rawRel) || !seen.Add(rawRel))
             {
-                pending.Add((Path.Combine(sourceDir, entry.RelativePath), entry));
+                continue;
             }
+
+            string fullSource = Path.GetFullPath(Path.Combine(normalizedSourceRoot, rawRel));
+            string fullTarget = Path.GetFullPath(Path.Combine(normalizedDestRoot, rawRel));
+            if (!fullSource.StartsWith(normalizedSourceRoot, StringComparison.OrdinalIgnoreCase)
+                || !fullTarget.StartsWith(normalizedDestRoot, StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(fullSource))
+            {
+                stillFailed.Add(rawRel);
+                continue;
+            }
+
+            long length = new FileInfo(fullSource).Length;
+            planned.Add((fullSource, fullTarget, new SourceFileEntry(rawRel, length)));
         }
 
-        long totalBytes = pending.Sum(p => p.Entry.Length);
+        if (planned.Count == 0 && stillFailed.Count == 0)
+        {
+            return new StepResult(StepOutcome.Succeeded, BytesCopied: 0);
+        }
+
+        long totalBytes = planned.Sum(p => p.Entry.Length);
         long doneBytes = 0;
         Stopwatch stopwatch = Stopwatch.StartNew();
         SlidingWindowSpeedCalculator speed = new();
         TimeSpan lastReport = -ProgressInterval;
         byte[] buffer = new byte[MergeBufferSize];
 
-        foreach ((string source, SourceFileEntry entry) in pending)
+        foreach ((string source, string target, SourceFileEntry entry) in planned)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new StepResult(StepOutcome.Cancelled);
+            }
+
+            try
+            {
+                string? targetParent = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(targetParent))
+                {
+                    _ = Directory.CreateDirectory(targetParent);
+                }
+
+                using (FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, MergeBufferSize))
+                using (FileStream output = new(target, FileMode.Create, FileAccess.Write, FileShare.None, MergeBufferSize))
+                {
+                    CopyStreamWithProgress(
+                        input,
+                        output,
+                        buffer,
+                        totalBytes,
+                        ref doneBytes,
+                        stopwatch,
+                        ref lastReport,
+                        speed,
+                        progress,
+                        cancellationToken);
+                }
+
+                copiedEntries.Add(entry);
+            }
+            catch (OperationCanceledException)
+            {
+                TryDeletePartial(target);
+                return new StepResult(StepOutcome.Cancelled);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+            {
+                _logger.LogWarning(ex, "Retry of failed file {RelativePath} failed.", entry.RelativePath);
+                TryDeletePartial(target);
+                stillFailed.Add(entry.RelativePath);
+            }
+        }
+
+        StepResult? verificationFailure = copiedEntries.Count > 0
+            ? VerifyFiles(game.FolderPath, destPath, copiedEntries, settings, progress, cancellationToken)
+            : null;
+        if (verificationFailure?.Outcome == StepOutcome.Cancelled)
+        {
+            return verificationFailure;
+        }
+
+        if (verificationFailure?.FailedRelativePaths is { Count: > 0 } verifyFailed)
+        {
+            foreach (string failedRel in verifyFailed)
+            {
+                if (!stillFailed.Contains(failedRel, StringComparer.OrdinalIgnoreCase))
+                {
+                    stillFailed.Add(failedRel);
+                }
+            }
+        }
+
+        if (stillFailed.Count > 0)
+        {
+            return new StepResult(
+                StepOutcome.Failed,
+                $"Failed to copy {stillFailed.Count} file(s): {string.Join(", ", stillFailed.Take(3))}",
+                doneBytes,
+                stillFailed);
+        }
+
+        return verificationFailure ?? new StepResult(StepOutcome.Succeeded, BytesCopied: doneBytes);
+    }
+
+    private static string EnsureTrailingSeparator(string fullPath) =>
+        Path.EndsInDirectorySeparator(fullPath)
+            ? fullPath
+            : fullPath + Path.DirectorySeparatorChar;
+
+    /// <summary>
+    /// Copies every pending file, recording each completed file in <paramref name="copiedFiles"/>.
+    /// </summary>
+    private static long CopyFileBatch(
+        List<(string Source, SourceFileEntry Entry)> pending,
+        string destDir,
+        List<SourceFileEntry> copiedFiles,
+        IProgress<TransferProgress>? progress,
+        Action<string?> setCurrentFile,
+        Action<int> setCurrentIndex,
+        bool overwrite,
+        CancellationToken cancellationToken)
+    {
+        long totalBytes = pending.Sum(p => p.Entry.Length);
+        long doneBytes = 0;
+        Stopwatch stopwatch = Stopwatch.StartNew();
+        SlidingWindowSpeedCalculator speed = new();
+        TimeSpan lastReport = -ProgressInterval;
+        byte[] buffer = new byte[MergeBufferSize];
+        FileMode outputMode = overwrite ? FileMode.Create : FileMode.CreateNew;
+
+        for (int index = 0; index < pending.Count; index++)
+        {
+            (string source, SourceFileEntry entry) = pending[index];
+            setCurrentIndex(index);
             cancellationToken.ThrowIfCancellationRequested();
 
             string target = Path.Combine(destDir, entry.RelativePath);
@@ -563,21 +805,19 @@ public sealed class TransferBatchProcessor
             setCurrentFile(target);
 
             using (FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, MergeBufferSize))
-            using (FileStream output = new(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, MergeBufferSize))
+            using (FileStream output = new(target, outputMode, FileAccess.Write, FileShare.None, MergeBufferSize))
             {
-                int read;
-                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    output.Write(buffer, 0, read);
-                    doneBytes += read;
-
-                    if (progress is not null && totalBytes > 0 && stopwatch.Elapsed - lastReport >= ProgressInterval)
-                    {
-                        lastReport = stopwatch.Elapsed;
-                        progress.Report(BatchProgressTracker.ComputeProgressMetrics(doneBytes, totalBytes, stopwatch.Elapsed, speed));
-                    }
-                }
+                CopyStreamWithProgress(
+                    input,
+                    output,
+                    buffer,
+                    totalBytes,
+                    ref doneBytes,
+                    stopwatch,
+                    ref lastReport,
+                    speed,
+                    progress,
+                    cancellationToken);
             }
 
             setCurrentFile(null);
@@ -585,6 +825,33 @@ public sealed class TransferBatchProcessor
         }
 
         return doneBytes;
+    }
+
+    private static void CopyStreamWithProgress(
+        FileStream input,
+        FileStream output,
+        byte[] buffer,
+        long totalBytes,
+        ref long doneBytes,
+        Stopwatch stopwatch,
+        ref TimeSpan lastReport,
+        SlidingWindowSpeedCalculator speed,
+        IProgress<TransferProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        int read;
+        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            output.Write(buffer, 0, read);
+            doneBytes += read;
+
+            if (progress is not null && totalBytes > 0 && stopwatch.Elapsed - lastReport >= ProgressInterval)
+            {
+                lastReport = stopwatch.Elapsed;
+                progress.Report(BatchProgressTracker.ComputeProgressMetrics(doneBytes, totalBytes, stopwatch.Elapsed, speed));
+            }
+        }
     }
 
     private StepResult? Verify(
@@ -693,7 +960,7 @@ public sealed class TransferBatchProcessor
         }
 
         _logger.LogWarning("Post-copy verification failed: {Error}", error);
-        return new StepResult(StepOutcome.Failed, error);
+        return new StepResult(StepOutcome.Failed, error, FailedRelativePaths: result.FailedRelativePaths);
     }
 
     private SourceTreeSnapshot? TryCaptureSourceTree(string sourcePath)

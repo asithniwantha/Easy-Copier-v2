@@ -42,7 +42,9 @@
     <Compile Include="..\Easy-Copier-v2\Features\History\ICopyHistoryService.cs" Link="Linked\Features\History\ICopyHistoryService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\History\IHistoryAnalysisService.cs" Link="Linked\Features\History\IHistoryAnalysisService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\History\IReportService.cs" Link="Linked\Features\History\IReportService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\History\PdfReportWriter.cs" Link="Linked\Features\History\PdfReportWriter.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\History\ReportService.cs" Link="Linked\Features\History\ReportService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\History\XlsxReportWriter.cs" Link="Linked\Features\History\XlsxReportWriter.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Models\*.cs" Link="Linked\Features\Library\Models\%(Filename)%(Extension)" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Metadata\*.cs" Link="Linked\Features\Library\Metadata\%(Filename)%(Extension)" />
     <Compile Include="..\Easy-Copier-v2\Features\Library\Scanning\GameMetadataStorage.cs" Link="Linked\Features\Library\Scanning\GameMetadataStorage.cs" />
@@ -93,15 +95,18 @@
     <Compile Include="..\Easy-Copier-v2\Features\SmartAdder\SmartAdderHistoryViewModel.cs" Link="Linked\Features\SmartAdder\SmartAdderHistoryViewModel.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\SmartAdder\SmartAdderViewModel.cs" Link="Linked\Features\SmartAdder\SmartAdderViewModel.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\Models\*.cs" Link="Linked\Features\TransferQueue\Models\%(Filename)%(Extension)" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\BatchPreflightEvaluator.cs" Link="Linked\Features\TransferQueue\BatchPreflightEvaluator.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\BatchProgressTracker.cs" Link="Linked\Features\TransferQueue\BatchProgressTracker.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveCoordinatorService.cs" Link="Linked\Features\TransferQueue\DriveCoordinatorService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveDiscoveryService.cs" Link="Linked\Features\TransferQueue\DriveDiscoveryService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveProfileService.cs" Link="Linked\Features\TransferQueue\DriveProfileService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\DriveValidationService.cs" Link="Linked\Features\TransferQueue\DriveValidationService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\FolderStatsService.cs" Link="Linked\Features\TransferQueue\FolderStatsService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IBatchNotificationService.cs" Link="Linked\Features\TransferQueue\IBatchNotificationService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IConflictPromptService.cs" Link="Linked\Features\TransferQueue\IConflictPromptService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveCoordinatorService.cs" Link="Linked\Features\TransferQueue\IDriveCoordinatorService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveDiscoveryService.cs" Link="Linked\Features\TransferQueue\IDriveDiscoveryService.cs" />
+    <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveProfileService.cs" Link="Linked\Features\TransferQueue\IDriveProfileService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IDriveValidationService.cs" Link="Linked\Features\TransferQueue\IDriveValidationService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IFileTransferService.cs" Link="Linked\Features\TransferQueue\IFileTransferService.cs" />
     <Compile Include="..\Easy-Copier-v2\Features\TransferQueue\IFolderStatsService.cs" Link="Linked\Features\TransferQueue\IFolderStatsService.cs" />

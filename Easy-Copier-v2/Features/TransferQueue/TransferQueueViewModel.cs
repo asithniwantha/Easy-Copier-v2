@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Features.TransferQueue.Models;
+using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Models;
 using EasyCopier.Shared.Platform;
@@ -37,9 +38,12 @@ public sealed partial class TransferQueueViewModel
     private readonly IDispatcherService _dispatcherService;
     private readonly ILogger<TransferQueueViewModel> _logger;
     private readonly ITransferQueuePersistenceService? _queuePersistenceService;
+    private readonly IDriveProfileService? _driveProfileService;
     private readonly Channel<EnqueueWorkItem> _enqueueChannel = Channel.CreateUnbounded<EnqueueWorkItem>(
         new UnboundedChannelOptions { SingleReader = true });
 
+    private string? _profileAppliedDestination;
+    private int _profileLoadVersion;
     private int _isDisposed;
 
     private sealed record EnqueueWorkItem(
@@ -71,6 +75,60 @@ public sealed partial class TransferQueueViewModel
 
     [ObservableProperty]
     public partial string StatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool IsDryRunMode { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveDriveProfile))]
+    [NotifyPropertyChangedFor(nameof(ActiveDriveProfileSummary))]
+    public partial DriveProfile? ActiveDriveProfile { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedProfileConflictLabel))]
+    public partial CopyAction SelectedProfileConflictAction { get; set; } = CopyAction.Default;
+
+    /// <summary>Gets a value indicating whether the selected drive has a saved profile.</summary>
+    public bool HasActiveDriveProfile => ActiveDriveProfile is not null;
+
+    /// <summary>Gets the human-readable summary of the active per-drive profile.</summary>
+    public string ActiveDriveProfileSummary
+    {
+        get
+        {
+            if (ActiveDriveProfile is null)
+            {
+                return string.Empty;
+            }
+
+            List<string> parts = [];
+            if (!string.IsNullOrWhiteSpace(ActiveDriveProfile.DefaultDestinationSubfolder))
+            {
+                parts.Add($"\\{ActiveDriveProfile.DefaultDestinationSubfolder}");
+            }
+
+            if (ActiveDriveProfile.DefaultConflictAction != CopyAction.Default)
+            {
+                parts.Add($"Conflict: {ActiveDriveProfile.DefaultConflictAction}");
+            }
+
+            if (ActiveDriveProfile.VerificationModeOverride is { } mode)
+            {
+                parts.Add($"Verify: {mode}");
+            }
+
+            return parts.Count > 0 ? $"Profile: {string.Join(" \u2022 ", parts)}" : "Profile saved";
+        }
+    }
+
+    /// <summary>Gets the display label for the conflict policy applied when saving a drive profile.</summary>
+    public string SelectedProfileConflictLabel => SelectedProfileConflictAction switch
+    {
+        CopyAction.Replace => "Conflict: Replace",
+        CopyAction.Merge => "Conflict: Merge",
+        CopyAction.Skip => "Conflict: Skip",
+        _ => "Conflict: Prompt"
+    };
 
     /// <summary>Gets a value indicating whether a target removable drive is currently selected.</summary>
     public bool HasSelectedDrive => SelectedDrive is not null;
@@ -119,7 +177,8 @@ public sealed partial class TransferQueueViewModel
         IDispatcherService dispatcherService,
         IMessenger messenger,
         ILogger<TransferQueueViewModel> logger,
-        ITransferQueuePersistenceService? queuePersistenceService = null)
+        ITransferQueuePersistenceService? queuePersistenceService = null,
+        IDriveProfileService? driveProfileService = null)
         : base(messenger)
     {
         ArgumentNullException.ThrowIfNull(driveCoordinatorService);
@@ -144,6 +203,7 @@ public sealed partial class TransferQueueViewModel
         _dispatcherService = dispatcherService;
         _logger = logger;
         _queuePersistenceService = queuePersistenceService;
+        _driveProfileService = driveProfileService;
 
         _driveCoordinatorService.DrivesChanged += OnDrivesChanged;
         _transferQueueService.ItemCompleted += OnQueueItemCompleted;
@@ -223,6 +283,202 @@ public sealed partial class TransferQueueViewModel
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             _logger.LogWarning(ex, "Failed to restore pending transfer queue from SQLite.");
+        }
+    }
+
+    partial void OnSelectedDriveChanged(RemovableDrive? value)
+    {
+        if (value is null)
+        {
+            ActiveDriveProfile = null;
+            SelectedProfileConflictAction = CopyAction.Default;
+            if (_profileAppliedDestination is not null
+                && string.Equals(CustomDestinationPath, _profileAppliedDestination, StringComparison.OrdinalIgnoreCase))
+            {
+                CustomDestinationPath = null;
+            }
+
+            _profileAppliedDestination = null;
+            return;
+        }
+
+        _ = LoadActiveDriveProfileAsync(value);
+    }
+
+    private async Task LoadActiveDriveProfileAsync(RemovableDrive drive)
+    {
+        if (_driveProfileService is null || IsDisposed)
+        {
+            return;
+        }
+
+        int version = Interlocked.Increment(ref _profileLoadVersion);
+        try
+        {
+            DriveProfile? profile = await _driveProfileService.GetProfileAsync(drive);
+            if (IsDisposed || Volatile.Read(ref _profileLoadVersion) != version)
+            {
+                return;
+            }
+
+            if (SelectedDrive is null || !string.Equals(SelectedDrive.DriveLetter, drive.DriveLetter, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            ActiveDriveProfile = profile;
+            SelectedProfileConflictAction = profile?.DefaultConflictAction ?? CopyAction.Default;
+
+            if (profile is not null && !string.IsNullOrWhiteSpace(profile.DefaultDestinationSubfolder))
+            {
+                string resolved = _driveProfileService.ResolveDestinationPath(drive, profile);
+                _profileAppliedDestination = resolved;
+                CustomDestinationPath = resolved;
+            }
+            else if (_profileAppliedDestination is not null
+                     && string.Equals(CustomDestinationPath, _profileAppliedDestination, StringComparison.OrdinalIgnoreCase))
+            {
+                _profileAppliedDestination = null;
+                CustomDestinationPath = null;
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to load per-drive profile for {Drive}.", drive.DriveLetter);
+        }
+    }
+
+    /// <summary>Evaluates a fast whole-batch preflight summary for <paramref name="entries"/> on the selected drive.</summary>
+    public BatchPreflightSummary? EvaluateBatchPreflight(IReadOnlyList<GameEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        if (SelectedDrive is null || entries.Count == 0)
+        {
+            return null;
+        }
+
+        long reserved = _transferQueueService.GetReservedBytes(SelectedDrive.DriveLetter);
+        return BatchPreflightEvaluator.Evaluate(entries, SelectedDrive, reserved);
+    }
+
+    /// <summary>Runs detailed whole-batch validation against the selected drive without enqueuing items.</summary>
+    public async Task RunFullPreflightAsync(IReadOnlyList<GameEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        if (SelectedDrive is null || entries.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            string destinationPath = CustomDestinationPath ?? $"{SelectedDrive.DriveLetter}\\";
+            RemovableDrive driveForValidation = GetDriveForValidation(SelectedDrive);
+            IReadOnlyList<ValidationResult> validation = await _driveCoordinatorService.ValidateTransferAsync(
+                entries,
+                driveForValidation,
+                destinationPath);
+
+            ValidationMessages.UpdateFrom(validation);
+            StatusMessage = validation.Any(v => v.Severity == ValidationSeverity.Error)
+                ? "Preflight found blocking issues. See validation details."
+                : $"Preflight ready: {entries.Count} item(s) validated for {SelectedDrive.DriveLetter}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidOperationException or ArgumentException)
+        {
+            _logger.LogWarning(ex, "Preflight validation failed.");
+            StatusMessage = $"Preflight error: {ex.Message}";
+        }
+    }
+
+    /// <summary>Cycles the default conflict action stored with the active drive profile.</summary>
+    [RelayCommand]
+    private void CycleDriveProfileConflictAction()
+    {
+        SelectedProfileConflictAction = SelectedProfileConflictAction switch
+        {
+            CopyAction.Default => CopyAction.Merge,
+            CopyAction.Merge => CopyAction.Replace,
+            CopyAction.Replace => CopyAction.Skip,
+            _ => CopyAction.Default
+        };
+    }
+
+    /// <summary>Saves the current drive subfolder and conflict policy as a reusable per-drive profile.</summary>
+    [RelayCommand]
+    private async Task SaveCurrentDriveProfileAsync()
+    {
+        if (_driveProfileService is null || SelectedDrive is null)
+        {
+            return;
+        }
+
+        RemovableDrive drive = SelectedDrive;
+        string driveRoot = $"{drive.DriveLetter}\\";
+        string subfolder = string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(CustomDestinationPath)
+            && Path.GetFullPath(CustomDestinationPath).StartsWith(Path.GetFullPath(driveRoot), StringComparison.OrdinalIgnoreCase))
+        {
+            string relative = Path.GetRelativePath(driveRoot, CustomDestinationPath);
+            if (!string.Equals(relative, ".", StringComparison.Ordinal))
+            {
+                subfolder = relative;
+            }
+        }
+
+        DriveProfile profile = new(
+            _driveProfileService.ComputeProfileKey(drive),
+            string.IsNullOrWhiteSpace(drive.DriveLabel) ? drive.DriveLetter : drive.DriveLabel,
+            subfolder,
+            SelectedProfileConflictAction,
+            ActiveDriveProfile?.VerificationModeOverride);
+
+        try
+        {
+            await _driveProfileService.SaveProfileAsync(profile);
+            ActiveDriveProfile = profile;
+            _profileAppliedDestination = string.IsNullOrWhiteSpace(subfolder)
+                ? null
+                : _driveProfileService.ResolveDestinationPath(drive, profile);
+            StatusMessage = $"Saved profile for {drive.DriveLetter} ({ActiveDriveProfileSummary}).";
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to save drive profile for {Drive}.", drive.DriveLetter);
+            StatusMessage = $"Could not save drive profile: {ex.Message}";
+        }
+    }
+
+    /// <summary>Deletes the saved per-drive profile for the currently selected drive.</summary>
+    [RelayCommand]
+    private async Task ClearDriveProfileAsync()
+    {
+        if (_driveProfileService is null || ActiveDriveProfile is null)
+        {
+            return;
+        }
+
+        string key = ActiveDriveProfile.ProfileKey;
+        try
+        {
+            await _driveProfileService.DeleteProfileAsync(key);
+            ActiveDriveProfile = null;
+            SelectedProfileConflictAction = CopyAction.Default;
+            if (_profileAppliedDestination is not null
+                && string.Equals(CustomDestinationPath, _profileAppliedDestination, StringComparison.OrdinalIgnoreCase))
+            {
+                CustomDestinationPath = null;
+            }
+
+            _profileAppliedDestination = null;
+            StatusMessage = "Cleared saved drive profile.";
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to delete drive profile {Key}.", key);
         }
     }
 
@@ -329,7 +585,16 @@ public sealed partial class TransferQueueViewModel
 
         try
         {
-            string destinationPath = CustomDestinationPath ?? $"{targetDrive.DriveLetter}\\";
+            DriveProfile? profile = ActiveDriveProfile;
+            if (profile is null && _driveProfileService is not null)
+            {
+                profile = await _driveProfileService.GetProfileAsync(targetDrive);
+            }
+
+            string destinationPath = CustomDestinationPath
+                ?? (_driveProfileService is not null
+                    ? _driveProfileService.ResolveDestinationPath(targetDrive, profile)
+                    : $"{targetDrive.DriveLetter}\\");
             RemovableDrive driveForValidation = GetDriveForValidation(targetDrive);
 
             IReadOnlyList<ValidationResult> validation = await _driveCoordinatorService.ValidateTransferAsync(
@@ -339,21 +604,38 @@ public sealed partial class TransferQueueViewModel
 
             ValidationMessages.UpdateFrom(validation);
 
-            if (validation.Any(v => v.Severity == ValidationSeverity.Error))
+            if (!IsDryRunMode && validation.Any(v => v.Severity == ValidationSeverity.Error))
             {
                 StatusMessage = "Cannot queue transfer: validation failed. See warnings.";
                 return;
             }
 
-            List<TransferItem> itemsToQueue = await BuildItemsToQueueAsync(entries, destinationPath);
+            List<TransferItem> itemsToQueue = await BuildItemsToQueueAsync(
+                entries,
+                destinationPath,
+                profile?.DefaultConflictAction ?? CopyAction.Default);
 
             if (itemsToQueue.Count > 0)
             {
-                _ = _transferQueueService.Enqueue(itemsToQueue, targetDrive, destinationPath);
-                StatusMessage = $"Queued {itemsToQueue.Count} item(s) for {targetDrive.DriveLetter} ({TransferQueue.Count} in queue)";
+                bool hasCustomOptions = IsDryRunMode || profile?.VerificationModeOverride is not null;
+                _ = hasCustomOptions
+                    ? _transferQueueService.Enqueue(
+                        itemsToQueue,
+                        targetDrive,
+                        destinationPath,
+                        new TransferEnqueueOptions(IsDryRunMode, profile?.VerificationModeOverride))
+                    : _transferQueueService.Enqueue(itemsToQueue, targetDrive, destinationPath);
+
+                StatusMessage = IsDryRunMode
+                    ? $"Queued dry run of {itemsToQueue.Count} item(s) for {targetDrive.DriveLetter} (simulation only)"
+                    : $"Queued {itemsToQueue.Count} item(s) for {targetDrive.DriveLetter} ({TransferQueue.Count} in queue)";
                 IsTransferring = TransferQueue.Any(i => i.IsActive);
                 ItemQueued?.Invoke(this, EventArgs.Empty);
-                ClearCustomDestination();
+
+                if (profile is null || string.IsNullOrWhiteSpace(profile.DefaultDestinationSubfolder))
+                {
+                    ClearCustomDestination();
+                }
             }
             else
             {
@@ -388,6 +670,17 @@ public sealed partial class TransferQueueViewModel
         if (item is not null)
         {
             _transferQueueService.RetryItem(item);
+            IsTransferring = TransferQueue.Any(i => i.IsActive);
+        }
+    }
+
+    /// <summary>Re-enqueues only the failed items or sub-files within a failed transfer queue item.</summary>
+    [RelayCommand]
+    private void RetryFailedFilesQueueItem(TransferQueueItem? item)
+    {
+        if (item is not null)
+        {
+            _transferQueueService.RetryFailedFiles(item);
             IsTransferring = TransferQueue.Any(i => i.IsActive);
         }
     }
@@ -540,11 +833,14 @@ public sealed partial class TransferQueueViewModel
             : drive;
     }
 
-    private async Task<List<TransferItem>> BuildItemsToQueueAsync(IReadOnlyList<GameEntry> entries, string destinationPath)
+    private async Task<List<TransferItem>> BuildItemsToQueueAsync(
+        IReadOnlyList<GameEntry> entries,
+        string destinationPath,
+        CopyAction profileDefaultConflictAction = CopyAction.Default)
     {
         List<TransferItem> itemsToQueue = [];
-        bool applyToAll = false;
-        CopyAction globalAction = CopyAction.Default;
+        bool applyToAll = profileDefaultConflictAction != CopyAction.Default;
+        CopyAction globalAction = profileDefaultConflictAction;
 
         foreach (GameEntry game in entries)
         {

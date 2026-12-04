@@ -252,6 +252,38 @@
                             </Button>
                         </Grid>
 
+                        <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Command="{x:Bind ViewModel.TransferQueueViewModel.CycleDriveProfileConflictActionCommand}"
+                                        Content="{x:Bind ViewModel.TransferQueueViewModel.SelectedProfileConflictLabel, Mode=OneWay}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        FontSize="11" Padding="8,4"
+                                        AutomationProperties.Name="Cycle per-drive conflict policy"
+                                        ToolTipService.ToolTip="Click to change the default conflict action for this drive's saved profile" />
+                                <Button Command="{x:Bind ViewModel.TransferQueueViewModel.SaveCurrentDriveProfileCommand}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        FontSize="11" Padding="8,4"
+                                        AutomationProperties.Name="Save drive profile"
+                                        ToolTipService.ToolTip="Save current subfolder and conflict policy for this drive">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE74E;" FontSize="11" />
+                                        <TextBlock Text="Save profile" FontSize="11" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind ViewModel.TransferQueueViewModel.ClearDriveProfileCommand}"
+                                        Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasActiveDriveProfile, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        Padding="6,4"
+                                        AutomationProperties.Name="Clear drive profile"
+                                        ToolTipService.ToolTip="Remove saved profile for this drive">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="11" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock Text="{x:Bind ViewModel.TransferQueueViewModel.ActiveDriveProfileSummary, Mode=OneWay}"
+                                       Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasActiveDriveProfile, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                       FontSize="11" Opacity="0.75" TextWrapping="Wrap" />
+                        </StackPanel>
+
                         <Border Height="1" Margin="0,8,0,0"
                                 Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                     </StackPanel>
@@ -343,8 +375,17 @@
                                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="6,0,0,0" VerticalAlignment="Center">
                                                             <Button Style="{StaticResource SubtleButtonStyle}"
                                                                     Padding="4"
+                                                                    AutomationProperties.Name="Retry failed files only"
+                                                                    ToolTipService.ToolTip="Retry failed files only"
+                                                                    Visibility="{x:Bind CanRetryFailedFilesOnly, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.RetryFailedFilesQueueItemCommand}"
+                                                                    CommandParameter="{x:Bind}">
+                                                                <FontIcon Glyph="&#xE898;" FontSize="11" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                                            </Button>
+                                                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                                                    Padding="4"
                                                                     AutomationProperties.Name="Retry transfer"
-                                                                    ToolTipService.ToolTip="Retry transfer"
+                                                                    ToolTipService.ToolTip="Retry all items"
                                                                     Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                     Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.RetryQueueItemCommand}"
                                                                     CommandParameter="{x:Bind}">
@@ -363,6 +404,10 @@
                                                     </Grid>
 
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}" CornerRadius="4" Padding="6,1"
+                                                                Visibility="{x:Bind IsDryRun, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            <TextBlock Text="DRY RUN" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                                        </Border>
                                                         <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,1">
                                                             <TextBlock Text="{x:Bind TargetDrive.DriveLetter}" FontSize="11" />
                                                         </Border>
@@ -409,81 +454,103 @@
                     </Grid>
 
                     <Grid Grid.Row="3" Margin="0,8,0,8">
-                        <!-- Empty State -->
-                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="8" Padding="14,12"
-                                Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
-                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE73A;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="No items selected" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Text="Select items from the library to copy" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel Spacing="6">
+                            <!-- Empty State -->
+                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="8" Padding="14,12"
+                                    Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE73A;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="No items selected" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="Select items from the library to copy" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Highlighted Card State -->
-                        <Grid Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <Border Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.12" CornerRadius="8" />
-                            <Border BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border Grid.Column="0" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14"
-                                            MinWidth="28" Height="28" Padding="8,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind ViewModel.SelectedGamesCount, Mode=OneWay}"
-                                                   Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                   FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Selected" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xE7F1;" FontSize="14" VerticalAlignment="Center" />
-                                            <TextBlock Text="{x:Bind ViewModel.SelectedGamesTotalBytes, Mode=OneWay, Converter={StaticResource BytesToSizeConverter}}"
-                                                       FontFamily="Consolas" FontWeight="Bold" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                        <TextBlock Text="Total" FontSize="11" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock FontFamily="Consolas" FontWeight="Bold" FontSize="16"
-                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}">
-                                            <Run Text="Rs." />
-                                            <Run Text="{x:Bind ViewModel.SelectedGamesTotalPrice, Mode=OneWay}" />
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Grid>
                             </Border>
+
+                            <!-- Highlighted Card State -->
+                            <Grid Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.12" CornerRadius="8" />
+                                <Border BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14"
+                                                MinWidth="28" Height="28" Padding="8,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind ViewModel.SelectedGamesCount, Mode=OneWay}"
+                                                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                       FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Selected" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="&#xE7F1;" FontSize="14" VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind ViewModel.SelectedGamesTotalBytes, Mode=OneWay, Converter={StaticResource BytesToSizeConverter}}"
+                                                           FontFamily="Consolas" FontWeight="Bold" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <TextBlock Text="Total" FontSize="11" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock FontFamily="Consolas" FontWeight="Bold" FontSize="16"
+                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}">
+                                                <Run Text="Rs." />
+                                                <Run Text="{x:Bind ViewModel.SelectedGamesTotalPrice, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <InfoBar IsOpen="{x:Bind ViewModel.HasBatchPreflight, Mode=OneWay}"
+                                     IsClosable="False"
+                                     Message="{x:Bind ViewModel.BatchPreflightSummaryText, Mode=OneWay}"
+                                     Severity="{x:Bind ViewModel.BatchPreflightSeverity, Mode=OneWay, Converter={StaticResource SeverityConverter}}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Grid.Row="4" Margin="0,0,0,8" Spacing="6"
+                                Visibility="{x:Bind ViewModel.IsOsImagesTabActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                        <CheckBox Content="Dry run (simulate copy without writing)"
+                                  IsChecked="{x:Bind ViewModel.TransferQueueViewModel.IsDryRunMode, Mode=TwoWay}"
+                                  AutomationProperties.Name="Dry run mode"
+                                  FontSize="12" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Column="0" Style="{StaticResource AccentButtonStyle}"
+                                    Command="{x:Bind ViewModel.CopySelectedGamesCommand}"
+                                    HorizontalAlignment="Stretch" Margin="0,0,4,0" Padding="12,8">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                    <TextBlock Text="Add to Copy Queue" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Grid.Column="1" Padding="8" Margin="0,0,4,0" VerticalAlignment="Stretch"
+                                    Command="{x:Bind ViewModel.RunBatchPreflightCommand}"
+                                    AutomationProperties.Name="Run full transfer preflight check"
+                                    ToolTipService.ToolTip="Run full transfer preflight check (space, conflicts, paths)">
+                                <FontIcon Glyph="&#xE9D9;" FontSize="14" />
+                            </Button>
+
+                            <Button Grid.Column="2" Padding="8" VerticalAlignment="Stretch"
+                                    Command="{x:Bind ViewModel.TransferQueueViewModel.SelectCustomDestinationCommand}"
+                                    IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
+                                    AutomationProperties.Name="Define destination folder"
+                                    ToolTipService.ToolTip="Define destination folder">
+                                <FontIcon Glyph="&#xE8D5;" FontSize="14" />
+                            </Button>
                         </Grid>
-                    </Grid>
-
-                    <Grid Grid.Row="4" Margin="0,0,0,8" Visibility="{x:Bind ViewModel.IsOsImagesTabActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <Button Grid.Column="0" Style="{StaticResource AccentButtonStyle}"
-                                Command="{x:Bind ViewModel.CopySelectedGamesCommand}"
-                                HorizontalAlignment="Stretch" Margin="0,0,4,0" Padding="12,8">
-                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE896;" FontSize="14" />
-                                <TextBlock Text="Add to Copy Queue" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
-
-                        <Button Grid.Column="1" Padding="8" VerticalAlignment="Stretch"
-                                Command="{x:Bind ViewModel.TransferQueueViewModel.SelectCustomDestinationCommand}"
-                                IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
-                                AutomationProperties.Name="Define destination folder"
-                                ToolTipService.ToolTip="Define destination folder">
-                            <FontIcon Glyph="&#xE8D5;" FontSize="14" />
-                        </Button>
-                    </Grid>
+                    </StackPanel>
 
                     <Button Grid.Row="4" Style="{StaticResource AccentButtonStyle}"
                             Command="{x:Bind ViewModel.OpenInRufusCommand}"

@@ -114,23 +114,44 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     }
 
     /// <inheritdoc />
-    public TransferQueueItem Enqueue(IReadOnlyList<TransferItem> items, RemovableDrive targetDrive, string destinationPath)
+    public TransferQueueItem Enqueue(IReadOnlyList<TransferItem> items, RemovableDrive targetDrive, string destinationPath) =>
+        Enqueue(items, targetDrive, destinationPath, default);
+
+    /// <inheritdoc />
+    public TransferQueueItem Enqueue(
+        IReadOnlyList<TransferItem> items,
+        RemovableDrive targetDrive,
+        string destinationPath,
+        TransferEnqueueOptions options)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(targetDrive);
 
         AppSettings settings = GetCachedSettings();
-        int totalPrice = items.Sum(i => FormattingHelpers.CalculatePrice(i.Game.TotalBytes, settings));
+        int totalPrice = options.IsDryRun ? 0 : items.Sum(i => FormattingHelpers.CalculatePrice(i.Game.TotalBytes, settings));
 
-        TransferQueueItem item = new(items, targetDrive, destinationPath, totalPrice);
+        TransferQueueItem item = new(
+            items,
+            targetDrive,
+            destinationPath,
+            totalPrice,
+            options.IsDryRun,
+            options.VerificationModeOverride);
 
         QueueItems.Add(item);
-        PersistPendingItemSafely(item);
+        if (!options.IsDryRun)
+        {
+            PersistPendingItemSafely(item);
+        }
+
         _ = _channel.Writer.TryWrite(item);
 
         _logger.LogInformation(
-            "Enqueued transfer of {Count} item(s) to {Drive} (queue depth: {Depth})",
-            items.Count, targetDrive.DriveLetter, QueueItems.Count);
+            "Enqueued {Mode}transfer of {Count} item(s) to {Drive} (queue depth: {Depth})",
+            options.IsDryRun ? "dry-run " : string.Empty,
+            items.Count,
+            targetDrive.DriveLetter,
+            QueueItems.Count);
 
         return item;
     }
@@ -151,7 +172,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     public long GetReservedBytes(string driveLetter)
     {
         return QueueItems
-            .Where(i => i.IsActive && string.Equals(i.TargetDrive.DriveLetter, driveLetter, StringComparison.OrdinalIgnoreCase))
+            .Where(i => i.IsActive && !i.IsDryRun && string.Equals(i.TargetDrive.DriveLetter, driveLetter, StringComparison.OrdinalIgnoreCase))
             .Sum(i => i.TotalBytes);
     }
 
@@ -187,15 +208,25 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     }
 
     /// <inheritdoc />
-    public void RetryItem(TransferQueueItem item)
+    public void RetryItem(TransferQueueItem item) => RetryItemCore(item, failedFilesOnly: false);
+
+    /// <inheritdoc />
+    public void RetryFailedFiles(TransferQueueItem item) => RetryItemCore(item, failedFilesOnly: true);
+
+    private void RetryItemCore(TransferQueueItem item, bool failedFilesOnly)
     {
         if (item is null || !item.CanRetry)
         {
             return;
         }
 
+        if (failedFilesOnly && !item.CanRetryFailedFilesOnly)
+        {
+            return;
+        }
+
         string? root = Path.GetPathRoot(item.DestinationPath);
-        if (!string.IsNullOrEmpty(root) && !Directory.Exists(root))
+        if (!item.IsDryRun && !string.IsNullOrEmpty(root) && !Directory.Exists(root))
         {
             _logger.LogWarning("Cannot retry item {Id}: destination drive {Root} is not accessible", item.Id, root);
             RunOnUiThread(() =>
@@ -206,13 +237,21 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             return;
         }
 
-        _logger.LogInformation("Retrying queue item {Id} for drive {Drive}", item.Id, item.TargetDrive.DriveLetter);
+        _logger.LogInformation(
+            "Retrying queue item {Id} for drive {Drive} (failedFilesOnly={FailedFilesOnly})",
+            item.Id,
+            item.TargetDrive.DriveLetter,
+            failedFilesOnly);
 
         RunOnUiThread(() =>
         {
-            if (item.TryResetForRetry())
+            if (item.TryResetForRetry(failedFilesOnly))
             {
-                PersistPendingItemSafely(item);
+                if (!item.IsDryRun)
+                {
+                    PersistPendingItemSafely(item);
+                }
+
                 _ = _channel.Writer.TryWrite(item);
             }
         });
@@ -274,7 +313,9 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
                 return false;
             }
 
-            item.StatusMessage = $"Copying to {item.TargetDrive.DriveLetter}...";
+            item.StatusMessage = item.IsDryRun
+                ? $"Simulating dry run to {item.TargetDrive.DriveLetter}..."
+                : $"Copying to {item.TargetDrive.DriveLetter}...";
             return true;
         });
 
@@ -292,7 +333,12 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         {
             Progress<TransferProgress> progress = new(p => RunOnUiThread(() => item.ApplyProgress(p)));
 
-            TransferRequest request = new(item.Items, item.TargetDrive, item.DestinationPath);
+            TransferRequest request = new(
+                item.ItemsForRun,
+                item.TargetDrive,
+                item.DestinationPath,
+                item.IsDryRun,
+                item.VerificationModeOverride);
             outcome = await _fileTransferService.TransferGamesAsync(request, progress, item.CancellationToken);
         }
         catch (OperationCanceledException)
@@ -314,27 +360,37 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         bool cancelled = !succeeded && abortReason is null && (cancelledByException || outcome?.WasCancelled == true || item.IsCancellationRequested);
 
-        RemovePendingItemSafely(item.Id);
+        if (!item.IsDryRun)
+        {
+            RemovePendingItemSafely(item.Id);
+        }
+
         PublishBatchCompleted(item, outcome, cancelled, failureMessage);
 
         RunOnUiThread(() =>
         {
             if (succeeded)
             {
+                item.RecordRunFailures(null);
                 item.FinishRun(TransferQueueItemStatus.Completed, outcome!.Message);
             }
             else if (cancelled)
             {
+                item.RecordRunFailures(outcome?.ItemResults);
                 item.FinishRun(TransferQueueItemStatus.Cancelled, "Transfer cancelled by user");
             }
             else
             {
+                item.RecordRunFailures(outcome?.ItemResults);
                 item.FinishRun(TransferQueueItemStatus.Failed, abortReason ?? outcome?.Message ?? failureMessage ?? "Transfer failed unexpectedly");
             }
 
             ItemCompleted?.Invoke(this, item);
 
-            _batchNotificationService.EvaluateAndNotifyBatchCompletion(item.TargetDrive.DriveLetter, QueueItems);
+            if (!item.IsDryRun)
+            {
+                _batchNotificationService.EvaluateAndNotifyBatchCompletion(item.TargetDrive.DriveLetter, QueueItems);
+            }
         });
     }
 
@@ -380,7 +436,8 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             bytesTransferred,
             outcome?.Duration ?? TimeSpan.Zero,
             item.TargetDrive.DriveLabel,
-            descriptors));
+            descriptors,
+            item.IsDryRun));
     }
 
     private static string NormalizeDriveKey(string driveLetter) =>

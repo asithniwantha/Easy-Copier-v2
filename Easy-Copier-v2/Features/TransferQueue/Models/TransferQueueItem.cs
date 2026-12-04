@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using EasyCopier.Shared.Configuration;
+using EasyCopier.Shared.Messages;
 
 namespace EasyCopier.Features.TransferQueue.Models;
 
@@ -23,12 +25,16 @@ public sealed partial class TransferQueueItem(
     IReadOnlyList<TransferItem> items,
     RemovableDrive targetDrive,
     string destinationPath,
-    int totalPrice) : ObservableObject, IDisposable
+    int totalPrice,
+    bool isDryRun = false,
+    CopyVerificationMode? verificationModeOverride = null) : ObservableObject, IDisposable
 {
     private readonly TransferSpeedHistory _speedHistory = new();
     private readonly Lock _stateLock = new();
     private long _speedClockOrigin = Stopwatch.GetTimestamp();
     private CancellationTokenSource _cancellationTokenSource = new();
+    private IReadOnlyList<TransferItem>? _retryItemsOverride;
+    private IReadOnlyList<TransferItem>? _failedItemsForRetry;
     private bool _disposed;
 
     /// <summary>Gets the unique identifier for this queue item job.</summary>
@@ -51,6 +57,12 @@ public sealed partial class TransferQueueItem(
 
     /// <summary>Gets the total calculated price for this batch transfer.</summary>
     public int TotalPrice { get; } = totalPrice;
+
+    /// <summary>Gets a value indicating whether this queued transfer is a dry-run simulation.</summary>
+    public bool IsDryRun { get; } = isDryRun;
+
+    /// <summary>Gets the optional per-drive verification mode override applied to this queue item.</summary>
+    public CopyVerificationMode? VerificationModeOverride { get; } = verificationModeOverride;
 
     /// <summary>Gets the cancellation token associated with this queue item transfer operation.</summary>
     public CancellationToken CancellationToken
@@ -159,8 +171,83 @@ public sealed partial class TransferQueueItem(
     /// <summary>Gets a value indicating whether this item can be retried (only when failed or cancelled).</summary>
     public bool CanRetry => Status is TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled;
 
+    /// <summary>Gets a value indicating whether the previous run recorded specific failed items or sub-files that can be retried selectively.</summary>
+    public bool HasFailedFilesForRetry { get; private set; }
+
+    /// <summary>Gets a value indicating whether selective retry of failed items/files is available.</summary>
+    public bool CanRetryFailedFilesOnly => CanRetry && HasFailedFilesForRetry;
+
     /// <summary>Gets the reason the run was aborted by the system (for example the drive was removed), or <see langword="null"/>.</summary>
     public string? AbortReason { get; private set; }
+
+    /// <summary>Gets the items to execute for the next run (either all items or only failed files/items during selective retry).</summary>
+    public IReadOnlyList<TransferItem> ItemsForRun
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _retryItemsOverride ?? Items;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Captures failed items and failed sub-file relative paths from the most recent batch run so the user can retry only failures.
+    /// </summary>
+    public void RecordRunFailures(IReadOnlyList<TransferCompletedItemDescriptor>? results)
+    {
+        List<TransferItem>? retrySubset = null;
+
+        if (results is { Count: > 0 })
+        {
+            IReadOnlyList<TransferItem> currentItems = ItemsForRun;
+            List<TransferItem> failedItems = [];
+            bool hasSpecificSubFiles = false;
+
+            foreach (TransferCompletedItemDescriptor descriptor in results)
+            {
+                if (descriptor.IsSuccess)
+                {
+                    continue;
+                }
+
+                TransferItem? matchingItem = currentItems.FirstOrDefault(i =>
+                    (!string.IsNullOrEmpty(descriptor.SourcePath)
+                     && string.Equals(i.Game.FolderPath, descriptor.SourcePath, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(i.Game.Name, descriptor.ItemName, StringComparison.OrdinalIgnoreCase));
+
+                if (matchingItem is null)
+                {
+                    continue;
+                }
+
+                if (descriptor.FailedRelativePaths is { Count: > 0 } failedPaths)
+                {
+                    hasSpecificSubFiles = true;
+                    failedItems.Add(matchingItem with { OnlyRelativePaths = failedPaths });
+                }
+                else
+                {
+                    failedItems.Add(matchingItem);
+                }
+            }
+
+            if (failedItems.Count > 0 && (hasSpecificSubFiles || failedItems.Count < Items.Count))
+            {
+                retrySubset = failedItems;
+            }
+        }
+
+        lock (_stateLock)
+        {
+            _failedItemsForRetry = retrySubset;
+            HasFailedFilesForRetry = retrySubset is { Count: > 0 };
+        }
+
+        OnPropertyChanged(nameof(HasFailedFilesForRetry));
+        OnPropertyChanged(nameof(CanRetryFailedFilesOnly));
+    }
 
     /// <summary>
     /// Requests cancellation. A queued item is cancelled immediately; an in-progress item stays in progress
@@ -316,7 +403,7 @@ public sealed partial class TransferQueueItem(
     /// Resets a failed or cancelled queue item to a fresh queued state with a renewed cancellation token.
     /// </summary>
     /// <returns><see langword="false"/> when the item is not in a retryable state (for example it is still running).</returns>
-    public bool TryResetForRetry()
+    public bool TryResetForRetry(bool failedFilesOnly = false)
     {
         CancellationTokenSource previous;
 
@@ -327,11 +414,25 @@ public sealed partial class TransferQueueItem(
                 return false;
             }
 
+            if (failedFilesOnly)
+            {
+                if (_failedItemsForRetry is not { Count: > 0 })
+                {
+                    return false;
+                }
+
+                _retryItemsOverride = _failedItemsForRetry;
+            }
+            else
+            {
+                _retryItemsOverride = null;
+            }
+
             previous = _cancellationTokenSource;
             _cancellationTokenSource = new CancellationTokenSource();
             Status = TransferQueueItemStatus.Queued;
             AbortReason = null;
-            StatusMessage = "Waiting in queue...";
+            StatusMessage = failedFilesOnly ? "Retrying failed files..." : "Waiting in queue...";
             ProgressPercentage = 0;
             SpeedText = string.Empty;
             RemainingTimeText = string.Empty;
@@ -368,6 +469,6 @@ public sealed partial class TransferQueueItem(
         OnPropertyChanged(nameof(IsActive));
         OnPropertyChanged(nameof(IsInProgress));
         OnPropertyChanged(nameof(CanRetry));
+        OnPropertyChanged(nameof(CanRetryFailedFilesOnly));
     }
 }
-

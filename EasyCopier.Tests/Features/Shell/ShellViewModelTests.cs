@@ -253,5 +253,33 @@ public sealed class ShellViewModelTests
         shell.Dispose();
         Assert.False(messenger.IsRegistered<TransferBatchCompletedMessage>(shell));
     }
+
+    [Fact]
+    public void BatchPreflightAndDryRunNotification_UpdateShellProperties()
+    {
+        (ShellViewModel shell, StrongReferenceMessenger messenger, _, LibrarySelectionCoordinator selection, TransferQueueViewModel queueVm) = CreateShellSut();
+        using ShellViewModel disposedShell = shell;
+
+        Assert.False(shell.HasBatchPreflight);
+
+        queueVm.SelectedDrive = new RemovableDrive("E:", "USB", "exFAT", 10_000_000_000L, 2_000_000_000L, 80.0);
+        selection.SetCategorySelection(LibraryCategory.Game, [new GameEntry("TooLarge", @"C:\TooLarge", 3_000_000_000L, null, DateTime.UtcNow, false)]);
+
+        Assert.True(shell.HasBatchPreflight);
+        Assert.Equal(ValidationSeverity.Error, shell.BatchPreflightSeverity);
+        Assert.Contains("Won't fit", shell.BatchPreflightSummaryText, StringComparison.Ordinal);
+
+        messenger.Send(new TransferBatchCompletedMessage(
+            Guid.NewGuid(),
+            "E:",
+            SuccessCount: 1,
+            FailureCount: 0,
+            TotalBytesTransferred: 1_000_000_000L,
+            Duration: TimeSpan.FromMilliseconds(50),
+            IsDryRun: true));
+
+        Assert.Equal("Dry Run Complete (E:)", shell.GlobalNotificationTitle);
+        Assert.Contains("Dry run simulated 1 item(s)", shell.StatusMessage, StringComparison.Ordinal);
+    }
 }
 

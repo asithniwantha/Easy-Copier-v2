@@ -14,5 +14,21 @@ public interface IReportService
         string filePath,
         IEnumerable<CopyHistoryRecord> records,
         bool includeSubFiles = false);
+
+    /// <summary>
+    /// Asynchronously exports copy history records to an Excel (.xlsx) workbook at the specified file path.
+    /// </summary>
+    Task<bool> ExportHistoryToXlsxAsync(
+        string filePath,
+        IEnumerable<CopyHistoryRecord> records,
+        bool includeSubFiles = false);
+
+    /// <summary>
+    /// Asynchronously exports copy history records to a formatted PDF report at the specified file path.
+    /// </summary>
+    Task<bool> ExportHistoryToPdfAsync(
+        string filePath,
+        IEnumerable<CopyHistoryRecord> records,
+        string? reportTitle = null);
 }
 

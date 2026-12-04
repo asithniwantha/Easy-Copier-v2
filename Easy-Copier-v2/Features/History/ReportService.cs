@@ -61,6 +61,48 @@ public class ReportService(ILogger<ReportService> logger) : IReportService
         }
     }
 
+    /// <inheritdoc />
+    public async Task<bool> ExportHistoryToXlsxAsync(
+        string filePath,
+        IEnumerable<CopyHistoryRecord> records,
+        bool includeSubFiles = false)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        try
+        {
+            List<CopyHistoryRecord> snapshot = [.. records];
+            await Task.Run(() => XlsxReportWriter.Write(filePath, snapshot, includeSubFiles)).ConfigureAwait(false);
+            _logger.LogInformation("Successfully exported history to XLSX at {FilePath}", filePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException or InvalidOperationException)
+        {
+            _logger.LogError(ex, "Failed to export history to XLSX at {FilePath}", filePath);
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> ExportHistoryToPdfAsync(
+        string filePath,
+        IEnumerable<CopyHistoryRecord> records,
+        string? reportTitle = null)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+        try
+        {
+            List<CopyHistoryRecord> snapshot = [.. records];
+            await Task.Run(() => PdfReportWriter.Write(filePath, snapshot, reportTitle)).ConfigureAwait(false);
+            _logger.LogInformation("Successfully exported history to PDF at {FilePath}", filePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+        {
+            _logger.LogError(ex, "Failed to export history to PDF at {FilePath}", filePath);
+            return false;
+        }
+    }
+
     private static string EscapeCsv(string value)
     {
         if (string.IsNullOrEmpty(value))

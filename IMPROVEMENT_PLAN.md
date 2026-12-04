@@ -203,7 +203,7 @@ Branch: `refactor/metadata-cache`
   - Resolve Rufus via PATH/winget/prompt instead of `%USERPROFILE%\Downloads\Programs\rufus.exe`.
   - CSV export: guard against formula injection (prefix `'` for cells starting with `= + - @`); consider omitting `SubFilesJson` by default.
 
-- [ ] **5.6 (Optional features)**
+- [x] **5.6 (Optional features)**
   - Retry only failed files within an item, whole-batch "will it fit" preflight, dry-run mode, per-drive profiles, PDF/XLSX report export.
 
 ---

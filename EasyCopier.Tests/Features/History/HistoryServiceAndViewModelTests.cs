@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Text;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.History;
 using EasyCopier.Features.History.Models;
@@ -411,5 +413,123 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
 
         Assert.Contains("SubFilesJson", fullCsv, StringComparison.Ordinal);
         Assert.Contains("secret.bin", fullCsv, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReportService_ExportsValidXlsxWorkbookWithFormulaGuardAndSubFilesToggle()
+    {
+        ReportService reportService = new(NullLogger<ReportService>.Instance);
+        List<CopyHistoryRecord> records =
+        [
+            new(1, new DateTime(2026, 2, 1, 12, 0, 0, DateTimeKind.Utc), "=EVIL()", "E:", "+USB", 2048, true, 150,
+                SourcePath: @"D:\Games\=Game", DestinationPath: @"E:\Game", ErrorLog: string.Empty, SubFilesJson: "[\"a.bin\"]", DurationMs: 250, StatusText: "Completed")
+        ];
+
+        string defaultXlsx = Path.Combine(_tempRoot, "default.xlsx");
+        Assert.True(await reportService.ExportHistoryToXlsxAsync(defaultXlsx, records));
+        Assert.True(File.Exists(defaultXlsx));
+
+        await using (ZipArchive archive = await ZipFile.OpenReadAsync(defaultXlsx))
+        {
+            Assert.NotNull(archive.GetEntry("[Content_Types].xml"));
+            Assert.NotNull(archive.GetEntry("_rels/.rels"));
+            Assert.NotNull(archive.GetEntry("xl/workbook.xml"));
+            Assert.NotNull(archive.GetEntry("xl/_rels/workbook.xml.rels"));
+            Assert.NotNull(archive.GetEntry("xl/styles.xml"));
+            ZipArchiveEntry? sheet = archive.GetEntry("xl/worksheets/sheet1.xml");
+            Assert.NotNull(sheet);
+
+            await using Stream sheetStream = await sheet!.OpenAsync();
+            using StreamReader reader = new(sheetStream, Encoding.UTF8);
+            string xml = await reader.ReadToEndAsync();
+            Assert.DoesNotContain("SubFilesJson", xml, StringComparison.Ordinal);
+            Assert.Contains("'=EVIL()", xml, StringComparison.Ordinal);
+            Assert.Contains("'+USB", xml, StringComparison.Ordinal);
+            Assert.Contains("<v>2048</v>", xml, StringComparison.Ordinal);
+            Assert.Contains("<v>150</v>", xml, StringComparison.Ordinal);
+        }
+
+        string fullXlsx = Path.Combine(_tempRoot, "full.xlsx");
+        Assert.True(await reportService.ExportHistoryToXlsxAsync(fullXlsx, records, includeSubFiles: true));
+
+        await using ZipArchive fullArchive = await ZipFile.OpenReadAsync(fullXlsx);
+        await using Stream fullSheetStream = await fullArchive.GetEntry("xl/worksheets/sheet1.xml")!.OpenAsync();
+        using StreamReader fullReader = new(fullSheetStream, Encoding.UTF8);
+        string fullXml = await fullReader.ReadToEndAsync();
+        Assert.Contains("SubFilesJson", fullXml, StringComparison.Ordinal);
+        Assert.Contains("a.bin", fullXml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReportService_ExportsValidMultiPagePdfReport()
+    {
+        ReportService reportService = new(NullLogger<ReportService>.Instance);
+        List<CopyHistoryRecord> records = [];
+        for (int i = 1; i <= 40; i++)
+        {
+            records.Add(new CopyHistoryRecord(
+                i,
+                new DateTime(2026, 3, 1, 9, i % 60, 0, DateTimeKind.Utc),
+                $"Game ({i}) \\ Archive",
+                "F:",
+                "SSD",
+                1024L * i,
+                i % 5 != 0,
+                100,
+                DurationMs: 1000 * i,
+                StatusText: i % 5 != 0 ? "Completed" : "Failed"));
+        }
+
+        string pdfPath = Path.Combine(_tempRoot, "history.pdf");
+        Assert.True(await reportService.ExportHistoryToPdfAsync(pdfPath, records, "Monthly Transfer Report"));
+        Assert.True(File.Exists(pdfPath));
+
+        byte[] bytes = await File.ReadAllBytesAsync(pdfPath);
+        string pdfText = Encoding.Latin1.GetString(bytes);
+
+        Assert.StartsWith("%PDF-1.4", pdfText, StringComparison.Ordinal);
+        Assert.Contains("xref", pdfText, StringComparison.Ordinal);
+        Assert.Contains("startxref", pdfText, StringComparison.Ordinal);
+        Assert.EndsWith("%%EOF\n", pdfText, StringComparison.Ordinal);
+        Assert.Contains("/Count 2", pdfText, StringComparison.Ordinal);
+        Assert.Contains("Monthly Transfer Report", pdfText, StringComparison.Ordinal);
+        Assert.Contains(@"Game \(1\) \\ Archive", pdfText, StringComparison.Ordinal);
+        Assert.Contains("Page 1 of 2", pdfText, StringComparison.Ordinal);
+        Assert.Contains("Page 2 of 2", pdfText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HistoryViewModel_ExportToXlsxAndPdfCommands_CallFilePickerAndReportService()
+    {
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+        await historyService.AddRecordAsync(new CopyHistoryRecord(0, DateTime.UtcNow, "Control", "E:", "USB", 4096, true, 100, StatusText: "Completed"));
+
+        string xlsxOut = Path.Combine(_tempRoot, "vm_out.xlsx");
+        string pdfOut = Path.Combine(_tempRoot, "vm_out.pdf");
+
+        Mock<IFilePickerService> pickerMock = new();
+        pickerMock.SetupSequence(p => p.PickSaveFileAsync(It.IsAny<string>(), It.IsAny<IDictionary<string, IList<string>>>()))
+            .ReturnsAsync(xlsxOut)
+            .ReturnsAsync(pdfOut);
+
+        ReportService reportService = new(NullLogger<ReportService>.Instance);
+        HistoryViewModel vm = new(
+            historyService,
+            reportService,
+            pickerMock.Object,
+            new HistoryAnalysisService(),
+            CreateSyncDispatcher(),
+            messenger,
+            NullLogger<HistoryViewModel>.Instance);
+
+        await vm.InitializeAsync();
+        await vm.ExportToXlsxCommand.ExecuteAsync(null);
+        await vm.ExportToPdfCommand.ExecuteAsync(null);
+
+        Assert.True(File.Exists(xlsxOut));
+        Assert.True(File.Exists(pdfOut));
+        Assert.Contains("vm_out.pdf", vm.StatusMessage, StringComparison.Ordinal);
     }
 }

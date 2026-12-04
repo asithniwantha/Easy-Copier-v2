@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -119,6 +120,21 @@ public sealed partial class ShellViewModel
     /// <summary>Gets the total calculated price of currently selected library items.</summary>
     public int SelectedGamesTotalPrice => SelectionCoordinator.SelectedTotalPrice;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBatchPreflight))]
+    [NotifyPropertyChangedFor(nameof(BatchPreflightSummaryText))]
+    [NotifyPropertyChangedFor(nameof(BatchPreflightSeverity))]
+    public partial BatchPreflightSummary? BatchPreflight { get; set; }
+
+    /// <summary>Gets a value indicating whether whole-batch capacity preflight feedback is available.</summary>
+    public bool HasBatchPreflight => BatchPreflight is not null;
+
+    /// <summary>Gets the formatted whole-batch preflight summary text.</summary>
+    public string BatchPreflightSummaryText => BatchPreflight?.SummaryText ?? string.Empty;
+
+    /// <summary>Gets the severity indicator for the whole-batch preflight summary.</summary>
+    public ValidationSeverity BatchPreflightSeverity => BatchPreflight?.Severity ?? ValidationSeverity.Info;
+
     private bool IsDisposed => Volatile.Read(ref _isDisposed) != 0;
 
     /// <summary>
@@ -173,9 +189,11 @@ public sealed partial class ShellViewModel
         SelectionCoordinator.SelectionChanged += OnSelectionCoordinatorChanged;
         TransferQueueViewModel.BatchCompleted += OnTransferBatchCompleted;
         TransferQueueViewModel.PropertyChanged += OnTransferQueueViewModelPropertyChanged;
+        TransferQueueViewModel.TransferQueue.CollectionChanged += OnTransferQueueCollectionChanged;
         LibraryCatalog.PropertyChanged += OnLibraryCatalogPropertyChanged;
         OsImagesTabViewModel.PropertyChanged += OnOsImagesTabViewModelPropertyChanged;
 
+        RefreshBatchPreflight();
         IsActive = true;
     }
 
@@ -196,6 +214,8 @@ public sealed partial class ShellViewModel
     {
         SelectionCoordinator.SetActiveTab(IsOsImagesTabActive);
         CopySelectedGamesCommand.NotifyCanExecuteChanged();
+        RunBatchPreflightCommand.NotifyCanExecuteChanged();
+        RefreshBatchPreflight();
     }
 
     /// <summary>
@@ -258,6 +278,13 @@ public sealed partial class ShellViewModel
         }
 
         Messenger.Send(new EnqueueTransferRequestMessage(items, selectedDrive.DriveLetter));
+    }
+
+    /// <summary>Runs a full preflight capacity, conflict, and compatibility check on the active selection.</summary>
+    [RelayCommand(CanExecute = nameof(CanCopyGames))]
+    private Task RunBatchPreflightAsync()
+    {
+        return TransferQueueViewModel.RunFullPreflightAsync(SelectionCoordinator.SelectedEntries);
     }
 
     private AppSettings GetCachedSettings()
@@ -388,9 +415,26 @@ public sealed partial class ShellViewModel
         }
 
         bool isSuccess = message.FailureCount == 0;
-        string summary = isSuccess
-            ? $"Completed {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)})"
-            : $"Transfer finished on {message.TargetDriveLetter}: {message.SuccessCount} succeeded, {message.FailureCount} failed";
+        string summary;
+        string title;
+        if (message.IsDryRun)
+        {
+            title = isSuccess
+                ? $"Dry Run Complete ({message.TargetDriveLetter})"
+                : $"Dry Run Finished With Issues ({message.TargetDriveLetter})";
+            summary = isSuccess
+                ? $"Dry run simulated {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)}) \u2014 no files written"
+                : $"Dry run finished on {message.TargetDriveLetter}: {message.SuccessCount} simulated, {message.FailureCount} issue(s)";
+        }
+        else
+        {
+            title = isSuccess
+                ? $"Transfer Complete ({message.TargetDriveLetter})"
+                : $"Transfer Finished With Errors ({message.TargetDriveLetter})";
+            summary = isSuccess
+                ? $"Completed {message.SuccessCount} item(s) \u2192 {message.TargetDriveLetter} ({FormattingHelpers.FormatBytes(message.TotalBytesTransferred)})"
+                : $"Transfer finished on {message.TargetDriveLetter}: {message.SuccessCount} succeeded, {message.FailureCount} failed";
+        }
 
         _ = _dispatcherService.TryEnqueue(() =>
         {
@@ -402,10 +446,6 @@ public sealed partial class ShellViewModel
 
         if ((DateTimeOffset.UtcNow - _lastBatchBannerTimestamp) > TimeSpan.FromSeconds(2))
         {
-            string title = isSuccess
-                ? $"Transfer Complete ({message.TargetDriveLetter})"
-                : $"Transfer Finished With Errors ({message.TargetDriveLetter})";
-
             ShowGlobalNotification(title, summary, isSuccess);
         }
     }
@@ -487,6 +527,24 @@ public sealed partial class ShellViewModel
         OnPropertyChanged(nameof(SelectedGamesTotalPrice));
         OnPropertyChanged(nameof(HasSelectedGames));
         CopySelectedGamesCommand.NotifyCanExecuteChanged();
+        RunBatchPreflightCommand.NotifyCanExecuteChanged();
+        RefreshBatchPreflight();
+    }
+
+    private void OnTransferQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshBatchPreflight();
+    }
+
+    private void RefreshBatchPreflight()
+    {
+        if (IsDisposed || IsOsImagesTabActive)
+        {
+            BatchPreflight = null;
+            return;
+        }
+
+        BatchPreflight = TransferQueueViewModel.EvaluateBatchPreflight(SelectionCoordinator.SelectedEntries);
     }
 
     private void OnTransferBatchCompleted(object? sender, (string Title, string Message, bool IsSuccess) args)
@@ -506,9 +564,15 @@ public sealed partial class ShellViewModel
         {
             case nameof(TransferQueueViewModel.SelectedDrive):
                 CopySelectedGamesCommand.NotifyCanExecuteChanged();
+                RunBatchPreflightCommand.NotifyCanExecuteChanged();
+                RefreshBatchPreflight();
+                break;
+            case nameof(TransferQueueViewModel.QueueCount):
+                RefreshBatchPreflight();
                 break;
             case nameof(TransferQueueViewModel.IsTransferring):
                 RestartAndApplyUpdateCommand.NotifyCanExecuteChanged();
+                RefreshBatchPreflight();
                 break;
             case nameof(TransferQueueViewModel.StatusMessage) when !string.IsNullOrEmpty(TransferQueueViewModel.StatusMessage):
                 StatusMessage = TransferQueueViewModel.StatusMessage;
@@ -613,6 +677,7 @@ public sealed partial class ShellViewModel
         SelectionCoordinator.SelectionChanged -= OnSelectionCoordinatorChanged;
         TransferQueueViewModel.BatchCompleted -= OnTransferBatchCompleted;
         TransferQueueViewModel.PropertyChanged -= OnTransferQueueViewModelPropertyChanged;
+        TransferQueueViewModel.TransferQueue.CollectionChanged -= OnTransferQueueCollectionChanged;
         LibraryCatalog.PropertyChanged -= OnLibraryCatalogPropertyChanged;
         OsImagesTabViewModel.PropertyChanged -= OnOsImagesTabViewModelPropertyChanged;
 

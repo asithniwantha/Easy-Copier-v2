@@ -300,7 +300,7 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        if (Volatile.Read(ref _isDisposed) != 0)
+        if (Volatile.Read(ref _isDisposed) != 0 || message.IsDryRun)
         {
             return;
         }
@@ -314,6 +314,11 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
     public async Task PersistBatchAsync(TransferBatchCompletedMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
+
+        if (message.IsDryRun)
+        {
+            return;
+        }
 
         if (message.ItemResults is { Count: > 0 })
         {
