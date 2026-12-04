@@ -13,6 +13,8 @@ using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Models;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.TransferQueue;
@@ -34,6 +36,7 @@ public sealed partial class TransferQueueViewModel
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcherService;
     private readonly ILogger<TransferQueueViewModel> _logger;
+    private readonly ITransferQueuePersistenceService? _queuePersistenceService;
     private readonly Channel<EnqueueWorkItem> _enqueueChannel = Channel.CreateUnbounded<EnqueueWorkItem>(
         new UnboundedChannelOptions { SingleReader = true });
 
@@ -103,6 +106,7 @@ public sealed partial class TransferQueueViewModel
     /// <summary>
     /// Initializes a new instance of the <see cref="TransferQueueViewModel"/> class.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public TransferQueueViewModel(
         IDriveCoordinatorService driveCoordinatorService,
         ITransferQueueService transferQueueService,
@@ -114,7 +118,8 @@ public sealed partial class TransferQueueViewModel
         IDialogService dialogService,
         IDispatcherService dispatcherService,
         IMessenger messenger,
-        ILogger<TransferQueueViewModel> logger)
+        ILogger<TransferQueueViewModel> logger,
+        ITransferQueuePersistenceService? queuePersistenceService = null)
         : base(messenger)
     {
         ArgumentNullException.ThrowIfNull(driveCoordinatorService);
@@ -138,6 +143,7 @@ public sealed partial class TransferQueueViewModel
         _dialogService = dialogService;
         _dispatcherService = dispatcherService;
         _logger = logger;
+        _queuePersistenceService = queuePersistenceService;
 
         _driveCoordinatorService.DrivesChanged += OnDrivesChanged;
         _transferQueueService.ItemCompleted += OnQueueItemCompleted;
@@ -160,6 +166,64 @@ public sealed partial class TransferQueueViewModel
 
         _driveCoordinatorService.StartWatching();
         await RefreshDrivesAsync();
+        await OfferResumePreviousQueueAsync();
+    }
+
+    private async Task OfferResumePreviousQueueAsync()
+    {
+        if (_queuePersistenceService is null || IsDisposed)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<PersistedTransferQueueBatch> pendingBatches = await _queuePersistenceService.LoadPendingItemsAsync();
+            if (pendingBatches.Count == 0 || IsDisposed)
+            {
+                return;
+            }
+
+            int totalItems = pendingBatches.Sum(b => b.Items.Count);
+            bool resume = await _dialogService.ShowConfirmationDialogAsync(
+                "Resume Previous Queue",
+                $"Found {pendingBatches.Count} unfinished transfer batch(es) ({totalItems} item(s)) from a previous session. Would you like to resume them?",
+                "Resume Queue",
+                "Discard");
+
+            await _queuePersistenceService.ClearAllAsync();
+
+            if (!resume || IsDisposed)
+            {
+                StatusMessage = "Discarded previous transfer queue.";
+                return;
+            }
+
+            int resumedCount = 0;
+            int skippedDisconnected = 0;
+            foreach (PersistedTransferQueueBatch batch in pendingBatches)
+            {
+                RemovableDrive? liveDrive = AvailableDrives.FirstOrDefault(d =>
+                    string.Equals(d.DriveLetter, batch.TargetDrive.DriveLetter, StringComparison.OrdinalIgnoreCase));
+
+                if (liveDrive is null)
+                {
+                    skippedDisconnected++;
+                    continue;
+                }
+
+                _ = _transferQueueService.Enqueue(batch.Items, liveDrive, batch.DestinationPath);
+                resumedCount++;
+            }
+
+            StatusMessage = skippedDisconnected > 0
+                ? $"Resumed {resumedCount} batch(es); skipped {skippedDisconnected} batch(es) whose target drive is not connected."
+                : $"Resumed {resumedCount} previous transfer batch(es).";
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Failed to restore pending transfer queue from SQLite.");
+        }
     }
 
     /// <summary>Asynchronously queries connected removable storage devices and updates <see cref="AvailableDrives"/>.</summary>

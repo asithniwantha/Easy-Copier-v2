@@ -8,6 +8,8 @@ using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.TransferQueue;
@@ -24,6 +26,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     private readonly ISettingsService _settingsService;
     private readonly IBatchNotificationService _batchNotificationService;
     private readonly IMessenger _messenger;
+    private readonly ITransferQueuePersistenceService? _persistenceService;
     private readonly Channel<TransferQueueItem> _channel = Channel.CreateUnbounded<TransferQueueItem>();
     private readonly ConcurrentDictionary<string, Channel<TransferQueueItem>> _driveChannels = new(StringComparer.OrdinalIgnoreCase);
 
@@ -42,13 +45,15 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="TransferQueueService"/> class and starts background consumer tasks.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public TransferQueueService(
         IFileTransferService fileTransferService,
         ILogger<TransferQueueService> logger,
         IDispatcherService dispatcherService,
         ISettingsService settingsService,
         IBatchNotificationService batchNotificationService,
-        IMessenger messenger)
+        IMessenger messenger,
+        ITransferQueuePersistenceService? persistenceService = null)
     {
         ArgumentNullException.ThrowIfNull(fileTransferService);
         ArgumentNullException.ThrowIfNull(logger);
@@ -63,6 +68,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         _settingsService = settingsService;
         _batchNotificationService = batchNotificationService;
         _messenger = messenger;
+        _persistenceService = persistenceService;
 
         _batchNotificationService.BatchCompleted += OnNotificationBatchCompleted;
         _messenger.Register<TransferQueueService, DriveConnectionChangedMessage>(this, static (recipient, message) => recipient.OnDriveConnectionChanged(message));
@@ -93,6 +99,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
                 if (item.Abort(reason))
                 {
+                    RemovePendingItemSafely(item.Id);
                     PublishBatchCompleted(item, outcome: null, cancelled: false, failureMessage: reason);
                     ItemCompleted?.Invoke(this, item);
                     _batchNotificationService.EvaluateAndNotifyBatchCompletion(item.TargetDrive.DriveLetter, QueueItems);
@@ -118,6 +125,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         TransferQueueItem item = new(items, targetDrive, destinationPath, totalPrice);
 
         QueueItems.Add(item);
+        PersistPendingItemSafely(item);
         _ = _channel.Writer.TryWrite(item);
 
         _logger.LogInformation(
@@ -172,6 +180,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         {
             // Never started: no worker will report it, so record the cancellation here.
             _logger.LogInformation("Queue item {Id} was cancelled before starting.", item.Id);
+            RemovePendingItemSafely(item.Id);
             PublishBatchCompleted(item, outcome: null, cancelled: true);
             ItemCompleted?.Invoke(this, item);
         }
@@ -203,6 +212,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         {
             if (item.TryResetForRetry())
             {
+                PersistPendingItemSafely(item);
                 _ = _channel.Writer.TryWrite(item);
             }
         });
@@ -304,6 +314,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         bool cancelled = !succeeded && abortReason is null && (cancelledByException || outcome?.WasCancelled == true || item.IsCancellationRequested);
 
+        RemovePendingItemSafely(item.Id);
         PublishBatchCompleted(item, outcome, cancelled, failureMessage);
 
         RunOnUiThread(() =>
@@ -414,6 +425,46 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         }
 
         return tcs.Task;
+    }
+
+    private void PersistPendingItemSafely(TransferQueueItem item)
+    {
+        if (_persistenceService is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _persistenceService.SavePendingItemAsync(item).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _logger.LogWarning(ex, "Could not persist pending queue item {Id}.", item.Id);
+            }
+        });
+    }
+
+    private void RemovePendingItemSafely(string queueItemId)
+    {
+        if (_persistenceService is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _persistenceService.RemovePendingItemAsync(queueItemId).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _logger.LogWarning(ex, "Could not remove persisted queue item {Id}.", queueItemId);
+            }
+        });
     }
 
     /// <inheritdoc />
