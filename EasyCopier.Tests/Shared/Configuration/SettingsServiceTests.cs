@@ -160,6 +160,25 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Empty(Directory.GetFiles(_tempDir, "*.tmp"));
     }
 
+    [Fact]
+    public async Task LoadSettingsAsync_WhenPrimaryAndBackupAreBothCorrupt_ReturnsDefaultsWithoutOverwritingEither()
+    {
+        string settingsPath = Path.Combine(_tempDir, "appsettings.json");
+        string backupPath = settingsPath + ".bak";
+        _ = Directory.CreateDirectory(_tempDir);
+        const string corruptPrimary = "{ primary corrupt";
+        const string corruptBackup = "{ backup corrupt";
+        await File.WriteAllTextAsync(settingsPath, corruptPrimary);
+        await File.WriteAllTextAsync(backupPath, corruptBackup);
+
+        using SettingsService reader = new(NullLogger<SettingsService>.Instance, settingsPath);
+        AppSettings loaded = await reader.LoadSettingsAsync();
+
+        Assert.Equal(100, loaded.PriceTier1);
+        Assert.Equal(corruptPrimary, await File.ReadAllTextAsync(settingsPath));
+        Assert.Equal(corruptBackup, await File.ReadAllTextAsync(backupPath));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

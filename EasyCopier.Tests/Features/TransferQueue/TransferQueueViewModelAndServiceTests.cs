@@ -126,7 +126,7 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
         RemovableDrive drive = new("E:", "USB", "exFAT", 10_000_000_000L, 5_000_000_000L, 10.0);
         discoveryMock.Setup(d => d.GetRemovableDrivesAsync()).ReturnsAsync([drive]);
 
-        DriveCoordinatorService coordinator = new(discoveryMock.Object, new DriveValidationService(NullLogger<DriveValidationService>.Instance));
+        using DriveCoordinatorService coordinator = new(discoveryMock.Object, new DriveValidationService(NullLogger<DriveValidationService>.Instance));
 
         Mock<ITransferQueueService> queueMock = new();
         System.Collections.ObjectModel.ObservableCollection<TransferQueueItem> queueCollection = [];

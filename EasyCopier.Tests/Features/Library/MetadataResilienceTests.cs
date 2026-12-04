@@ -260,6 +260,90 @@ public sealed class MetadataResilienceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DownloadGameInfo_ParsesSteamRequirementsAndGenresAndHandlesMalformedPayloads()
+    {
+        string gamesRoot = Path.Combine(_testRoot, "GamesParsing");
+        string parsedGameDir = Path.Combine(gamesRoot, "Doom Eternal");
+        string fallbackGameDir = Path.Combine(gamesRoot, "Unknown Racing Title");
+        _ = Directory.CreateDirectory(parsedGameDir);
+        _ = Directory.CreateDirectory(fallbackGameDir);
+
+        AppSettings steamOnly = new()
+        {
+            UseSteamMetadataSource = true,
+            UseCheapSharkMetadataSource = false,
+            UseGogMetadataSource = false,
+            UsePcGamingWikiMetadataSource = false,
+            UseWikipediaMetadataSource = false,
+            UseOpenCriticMetadataSource = false,
+            UseLutrisMetadataSource = false,
+            UseGameSystemRequirementsMetadataSource = false
+        };
+
+        using GameInfoDownloadService service = CreateService((req, _) =>
+        {
+            string url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("storesearch/?term=Doom", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"items":[{"id":782330,"name":"DOOM Eternal","tiny_image":"https://cdn.example.com/doom.jpg"}]}""")
+                });
+            }
+
+            if (url.Contains("appdetails?appids=782330", StringComparison.OrdinalIgnoreCase))
+            {
+                string payload = """
+                    {
+                      "782330": {
+                        "success": true,
+                        "data": {
+                          "genres": [
+                            {"description": "Action"},
+                            {"description": "FPS"}
+                          ],
+                          "pc_requirements": {
+                            "minimum": "<ul>\n<li><strong>Processor:</strong> Intel Core i5 @ 3.3 GHz</li>\n<li><strong>Graphics:</strong> GTX 1050Ti</li>\n<li><strong>Memory:</strong> 8 GB RAM</li>\n<li><strong>Storage:</strong> 80 GB available space</li>\n</ul>",
+                            "recommended": "<ul>\n<li><strong>Processor:</strong> Intel Core i7-6700K</li>\n<li><strong>Graphics:</strong> RTX 2060</li>\n<li><strong>Memory:</strong> 16 GB RAM</li>\n<li><strong>Storage:</strong> 80 GB SSD</li>\n</ul>"
+                          }
+                        }
+                      }
+                    }
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) });
+            }
+
+            if (url.Contains("doom.jpg", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(CreateValidJpeg()) });
+            }
+
+            if (url.Contains("storesearch/?term=Unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{ invalid json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }, steamOnly);
+
+        await service.DownloadGameInfoAsync([gamesRoot], overwriteExistingCovers: false, cancellationToken: CancellationToken.None);
+
+        string parsedReqs = await File.ReadAllTextAsync(GameMetadataStorage.GetRequirementsPath(parsedGameDir, MetadataRoot));
+        string parsedCats = await File.ReadAllTextAsync(GameMetadataStorage.GetCategoriesPath(parsedGameDir, MetadataRoot));
+        string fallbackCats = await File.ReadAllTextAsync(GameMetadataStorage.GetCategoriesPath(fallbackGameDir, MetadataRoot));
+
+        Assert.Contains("MINIMUM REQUIREMENTS:", parsedReqs, StringComparison.Ordinal);
+        Assert.Contains("RECOMMENDED REQUIREMENTS:", parsedReqs, StringComparison.Ordinal);
+        Assert.Contains("GTX 1050Ti", parsedReqs, StringComparison.Ordinal);
+        Assert.Contains("RTX 2060", parsedReqs, StringComparison.Ordinal);
+        Assert.Contains("Shooter", parsedCats, StringComparison.Ordinal);
+        Assert.Contains("Racing", fallbackCats, StringComparison.Ordinal);
+    }
+
     private sealed class AsyncStubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

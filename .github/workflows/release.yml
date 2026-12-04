@@ -29,12 +29,48 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${TAG#v}"
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          BASE="${VERSION%%-*}"
+          IFS='.' read -r MAJ MIN PAT REV <<< "$BASE"
+          ASSEMBLY_VERSION="${MAJ:-2}.${MIN:-0}.${PAT:-0}.${REV:-0}"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ASSEMBLY_VERSION=$ASSEMBLY_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build solution and run tests
+        shell: bash
+        run: |
+          dotnet build "Easy-Copier-v2.slnx" --configuration Release -p:Platform=x64 -p:Version="${{ steps.get_version.outputs.VERSION }}" -p:AssemblyVersion="${{ steps.get_version.outputs.ASSEMBLY_VERSION }}" -p:FileVersion="${{ steps.get_version.outputs.ASSEMBLY_VERSION }}"
+          dotnet test "EasyCopier.Tests/EasyCopier.Tests.csproj" --configuration Release -p:Platform=x64 --no-build --verbosity normal
 
       - name: Publish App
         shell: bash
         run: |
-          dotnet publish "Easy-Copier-v2/Easy-Copier-v2.csproj" -c Release -r win-x64 -p:Platform=x64 -p:Version=${{ steps.get_version.outputs.VERSION }} -p:AssemblyVersion=${{ steps.get_version.outputs.VERSION }} -p:FileVersion=${{ steps.get_version.outputs.VERSION }} -o publish_output
+          dotnet publish "Easy-Copier-v2/Easy-Copier-v2.csproj" -c Release -r win-x64 -p:Platform=x64 -p:PublishReadyToRun=true -p:Version="${{ steps.get_version.outputs.VERSION }}" -p:AssemblyVersion="${{ steps.get_version.outputs.ASSEMBLY_VERSION }}" -p:FileVersion="${{ steps.get_version.outputs.ASSEMBLY_VERSION }}" -o publish_output
+
+      - name: Prepare Code Signing Certificate
+        id: sign_prep
+        if: env.HAS_SIGN_CERT == 'true'
+        env:
+          HAS_SIGN_CERT: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 != '' }}
+          CERT_BASE64: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:CERT_BASE64))
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "PFX_PATH=$pfxPath"
+
+      - name: Sign Published Executable
+        if: steps.sign_prep.outputs.PFX_PATH != ''
+        env:
+          PFX_PATH: ${{ steps.sign_prep.outputs.PFX_PATH }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+          TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGN_TIMESTAMP_URL }}
+        shell: pwsh
+        run: |
+          $ts = if ([string]::IsNullOrWhiteSpace($env:TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:TIMESTAMP_URL }
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found on runner." }
+          & $signtool sign /fd SHA256 /f $env:PFX_PATH /p $env:PFX_PASSWORD /tr $ts /td SHA256 "publish_output\Easy-Copier-v2.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Velopack
         shell: bash
@@ -45,6 +81,26 @@ jobs:
         run: |
           vpk pack -c win -u EasyCopier -v ${{ steps.get_version.outputs.VERSION }} -p publish_output -e "Easy-Copier-v2.exe" -i "Easy-Copier-v2/Assets/AppIcon.ico"
           mv Releases/*-Setup.exe Releases/EasyCopier-${{ steps.get_version.outputs.VERSION }}-Setup.exe
+
+      - name: Sign Setup Installer
+        if: steps.sign_prep.outputs.PFX_PATH != ''
+        env:
+          PFX_PATH: ${{ steps.sign_prep.outputs.PFX_PATH }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+          TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGN_TIMESTAMP_URL }}
+        shell: pwsh
+        run: |
+          $ts = if ([string]::IsNullOrWhiteSpace($env:TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:TIMESTAMP_URL }
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /fd SHA256 /f $env:PFX_PATH /p $env:PFX_PASSWORD /tr $ts /td SHA256 "Releases\EasyCopier-${{ steps.get_version.outputs.VERSION }}-Setup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Clean Up Code Signing Certificate
+        if: always()
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
 
       - name: Create Release
         uses: softprops/action-gh-release@v3

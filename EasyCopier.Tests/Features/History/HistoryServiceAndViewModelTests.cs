@@ -532,4 +532,58 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.True(File.Exists(pdfOut));
         Assert.Contains("vm_out.pdf", vm.StatusMessage, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task CopyHistoryService_MigratesLegacyV0SchemaThroughV3PreservingRecordsAndUtcTimestamps()
+    {
+        await using (SqliteCommand setupCmd = _anchorConnection.CreateCommand())
+        {
+            setupCmd.CommandText = """
+                CREATE TABLE CopyHistory (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    Timestamp TEXT NOT NULL,
+                    GameName TEXT NOT NULL,
+                    TargetDriveLetter TEXT NOT NULL,
+                    TargetDriveLabel TEXT NOT NULL,
+                    BytesTransferred INTEGER NOT NULL,
+                    IsSuccess INTEGER NOT NULL
+                );
+                INSERT INTO CopyHistory (Timestamp, GameName, TargetDriveLetter, TargetDriveLabel, BytesTransferred, IsSuccess)
+                VALUES ('2025-11-10 14:30:00', 'LegacyV0Game', 'E:', 'USB', 4096, 1);
+                PRAGMA user_version = 0;
+                """;
+            _ = await setupCmd.ExecuteNonQueryAsync();
+        }
+
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+
+        await using (SqliteCommand verCmd = _anchorConnection.CreateCommand())
+        {
+            verCmd.CommandText = "PRAGMA user_version;";
+            long version = Convert.ToInt64(await verCmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(3, version);
+        }
+
+        await using (SqliteCommand tsCmd = _anchorConnection.CreateCommand())
+        {
+            tsCmd.CommandText = "SELECT Timestamp FROM CopyHistory WHERE GameName = 'LegacyV0Game';";
+            string? migratedTs = (await tsCmd.ExecuteScalarAsync())?.ToString();
+            Assert.NotNull(migratedTs);
+            Assert.EndsWith("Z", migratedTs, StringComparison.Ordinal);
+        }
+
+        PagedResult<CopyHistoryRecord> page = await historyService.GetPagedRecordsAsync();
+        CopyHistoryRecord row = Assert.Single(page.Items);
+        Assert.Equal("LegacyV0Game", row.GameName);
+        Assert.Equal("Completed", row.DisplayStatusText);
+
+        await historyService.AddRecordAsync(new CopyHistoryRecord(
+            0, DateTime.UtcNow, "FreshV3Game", "F:", "NVMe", 8192, true, 200,
+            SubFilesJson: "[\"bin/app.exe\"]", StatusText: "Completed"));
+
+        IReadOnlyList<string> subFiles = await historyService.GetRecordSubFilesAsync(2);
+        Assert.Equal(["bin/app.exe"], subFiles);
+    }
 }

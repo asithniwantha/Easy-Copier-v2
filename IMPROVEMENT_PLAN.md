@@ -212,23 +212,23 @@ Branch: `refactor/metadata-cache`
 
 Branch: `chore/build-and-release`
 
-- [ ] **6.1 Replace linked sources in tests**
+- [x] **6.1 Replace linked sources in tests**
   - Move headless logic to a `net11.0` class library (or reference the app project) and remove the ~80 `<Compile Include=…>` links from `EasyCopier.Tests.csproj`.
   - Done when: new production files are automatically visible to tests.
 
-- [ ] **6.2 Fill test gaps**
+- [x] **6.2 Fill test gaps**
   - Add tests for `LibraryCacheService`, `UpdateService`, `GameInfoDownloadService` parsing, `SettingsService` atomic write, history migrations.
 
-- [ ] **6.3 Package hygiene**
+- [x] **6.3 Package hygiene**
   - Replace pre-release packages where stable ones exist: `Serilog.Sinks.File 8.0.0-nblumhardt-*`, `CommunityToolkit.WinUI.* 8.3.260402-preview2`.
   - Verify and remove unused `Microsoft.Extensions.Logging.Console`/`.Debug`; evaluate replacing `System.Drawing.Common` and `NReco.VideoConverter`.
   - Update: `Serilog.Extensions.Logging` → 11.0.0, `Microsoft.NET.Test.Sdk` → 18.12.0, `Moq` → 4.21.0, `xunit.runner.visualstudio` → 4.0.1.
   - Add `Directory.Packages.props` (central package management) and `Directory.Build.props`.
 
-- [ ] **6.4 Build configuration**
+- [x] **6.4 Build configuration**
   - Confirm whether `AllowUnsafeBlocks` is needed; derive version from the git tag in CI instead of hard-coded `2.0.0`; evaluate ReadyToRun.
 
-- [ ] **6.5 Release pipeline**
+- [x] **6.5 Release pipeline**
   - Run `dotnet test` before publishing in `release.yml`; add code signing (certificate in GitHub secrets, never committed).
 
 ---
@@ -353,5 +353,5 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 | 3 | Persistence & reliability | ☑ |
 | 4 | Performance | ☑ |
 | 5 | Architecture & product | ☑ |
-| 6 | Build, tests, release | ☐ |
+| 6 | Build, tests, release | ☑ |
 | 7 | UI / UX improvements | ☐ |

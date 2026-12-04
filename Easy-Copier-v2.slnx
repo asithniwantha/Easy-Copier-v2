@@ -5,5 +5,7 @@
   <Project Path="Easy-Copier-v2/Easy-Copier-v2.csproj">
     <Platform Solution="*|x64" Project="x64" />
   </Project>
-  <Project Path="EasyCopier.Tests/EasyCopier.Tests.csproj" />
+  <Project Path="EasyCopier.Tests/EasyCopier.Tests.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+  </Project>
 </Solution>

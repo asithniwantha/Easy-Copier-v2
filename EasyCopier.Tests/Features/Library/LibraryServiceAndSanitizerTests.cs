@@ -270,5 +270,31 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
         string reqText = await sourceLibrary.GetSystemRequirementsAsync(gameFolder);
         Assert.Contains("Dual Core", reqText, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task LibraryCacheService_HandlesMissingCorruptAndSchemaVersionMismatch()
+    {
+        string missingCachePath = Path.Combine(_tempRoot, "missing_cache.json");
+        LibraryCacheService missingCache = new(NullLogger<LibraryCacheService>.Instance, missingCachePath);
+        Assert.Null(await missingCache.LoadCacheAsync());
+
+        string corruptCachePath = Path.Combine(_tempRoot, "corrupt_cache.json");
+        await File.WriteAllTextAsync(corruptCachePath, "{ not valid json");
+        LibraryCacheService corruptCache = new(NullLogger<LibraryCacheService>.Instance, corruptCachePath);
+        Assert.Null(await corruptCache.LoadCacheAsync());
+
+        string staleSchemaPath = Path.Combine(_tempRoot, "stale_schema_cache.json");
+        await File.WriteAllTextAsync(staleSchemaPath, """
+            {
+              "CacheVersion": 1,
+              "ScannedAtUtc": "2026-01-01T00:00:00Z",
+              "ConfiguredFolders": ["D:\\Games"],
+              "FolderFingerprints": [],
+              "Entries": []
+            }
+            """);
+        LibraryCacheService staleCache = new(NullLogger<LibraryCacheService>.Instance, staleSchemaPath);
+        Assert.Null(await staleCache.LoadCacheAsync());
+    }
 }
 

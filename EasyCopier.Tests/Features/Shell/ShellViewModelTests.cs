@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.Library;
 using EasyCopier.Features.Library.Scanning;
@@ -38,6 +39,7 @@ public sealed class ShellViewModelTests
         return mock.Object;
     }
 
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Test helper transfers created instances into the returned ShellViewModel.")]
     private static (
         ShellViewModel Shell,
         StrongReferenceMessenger Messenger,
