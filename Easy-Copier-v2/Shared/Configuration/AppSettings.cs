@@ -17,8 +17,8 @@ public class AppSettings
     /// <summary>Gets or sets the list of source directory paths for OS image libraries.</summary>
     public List<string> OsImageSourceFolders { get; set; } = [];
 
-    /// <summary>Gets or sets the file path to the Rufus executable for bootable USB creation.</summary>
-    public string RufusExecutablePath { get; set; } = @"%USERPROFILE%\Downloads\Programs\rufus.exe";
+    /// <summary>Gets or sets the file path to the Rufus executable for bootable USB creation (empty triggers PATH/WinGet auto-discovery).</summary>
+    public string RufusExecutablePath { get; set; } = string.Empty;
 
     /// <summary>Gets or sets comma-separated video file extension filters.</summary>
     public string VideoFileExtensions { get; set; } = ".mp4,.mkv,.avi";

@@ -24,9 +24,16 @@ public sealed class SettingsChangedMessagingTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_tempRoot))
+        try
         {
-            Directory.Delete(_tempRoot, recursive: true);
+            if (Directory.Exists(_tempRoot))
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore transient file locks during temp folder cleanup.
         }
     }
 

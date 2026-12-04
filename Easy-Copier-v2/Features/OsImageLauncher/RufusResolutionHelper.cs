@@ -36,51 +36,144 @@ public static partial class RufusResolutionHelper
     }
 
     /// <summary>
-    /// Expands environment variables in <paramref name="currentRufusPath"/>, scans the directory for
-    /// <c>rufus*.exe</c> binaries with version numbers, and returns the path with the highest version.
+    /// Resolves the highest-version <c>rufus*.exe</c> binary from <paramref name="currentRufusPath"/>,
+    /// or discovers Rufus automatically via <c>PATH</c>, WinGet Links/Packages, and standard install locations.
     /// </summary>
     public static string ResolveLatestRufusPath(string? currentRufusPath)
+        => ResolveLatestRufusPath(currentRufusPath, GetDefaultSearchDirectories());
+
+    /// <summary>
+    /// Resolves the highest-version <c>rufus*.exe</c> binary from <paramref name="currentRufusPath"/>
+    /// or the provided <paramref name="searchDirectories"/>.
+    /// </summary>
+    public static string ResolveLatestRufusPath(string? currentRufusPath, IEnumerable<string>? searchDirectories)
     {
-        if (string.IsNullOrWhiteSpace(currentRufusPath))
+        string expandedPath = string.IsNullOrWhiteSpace(currentRufusPath)
+            ? string.Empty
+            : Environment.ExpandEnvironmentVariables(currentRufusPath.Trim());
+
+        if (!string.IsNullOrEmpty(expandedPath))
         {
-            return string.Empty;
-        }
-
-        string expandedPath = Environment.ExpandEnvironmentVariables(currentRufusPath);
-        string? directory = Path.GetDirectoryName(expandedPath);
-
-        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
-        {
-            return expandedPath;
-        }
-
-        try
-        {
-            DirectoryInfo dirInfo = new(directory);
-            FileInfo[] files = dirInfo.GetFiles("rufus*.exe", SearchOption.TopDirectoryOnly);
-
-            var candidates = files
-                .Select(f => new
-                {
-                    FileInfo = f,
-                    Version = TryParseVersionFromFileName(f.Name)
-                })
-                .Where(c => c.Version is not null)
-                .OrderByDescending(c => c.Version)
-                .ThenByDescending(c => c.FileInfo.LastWriteTimeUtc)
-                .ToList();
-
-            if (candidates.Count > 0)
+            string? directory = Path.GetDirectoryName(expandedPath);
+            if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
             {
-                return candidates[0].FileInfo.FullName;
+                string? bestInDir = FindBestRufusInDirectories((string[])[directory]);
+                if (!string.IsNullOrEmpty(bestInDir))
+                {
+                    return bestInDir;
+                }
+            }
+
+            if (File.Exists(expandedPath))
+            {
+                return expandedPath;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException or RegexMatchTimeoutException)
+
+        if (searchDirectories is not null)
         {
-            // Fall back to expandedPath on directory access errors.
+            string? discovered = FindBestRufusInDirectories(searchDirectories);
+            if (!string.IsNullOrEmpty(discovered))
+            {
+                return discovered;
+            }
         }
 
         return expandedPath;
+    }
+
+    private static List<string> GetDefaultSearchDirectories()
+    {
+        List<string> dirs = [];
+
+        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (string entry in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                dirs.Add(entry);
+            }
+        }
+
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localAppData))
+        {
+            dirs.Add(Path.Combine(localAppData, "Microsoft", "WinGet", "Links"));
+            string wingetPackages = Path.Combine(localAppData, "Microsoft", "WinGet", "Packages");
+            if (Directory.Exists(wingetPackages))
+            {
+                try
+                {
+                    foreach (string pkgDir in Directory.EnumerateDirectories(wingetPackages, "Rufus.Rufus*", SearchOption.TopDirectoryOnly))
+                    {
+                        dirs.Add(pkgDir);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+                {
+                    // Ignore inaccessible WinGet package directories.
+                }
+            }
+
+            dirs.Add(Path.Combine(localAppData, "Programs", "Rufus"));
+        }
+
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (!string.IsNullOrWhiteSpace(programFiles))
+        {
+            dirs.Add(Path.Combine(programFiles, "Rufus"));
+        }
+
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(userProfile))
+        {
+            dirs.Add(Path.Combine(userProfile, "Downloads", "Programs"));
+        }
+
+        return dirs;
+    }
+
+    private static string? FindBestRufusInDirectories(IEnumerable<string> directories)
+    {
+        List<(FileInfo File, Version? Version)> candidates = [];
+        HashSet<string> visitedDirs = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string rawDir in directories)
+        {
+            if (string.IsNullOrWhiteSpace(rawDir) || !visitedDirs.Add(rawDir) || !Directory.Exists(rawDir))
+            {
+                continue;
+            }
+
+            try
+            {
+                DirectoryInfo dirInfo = new(rawDir);
+                foreach (FileInfo file in dirInfo.GetFiles("rufus*.exe", SearchOption.TopDirectoryOnly))
+                {
+                    Version? parsedVersion = TryParseVersionFromFileName(file.Name);
+                    if (parsedVersion is not null || string.Equals(file.Name, "rufus.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        candidates.Add((file, parsedVersion));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException or RegexMatchTimeoutException)
+            {
+                // Skip inaccessible directories cleanly.
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        return candidates
+            .OrderByDescending(c => c.Version is not null)
+            .ThenByDescending(c => c.Version)
+            .ThenByDescending(c => c.File.LastWriteTimeUtc)
+            .First()
+            .File.FullName;
     }
 }
 

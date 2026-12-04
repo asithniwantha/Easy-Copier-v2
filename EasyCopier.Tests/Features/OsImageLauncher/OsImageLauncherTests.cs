@@ -153,5 +153,67 @@ public sealed class OsImageLauncherTests : IDisposable
         Assert.True(vm.IsStatusVisible);
         Assert.Equal("N/A", vm.DateCreatedFormatted);
     }
+
+    [Fact]
+    public void RufusResolutionHelper_DiscoversRufusFromSearchDirectoriesWhenConfiguredPathIsEmpty()
+    {
+        string pathDir = Path.Combine(_tempRoot, "PathDir");
+        string wingetDir = Path.Combine(_tempRoot, "WinGetDir");
+        _ = Directory.CreateDirectory(pathDir);
+        _ = Directory.CreateDirectory(wingetDir);
+
+        string older = Path.Combine(pathDir, "rufus-4.4.exe");
+        string newer = Path.Combine(wingetDir, "rufus-4.9.exe");
+        File.WriteAllText(older, "old");
+        File.WriteAllText(newer, "new");
+
+        string resolved = RufusResolutionHelper.ResolveLatestRufusPath(string.Empty, [pathDir, wingetDir]);
+        Assert.Equal(newer, resolved);
+
+        string unversionedDir = Path.Combine(_tempRoot, "PlainBin");
+        _ = Directory.CreateDirectory(unversionedDir);
+        string plainRufus = Path.Combine(unversionedDir, "rufus.exe");
+        File.WriteAllText(plainRufus, "plain");
+
+        Assert.Equal(plainRufus, RufusResolutionHelper.ResolveLatestRufusPath(string.Empty, [unversionedDir]));
+        Assert.Equal(string.Empty, RufusResolutionHelper.ResolveLatestRufusPath(string.Empty, [Path.Combine(_tempRoot, "EmptyDir")]));
+    }
+
+    [Fact]
+    public async Task IsoBootstrapperService_PromptsForRufusWhenUnconfiguredAndSavesPickedExecutable()
+    {
+        string isoPath = Path.Combine(_tempRoot, "linux.iso");
+        string pickedRufus = Path.Combine(_tempRoot, "rufus-4.8.exe");
+        await File.WriteAllTextAsync(isoPath, "iso");
+        await File.WriteAllTextAsync(pickedRufus, "exe");
+
+        AppSettings settings = new() { RufusExecutablePath = string.Empty };
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(settings);
+        settingsMock.Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>())).Returns(Task.CompletedTask);
+
+        Mock<IRufusExecutableResolver> resolverMock = new();
+        resolverMock.Setup(r => r.ResolveLatestRufusPath(string.Empty)).Returns(string.Empty);
+        resolverMock.Setup(r => r.ResolveLatestRufusPath(pickedRufus)).Returns(pickedRufus);
+
+        Mock<IFilePickerService> pickerMock = new();
+        pickerMock.Setup(p => p.PickOpenFileAsync(It.IsAny<IList<string>>())).ReturnsAsync(pickedRufus);
+
+        Mock<IProcessService> processMock = new();
+
+        IsoBootstrapperService service = new(
+            settingsMock.Object,
+            new FileSystemService(),
+            processMock.Object,
+            resolverMock.Object,
+            NullLogger<IsoBootstrapperService>.Instance,
+            pickerMock.Object);
+
+        (bool success, _) = await service.LaunchWithIsoAsync(isoPath);
+
+        Assert.True(success);
+        settingsMock.Verify(s => s.SaveSettingsAsync(It.Is<AppSettings>(a => a.RufusExecutablePath == pickedRufus)), Times.Once);
+        processMock.Verify(p => p.LaunchExecutable(pickedRufus, $"-i \"{isoPath}\""), Times.Once);
+    }
 }
 

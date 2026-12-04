@@ -382,4 +382,34 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         List<CopyHistoryRecord> exportRows = await historyService.GetAllFilteredRecordsAsync();
         Assert.Contains("one.bin", Assert.Single(exportRows).SubFilesJson, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ReportService_GuardsAgainstCsvFormulaInjectionAndOmitsSubFilesByDefault()
+    {
+        ReportService reportService = new(NullLogger<ReportService>.Instance);
+        List<CopyHistoryRecord> records =
+        [
+            new(1, new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc), "=CMD|'/C calc'!A0", "E:", "+USB", 1024, true, 100,
+                SourcePath: "-bad/src", DestinationPath: "@bad/dst", ErrorLog: "=SUM(1,2)", SubFilesJson: "[\"secret.bin\"]", DurationMs: 500, StatusText: "Completed")
+        ];
+
+        string defaultCsvPath = Path.Combine(_tempRoot, "default.csv");
+        Assert.True(await reportService.ExportHistoryToCsvAsync(defaultCsvPath, records));
+        string defaultCsv = await File.ReadAllTextAsync(defaultCsvPath);
+
+        Assert.DoesNotContain("SubFilesJson", defaultCsv, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret.bin", defaultCsv, StringComparison.Ordinal);
+        Assert.Contains("'=CMD|'/C calc'!A0", defaultCsv, StringComparison.Ordinal);
+        Assert.Contains("'+USB", defaultCsv, StringComparison.Ordinal);
+        Assert.Contains("'-bad/src", defaultCsv, StringComparison.Ordinal);
+        Assert.Contains("'@bad/dst", defaultCsv, StringComparison.Ordinal);
+        Assert.Contains("\"'=SUM(1,2)\"", defaultCsv, StringComparison.Ordinal);
+
+        string fullCsvPath = Path.Combine(_tempRoot, "with_subfiles.csv");
+        Assert.True(await reportService.ExportHistoryToCsvAsync(fullCsvPath, records, includeSubFiles: true));
+        string fullCsv = await File.ReadAllTextAsync(fullCsvPath);
+
+        Assert.Contains("SubFilesJson", fullCsv, StringComparison.Ordinal);
+        Assert.Contains("secret.bin", fullCsv, StringComparison.Ordinal);
+    }
 }

@@ -142,7 +142,7 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     public bool HasNoOsImageSourceFolders => OsImageSourceFolders.Count == 0;
 
     [ObservableProperty]
-    public partial string RufusExecutablePath { get; set; } = @"%USERPROFILE%\Downloads\Programs\rufus.exe";
+    public partial string RufusExecutablePath { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string VideoFileExtensions { get; set; } = ".mp4,.mkv,.avi";

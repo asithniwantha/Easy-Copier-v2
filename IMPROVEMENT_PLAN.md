@@ -192,14 +192,14 @@ Branch: `refactor/metadata-cache`
 - [x] **5.2 Metadata fetching resilience**
   - Per-host throttling, limited parallelism, negative-result cache with TTL, settings toggle for sources.
 
-- [ ] **5.3 Persist the transfer queue**
+- [x] **5.3 Persist the transfer queue**
   - Save pending items to SQLite; offer "Resume previous queue" on startup.
 
 - [x] **5.4 Accessibility pass**
   - Add `AutomationProperties.Name` to icon-only buttons and key controls; verify keyboard navigation.
   - Replace brush lookups in `LibraryCardControl` pointer handlers with `VisualStateManager`/`ThemeResource`.
 
-- [ ] **5.5 Small fixes**
+- [x] **5.5 Small fixes**
   - Resolve Rufus via PATH/winget/prompt instead of `%USERPROFILE%\Downloads\Programs\rufus.exe`.
   - CSV export: guard against formula injection (prefix `'` for cells starting with `= + - @`); consider omitting `SubFilesJson` by default.
 
@@ -352,6 +352,6 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 | 2 | User-protection guards | ☑ |
 | 3 | Persistence & reliability | ☑ |
 | 4 | Performance | ☑ |
-| 5 | Architecture & product | ☐ |
+| 5 | Architecture & product | ☑ |
 | 6 | Build, tests, release | ☐ |
 | 7 | UI / UX improvements | ☐ |

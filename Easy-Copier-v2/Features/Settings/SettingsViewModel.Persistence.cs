@@ -65,7 +65,7 @@ public sealed partial class SettingsViewModel
         UseOpenCriticMetadataSource = settings.UseOpenCriticMetadataSource;
         UseLutrisMetadataSource = settings.UseLutrisMetadataSource;
         UseGameSystemRequirementsMetadataSource = settings.UseGameSystemRequirementsMetadataSource;
-        RufusExecutablePath = settings.RufusExecutablePath ?? @"%USERPROFILE%\Downloads\Programs\rufus.exe";
+        RufusExecutablePath = settings.RufusExecutablePath ?? string.Empty;
         VideoFileExtensions = settings.VideoFileExtensions ?? ".mp4,.mkv,.avi";
         AppFileExtensions = settings.AppFileExtensions ?? ".exe,.msi,.rar,.zip";
         PriceTier1 = settings.PriceTier1.ToString(CultureInfo.InvariantCulture);

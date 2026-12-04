@@ -10,6 +10,9 @@ public interface IReportService
     /// <summary>
     /// Asynchronously exports copy history records to a CSV file at the specified file path.
     /// </summary>
-    Task<bool> ExportHistoryToCsvAsync(string filePath, IEnumerable<CopyHistoryRecord> records);
+    Task<bool> ExportHistoryToCsvAsync(
+        string filePath,
+        IEnumerable<CopyHistoryRecord> records,
+        bool includeSubFiles = false);
 }
 
