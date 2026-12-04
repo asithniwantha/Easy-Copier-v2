@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using EasyCopier.Features.Library.Scanning;
+using EasyCopier.Shared.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Metadata;
@@ -57,12 +58,12 @@ public sealed partial class GameInfoDownloadService
 
     // Each source takes the text to search with (searchQuery) and the full title the results are scored against (gameName).
     // Scoring against the full title keeps shortened fallback queries from accepting sequels, spin-offs or the first release of a series.
-    private async Task<bool> TryFetchCheapSharkCoverAsync(string searchQuery, string gameName, string coverPath, CancellationToken cancellationToken)
+    private async Task<bool> TryFetchCheapSharkCoverAsync(string searchQuery, string gameName, string coverPath, AppSettings settings, CancellationToken cancellationToken)
     {
         Uri url = new($"https://www.cheapshark.com/api/1.0/games?title={Uri.EscapeDataString(searchQuery)}&limit=8");
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return false;
@@ -99,7 +100,7 @@ public sealed partial class GameInfoDownloadService
             {
                 JsonElement match = bestElement.Value;
 
-                if (match.TryGetProperty("steamAppID", out JsonElement steamProp))
+                if (settings.UseSteamMetadataSource && match.TryGetProperty("steamAppID", out JsonElement steamProp))
                 {
                     string? steamAppId = steamProp.GetString();
                     if (!string.IsNullOrEmpty(steamAppId) && steamAppId != "0" && int.TryParse(steamAppId, out _)
@@ -134,7 +135,7 @@ public sealed partial class GameInfoDownloadService
         Uri url = new($"https://catalog.gog.com/v1/catalog?query=like:{Uri.EscapeDataString(searchQuery)}&limit=5");
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -213,7 +214,7 @@ public sealed partial class GameInfoDownloadService
         Uri url = new($"https://gamesystemrequirements.com/games.php?req={Uri.EscapeDataString(searchQuery)}");
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -263,7 +264,7 @@ public sealed partial class GameInfoDownloadService
 
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -324,7 +325,7 @@ public sealed partial class GameInfoDownloadService
             }
 
             Uri summaryUrl = new($"https://en.wikipedia.org/api/rest_v1/page/summary/{Uri.EscapeDataString(searchQuery)}");
-            HttpResponseMessage sumResponse = await _httpClient.GetAsync(summaryUrl, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage sumResponse = await SendThrottledGetAsync(summaryUrl, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (sumResponse.IsSuccessStatusCode)
             {
                 string sumContent = await sumResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -375,7 +376,7 @@ public sealed partial class GameInfoDownloadService
         Uri url = new($"https://www.pcgamingwiki.com/w/api.php?action=query&generator=search&gsrsearch={Uri.EscapeDataString(searchQuery)}&gsrlimit=5&prop=pageimages&pithumbsize=800&format=json");
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -431,7 +432,7 @@ public sealed partial class GameInfoDownloadService
         Uri url = new($"https://api.opencritic.com/api/game/search?criteria={Uri.EscapeDataString(searchQuery)}");
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -462,7 +463,7 @@ public sealed partial class GameInfoDownloadService
                     if (bestGameId.HasValue)
                     {
                         Uri gameUrl = new($"https://api.opencritic.com/api/game/{bestGameId.Value}");
-                        HttpResponseMessage gameResponse = await _httpClient.GetAsync(gameUrl, cancellationToken).ConfigureAwait(false);
+                        using HttpResponseMessage gameResponse = await SendThrottledGetAsync(gameUrl, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
                         if (gameResponse.IsSuccessStatusCode)
                         {
                             string gameContent = await gameResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -509,7 +510,7 @@ public sealed partial class GameInfoDownloadService
         Uri apiUrl = new($"https://lutris.net/api/games?search={Uri.EscapeDataString(searchQuery)}");
         try
         {
-            HttpResponseMessage apiResponse = await _httpClient.GetAsync(apiUrl, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage apiResponse = await SendThrottledGetAsync(apiUrl, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (apiResponse.IsSuccessStatusCode)
             {
                 string apiContent = await apiResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);

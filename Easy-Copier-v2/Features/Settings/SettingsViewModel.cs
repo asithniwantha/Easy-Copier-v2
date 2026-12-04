@@ -99,6 +99,30 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     public partial bool OverwriteExistingCovers { get; set; } = false;
 
     [ObservableProperty]
+    public partial bool UseSteamMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UseCheapSharkMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UseGogMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UsePcGamingWikiMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UseWikipediaMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UseOpenCriticMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UseLutrisMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool UseGameSystemRequirementsMetadataSource { get; set; } = true;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanDownloadCovers))]
     public partial bool IsDownloadingCovers { get; set; } = false;
 

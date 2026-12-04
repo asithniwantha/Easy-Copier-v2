@@ -68,6 +68,30 @@ public class AppSettings
     /// <summary>Gets or sets the maximum concurrent folder scan workers (<c>0</c> selects automatic CPU-scaled parallelism).</summary>
     public int ScanParallelism { get; set; }
 
+    /// <summary>Gets or sets whether Steam is enabled for game metadata and cover downloads.</summary>
+    public bool UseSteamMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether CheapShark is enabled for game metadata and cover downloads.</summary>
+    public bool UseCheapSharkMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether GOG is enabled for cover downloads.</summary>
+    public bool UseGogMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether PCGamingWiki is enabled for cover downloads.</summary>
+    public bool UsePcGamingWikiMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether Wikipedia is enabled for cover downloads.</summary>
+    public bool UseWikipediaMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether OpenCritic is enabled for cover downloads.</summary>
+    public bool UseOpenCriticMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether Lutris is enabled for cover downloads.</summary>
+    public bool UseLutrisMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether GameSystemRequirements is enabled for cover downloads.</summary>
+    public bool UseGameSystemRequirementsMetadataSource { get; set; } = true;
+
     /// <summary>
     /// Creates a deep copy of this <see cref="AppSettings"/> instance so callers cannot mutate shared cached state.
     /// </summary>
@@ -93,7 +117,15 @@ public class AppSettings
         PriceTier4 = PriceTier4,
         VerificationMode = VerificationMode,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
-        ScanParallelism = ScanParallelism
+        ScanParallelism = ScanParallelism,
+        UseSteamMetadataSource = UseSteamMetadataSource,
+        UseCheapSharkMetadataSource = UseCheapSharkMetadataSource,
+        UseGogMetadataSource = UseGogMetadataSource,
+        UsePcGamingWikiMetadataSource = UsePcGamingWikiMetadataSource,
+        UseWikipediaMetadataSource = UseWikipediaMetadataSource,
+        UseOpenCriticMetadataSource = UseOpenCriticMetadataSource,
+        UseLutrisMetadataSource = UseLutrisMetadataSource,
+        UseGameSystemRequirementsMetadataSource = UseGameSystemRequirementsMetadataSource
     };
 }
 

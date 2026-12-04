@@ -189,7 +189,7 @@ Branch: `refactor/metadata-cache`
   - Store `cover.jpg`, `system_requirements.txt`, `categories.txt` under `%AppData%\EasyCopier\metadata\<hash>`.
   - One-time migration/reader fallback for existing files; stop copying them to drives.
 
-- [ ] **5.2 Metadata fetching resilience**
+- [x] **5.2 Metadata fetching resilience**
   - Per-host throttling, limited parallelism, negative-result cache with TTL, settings toggle for sources.
 
 - [ ] **5.3 Persist the transfer queue**

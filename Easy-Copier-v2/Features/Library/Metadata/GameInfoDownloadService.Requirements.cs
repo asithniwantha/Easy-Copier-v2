@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using EasyCopier.Features.Library.Scanning;
+using EasyCopier.Shared.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Metadata;
@@ -12,16 +13,19 @@ namespace EasyCopier.Features.Library.Metadata;
 /// </summary>
 public sealed partial class GameInfoDownloadService
 {
-    private async Task<Dictionary<string, Dictionary<string, string>>?> FetchSteamRequirementsAsync(string gameName, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, Dictionary<string, string>>?> FetchSteamRequirementsAsync(
+        string gameName,
+        AppSettings settings,
+        CancellationToken cancellationToken)
     {
-        string? appId = await FetchSteamAppIdAsync(gameName, cancellationToken).ConfigureAwait(false);
+        string? appId = await FetchSteamAppIdAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
         if (appId == null)
         {
             return null;
         }
 
         Uri url = new($"https://store.steampowered.com/api/appdetails?appids={appId}");
-        HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             return null;
@@ -161,7 +165,11 @@ public sealed partial class GameInfoDownloadService
     /// Finds the Steam app id for a title. Candidates derived from <paramref name="gameName"/> are used only for searching;
     /// results are scored against <paramref name="scoreTitle"/> (defaults to the cleaned <paramref name="gameName"/>).
     /// </summary>
-    private async Task<string?> FetchSteamAppIdAsync(string gameName, CancellationToken cancellationToken, string? scoreTitle = null)
+    private async Task<string?> FetchSteamAppIdAsync(
+        string gameName,
+        AppSettings settings,
+        CancellationToken cancellationToken,
+        string? scoreTitle = null)
     {
         if (string.IsNullOrWhiteSpace(gameName))
         {
@@ -185,32 +193,35 @@ public sealed partial class GameInfoDownloadService
                 break;
             }
 
-            try
+            if (settings.UseSteamMetadataSource)
             {
-                Uri searchAppsUrl = new($"https://steamcommunity.com/actions/SearchApps/{Uri.EscapeDataString(candidate)}");
-                HttpResponseMessage response = await _httpClient.GetAsync(searchAppsUrl, cancellationToken).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
+                try
                 {
-                    string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    using JsonDocument doc = JsonDocument.Parse(content);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    Uri searchAppsUrl = new($"https://steamcommunity.com/actions/SearchApps/{Uri.EscapeDataString(candidate)}");
+                    using HttpResponseMessage response = await SendThrottledGetAsync(searchAppsUrl, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+                    if (response.IsSuccessStatusCode)
                     {
-                        foreach (JsonElement item in doc.RootElement.EnumerateArray())
+                        string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        using JsonDocument doc = JsonDocument.Parse(content);
+                        if (doc.RootElement.ValueKind == JsonValueKind.Array)
                         {
-                            if (item.TryGetProperty("name", out JsonElement nameProp) && item.TryGetProperty("appid", out JsonElement appidProp))
+                            foreach (JsonElement item in doc.RootElement.EnumerateArray())
                             {
-                                string? appName = nameProp.GetString();
-                                string? appId = appidProp.GetString();
-                                if (!string.IsNullOrEmpty(appName) && !string.IsNullOrEmpty(appId))
+                                if (item.TryGetProperty("name", out JsonElement nameProp) && item.TryGetProperty("appid", out JsonElement appidProp))
                                 {
-                                    double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, appName);
-                                    if (score > bestScore && score >= 0.55)
+                                    string? appName = nameProp.GetString();
+                                    string? appId = appidProp.GetString();
+                                    if (!string.IsNullOrEmpty(appName) && !string.IsNullOrEmpty(appId))
                                     {
-                                        bestScore = score;
-                                        bestAppId = appId;
-                                        if (score >= 0.95)
+                                        double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, appName);
+                                        if (score > bestScore && score >= 0.55)
                                         {
-                                            return bestAppId;
+                                            bestScore = score;
+                                            bestAppId = appId;
+                                            if (score >= 0.95)
+                                            {
+                                                return bestAppId;
+                                            }
                                         }
                                     }
                                 }
@@ -218,44 +229,44 @@ public sealed partial class GameInfoDownloadService
                         }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
-                || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-            {
-                _logger.LogDebug(ex, "Steam Community SearchApps failed for candidate: {Candidate}", candidate);
-            }
-
-            if (bestScore >= 0.85 && bestAppId != null)
-            {
-                return bestAppId;
-            }
-
-            try
-            {
-                Uri storeSearchUrl = new($"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(candidate)}&l=english&cc=US");
-                HttpResponseMessage storeResp = await _httpClient.GetAsync(storeSearchUrl, cancellationToken).ConfigureAwait(false);
-                if (storeResp.IsSuccessStatusCode)
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
+                    || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
                 {
-                    string storeContent = await storeResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    using JsonDocument storeDoc = JsonDocument.Parse(storeContent);
-                    if (storeDoc.RootElement.TryGetProperty("items", out JsonElement items) && items.GetArrayLength() > 0)
+                    _logger.LogDebug(ex, "Steam Community SearchApps failed for candidate: {Candidate}", candidate);
+                }
+
+                if (bestScore >= 0.85 && bestAppId != null)
+                {
+                    return bestAppId;
+                }
+
+                try
+                {
+                    Uri storeSearchUrl = new($"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(candidate)}&l=english&cc=US");
+                    using HttpResponseMessage storeResp = await SendThrottledGetAsync(storeSearchUrl, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+                    if (storeResp.IsSuccessStatusCode)
                     {
-                        foreach (JsonElement item in items.EnumerateArray())
+                        string storeContent = await storeResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        using JsonDocument storeDoc = JsonDocument.Parse(storeContent);
+                        if (storeDoc.RootElement.TryGetProperty("items", out JsonElement items) && items.GetArrayLength() > 0)
                         {
-                            if (item.TryGetProperty("name", out JsonElement nameProp) && item.TryGetProperty("id", out JsonElement idProp))
+                            foreach (JsonElement item in items.EnumerateArray())
                             {
-                                string? appName = nameProp.GetString();
-                                int appId = idProp.GetInt32();
-                                if (!string.IsNullOrEmpty(appName) && appId > 0)
+                                if (item.TryGetProperty("name", out JsonElement nameProp) && item.TryGetProperty("id", out JsonElement idProp))
                                 {
-                                    double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, appName);
-                                    if (score > bestScore && score >= 0.55)
+                                    string? appName = nameProp.GetString();
+                                    int appId = idProp.GetInt32();
+                                    if (!string.IsNullOrEmpty(appName) && appId > 0)
                                     {
-                                        bestScore = score;
-                                        bestAppId = appId.ToString(CultureInfo.InvariantCulture);
-                                        if (score >= 0.95)
+                                        double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, appName);
+                                        if (score > bestScore && score >= 0.55)
                                         {
-                                            return bestAppId;
+                                            bestScore = score;
+                                            bestAppId = appId.ToString(CultureInfo.InvariantCulture);
+                                            if (score >= 0.95)
+                                            {
+                                                return bestAppId;
+                                            }
                                         }
                                     }
                                 }
@@ -263,44 +274,47 @@ public sealed partial class GameInfoDownloadService
                         }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
-                || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-            {
-                _logger.LogDebug(ex, "Steam Store search failed for candidate: {Candidate}", candidate);
-            }
-
-            if (bestScore >= 0.80 && bestAppId != null)
-            {
-                return bestAppId;
-            }
-
-            try
-            {
-                Uri cheapSharkUrl = new($"https://www.cheapshark.com/api/1.0/games?title={Uri.EscapeDataString(candidate)}&limit=5");
-                HttpResponseMessage csResp = await _httpClient.GetAsync(cheapSharkUrl, cancellationToken).ConfigureAwait(false);
-                if (csResp.IsSuccessStatusCode)
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
+                    || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
                 {
-                    string csContent = await csResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    using JsonDocument csDoc = JsonDocument.Parse(csContent);
-                    if (csDoc.RootElement.ValueKind == JsonValueKind.Array)
+                    _logger.LogDebug(ex, "Steam Store search failed for candidate: {Candidate}", candidate);
+                }
+
+                if (bestScore >= 0.80 && bestAppId != null)
+                {
+                    return bestAppId;
+                }
+            }
+
+            if (settings.UseCheapSharkMetadataSource)
+            {
+                try
+                {
+                    Uri cheapSharkUrl = new($"https://www.cheapshark.com/api/1.0/games?title={Uri.EscapeDataString(candidate)}&limit=5");
+                    using HttpResponseMessage csResp = await SendThrottledGetAsync(cheapSharkUrl, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+                    if (csResp.IsSuccessStatusCode)
                     {
-                        foreach (JsonElement item in csDoc.RootElement.EnumerateArray())
+                        string csContent = await csResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        using JsonDocument csDoc = JsonDocument.Parse(csContent);
+                        if (csDoc.RootElement.ValueKind == JsonValueKind.Array)
                         {
-                            if (item.TryGetProperty("external", out JsonElement extProp) && item.TryGetProperty("steamAppID", out JsonElement steamProp))
+                            foreach (JsonElement item in csDoc.RootElement.EnumerateArray())
                             {
-                                string? extName = extProp.GetString();
-                                string? steamId = steamProp.GetString();
-                                if (!string.IsNullOrEmpty(extName) && !string.IsNullOrEmpty(steamId) && steamId != "0")
+                                if (item.TryGetProperty("external", out JsonElement extProp) && item.TryGetProperty("steamAppID", out JsonElement steamProp))
                                 {
-                                    double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, extName);
-                                    if (score > bestScore && score >= 0.60)
+                                    string? extName = extProp.GetString();
+                                    string? steamId = steamProp.GetString();
+                                    if (!string.IsNullOrEmpty(extName) && !string.IsNullOrEmpty(steamId) && steamId != "0")
                                     {
-                                        bestScore = score;
-                                        bestAppId = steamId;
-                                        if (score >= 0.95)
+                                        double score = GameTitleSanitizer.ComputeMatchScore(targetTitle, extName);
+                                        if (score > bestScore && score >= 0.60)
                                         {
-                                            return bestAppId;
+                                            bestScore = score;
+                                            bestAppId = steamId;
+                                            if (score >= 0.95)
+                                            {
+                                                return bestAppId;
+                                            }
                                         }
                                     }
                                 }
@@ -308,11 +322,11 @@ public sealed partial class GameInfoDownloadService
                         }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
-                || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-            {
-                _logger.LogDebug(ex, "CheapShark AppId lookup failed for candidate: {Candidate}", candidate);
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
+                    || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    _logger.LogDebug(ex, "CheapShark AppId lookup failed for candidate: {Candidate}", candidate);
+                }
             }
 
             if (bestAppId != null && bestScore >= 0.65)

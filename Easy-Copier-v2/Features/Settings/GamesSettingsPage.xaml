@@ -112,6 +112,41 @@
                     </Button>
                 </StackPanel>
             </controls:SettingsCard>
+
+            <!-- Metadata Sources Expander -->
+            <controls:SettingsExpander Header="Metadata Sources"
+                                       Description="Enable or disable individual online providers for covers, requirements, and categories"
+                                       IsExpanded="False">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE774;"/>
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard Header="Steam" Description="Steam Store &amp; Community (covers, requirements, categories)">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseSteamMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable Steam metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="CheapShark" Description="CheapShark catalog lookup and cover fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseCheapSharkMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable CheapShark metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="GOG" Description="GOG catalog vertical and horizontal cover art">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseGogMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable GOG metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="PCGamingWiki" Description="PCGamingWiki cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UsePcGamingWikiMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable PCGamingWiki metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Wikipedia" Description="Wikipedia game page cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseWikipediaMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable Wikipedia metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="OpenCritic" Description="OpenCritic box art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseOpenCriticMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable OpenCritic metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Lutris" Description="Lutris database cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseLutrisMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable Lutris metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="GameSystemRequirements" Description="GameSystemRequirements cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseGameSystemRequirementsMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable GameSystemRequirements metadata source"/>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
         </StackPanel>
     </ScrollViewer>
 </Page>
