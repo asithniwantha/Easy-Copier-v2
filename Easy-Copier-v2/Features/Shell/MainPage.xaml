@@ -77,7 +77,7 @@
                             <Button Content="Download"
                                     Style="{StaticResource AccentButtonStyle}"
                                     Command="{x:Bind ViewModel.DownloadUpdateCommand}"
-                                    IsEnabled="{x:Bind ViewModel.IsUpdateDownloading, Mode=OneWay, Converter={StaticResource BoolNegationConverter}}" />
+                                    IsEnabled="{x:Bind ViewModel.CanStartUpdateDownload, Mode=OneWay}" />
                             <Button Content="Later"
                                     Command="{x:Bind ViewModel.DismissUpdateNotificationCommand}" />
                             <HyperlinkButton Content="Release notes"

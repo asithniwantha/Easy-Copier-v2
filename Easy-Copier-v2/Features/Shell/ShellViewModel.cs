@@ -108,6 +108,7 @@ public sealed partial class ShellViewModel
     public partial bool IsUpdateNotificationDismissed { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStartUpdateDownload))]
     public partial bool IsUpdateDownloading { get; set; }
 
     [ObservableProperty]
@@ -131,6 +132,9 @@ public sealed partial class ShellViewModel
 
     /// <summary>Gets a value indicating whether the update-available notification bar should be shown.</summary>
     public bool ShowUpdateAvailableNotification => IsUpdateAvailable && !IsUpdateReadyToInstall && !IsUpdateNotificationDismissed;
+
+    /// <summary>Gets a value indicating whether a manual update download can be started.</summary>
+    public bool CanStartUpdateDownload => !IsUpdateDownloading;
 
     /// <summary>Gets a value indicating whether the update-ready notification bar should be shown.</summary>
     public bool ShowUpdateReadyNotification => IsUpdateReadyToInstall && !IsUpdateNotificationDismissed;
