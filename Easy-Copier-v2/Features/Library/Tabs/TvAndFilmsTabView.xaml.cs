@@ -47,6 +47,9 @@ public sealed partial class TvAndFilmsTabView : UserControl, ILibraryTabView
     /// <inheritdoc />
     public void ClearSelection() => TvAndFilmsGridView.ClearMultiSelection();
 
+    /// <inheritdoc />
+    public void FocusSearchBox() => _ = SearchBox.Focus(FocusState.Programmatic);
+
     private static void OnViewModelPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is TvAndFilmsTabView view)

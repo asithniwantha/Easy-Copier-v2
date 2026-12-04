@@ -55,6 +55,9 @@ public sealed partial class OsImagesTabView : UserControl, ILibraryTabView
     /// <inheritdoc />
     public void ClearSelection() => OsImagesGridView.ClearSingleSelection();
 
+    /// <inheritdoc />
+    public void FocusSearchBox() => _ = SearchBox.Focus(FocusState.Programmatic);
+
     private static void OnViewModelPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is OsImagesTabView view)

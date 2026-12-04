@@ -47,6 +47,9 @@ public sealed partial class AppsTabView : UserControl, ILibraryTabView
     /// <inheritdoc />
     public void ClearSelection() => AppsGridView.ClearMultiSelection();
 
+    /// <inheritdoc />
+    public void FocusSearchBox() => _ = SearchBox.Focus(FocusState.Programmatic);
+
     private static void OnViewModelPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is AppsTabView view)

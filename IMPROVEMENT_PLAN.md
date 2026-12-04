@@ -241,29 +241,29 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 
 ### 7A — Accessibility & input (do first, highest value)
 
-- [ ] **7.1 Keyboard-accessible card actions**
+- [x] **7.1 Keyboard-accessible card actions**
   - Files: `Features/Shell/Contracts/LibraryCardControl.xaml(.cs)`, `FlyoutHelper`
   - Problem: the "open folder" button is `Opacity="0"` until the pointer hovers, and card details open only on `RightTapped`; the hover video preview is mouse-only. Keyboard, touch and pen users cannot reach these.
   - Change: show the button on pointer-over **and** keyboard focus (`GotFocus`/`FocusState`) or keep it permanently visible at low emphasis; attach a `ContextFlyout`/`MenuFlyout` ("Details", "Open folder") so right-click, long-press and the Menu/Shift+F10 key all work; add a visible "Details" entry point (info icon).
   - Manual check: Tab through cards, open details with the keyboard only, long-press on a touch device or simulator.
 
-- [ ] **7.2 Accessible names and automation**
+- [x] **7.2 Accessible names and automation**
   - Add `AutomationProperties.Name` (or `x:Uid`-based names) to every icon-only button (drive open/format/refresh, queue retry/cancel, clear custom destination, history paging, SmartAdder buttons, card buttons) and `AutomationProperties.LiveSetting` to queue status text and the global `InfoBar`s.
   - Give `LibraryCardControl` a composed automation name ("Name, size, price") for screen readers.
   - Manual check: Narrator reads every control meaningfully.
 
-- [ ] **7.3 Touch-friendly hit targets**
+- [x] **7.3 Touch-friendly hit targets**
   - Queue retry/cancel (`Padding="4"` with 11 px glyph, about 19 px), "clear custom destination" (10 px glyph) and card buttons are far below the 32–40 px minimum. Use `MinWidth/MinHeight="32"` with a larger glyph (14–16 px).
 
-- [ ] **7.4 Keyboard shortcuts**
+- [x] **7.4 Keyboard shortcuts**
   - Only `HistoryPage` defines accelerators (Esc). Add on `MainPage`: `Ctrl+F` focus search, `Ctrl+R`/`F5` scan, `Ctrl+Enter` add to queue, `Ctrl+Shift+A` deselect all, `Ctrl+H` history, `Ctrl+,` settings, `Ctrl+1..4` switch tabs. Show them in tooltips.
 
-- [ ] **7.5 Theme and High Contrast correctness**
+- [x] **7.5 Theme and High Contrast correctness**
   - `App.xaml` hard-codes `AppAccentBrush #0078D4`, success/warning/error brushes and defines only Dark and Light dictionaries (no `HighContrast`). Map to system resources (`AccentFillColorDefaultBrush`, `SystemFillColor*Brush`) and add a `HighContrast` dictionary using `SystemColor*Color`.
   - `NegativeToBackgroundConverter` picks colors via `Application.Current.RequestedTheme`; replace with theme resources so it follows `ActualTheme`.
   - `LibraryCardControl` pointer handlers look up brushes from `Application.Current.Resources` — move to `VisualStateManager` + `ThemeResource` (also fixes live theme switching).
 
-- [ ] **7.6 Readable typography and contrast**
+- [x] **7.6 Readable typography and contrast**
   - Many text elements use hard-coded `FontSize` 10/11 and `Opacity` 0.6–0.75 for secondary text (queue cards, speed graph label, history chart labels, drive list). Replace with `CaptionTextBlockStyle` (12) and `TextFillColorSecondaryBrush`/`TertiaryBrush`; keep a minimum of 12 px for informational text.
 
 ### 7B — Main window layout & navigation

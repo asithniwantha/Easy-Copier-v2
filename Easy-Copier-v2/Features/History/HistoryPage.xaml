@@ -208,15 +208,17 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="models:PeriodTotal">
-                                        <Grid Width="42" Height="140" ToolTipService.ToolTip="{x:Bind Label}">
+                                        <Grid Width="48" Height="140" ToolTipService.ToolTip="{x:Bind Label}">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="*"/>
                                                 <RowDefinition Height="Auto"/>
                                             </Grid.RowDefinitions>
                                             <Rectangle Grid.Row="0" Height="{x:Bind BarHeight}" RadiusX="3" RadiusY="3"
                                                        VerticalAlignment="Bottom" Fill="{ThemeResource AccentFillColorDefaultBrush}"/>
-                                            <TextBlock Grid.Row="1" Text="{x:Bind Label}" FontSize="10"
-                                                       Opacity="0.7" HorizontalAlignment="Center"
+                                            <TextBlock Grid.Row="1" Text="{x:Bind Label}"
+                                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       HorizontalAlignment="Center"
                                                        TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
                                         </Grid>
                                     </DataTemplate>
@@ -426,34 +428,38 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="6">
                                 <Button Command="{x:Bind ViewModel.FirstPageCommand}"
                                         IsEnabled="{x:Bind ViewModel.HasPreviousPage, Mode=OneWay}"
-                                        Padding="8,6" ToolTipService.ToolTip="First Page"
+                                        MinWidth="32" MinHeight="32" Padding="8"
+                                        ToolTipService.ToolTip="First Page"
                                         AutomationProperties.Name="First page"
                                         Style="{StaticResource SubtleButtonStyle}">
-                                    <FontIcon Glyph="&#xE892;" FontSize="12"/>
+                                    <FontIcon Glyph="&#xE892;" FontSize="14"/>
                                 </Button>
                                 <Button Command="{x:Bind ViewModel.PreviousPageCommand}"
                                         IsEnabled="{x:Bind ViewModel.HasPreviousPage, Mode=OneWay}"
-                                        Padding="8,6" ToolTipService.ToolTip="Previous Page"
+                                        MinWidth="32" MinHeight="32" Padding="8"
+                                        ToolTipService.ToolTip="Previous Page"
                                         AutomationProperties.Name="Previous page"
                                         Style="{StaticResource SubtleButtonStyle}">
-                                    <FontIcon Glyph="&#xE72B;" FontSize="12"/>
+                                    <FontIcon Glyph="&#xE72B;" FontSize="14"/>
                                 </Button>
                                 <TextBlock Text="{x:Bind ViewModel.PaginationSummaryText, Mode=OneWay}"
                                            VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12"
                                            Typography.NumeralAlignment="Tabular" Margin="10,0"/>
                                 <Button Command="{x:Bind ViewModel.NextPageCommand}"
                                         IsEnabled="{x:Bind ViewModel.HasNextPage, Mode=OneWay}"
-                                        Padding="8,6" ToolTipService.ToolTip="Next Page"
+                                        MinWidth="32" MinHeight="32" Padding="8"
+                                        ToolTipService.ToolTip="Next Page"
                                         AutomationProperties.Name="Next page"
                                         Style="{StaticResource SubtleButtonStyle}">
-                                    <FontIcon Glyph="&#xE72A;" FontSize="12"/>
+                                    <FontIcon Glyph="&#xE72A;" FontSize="14"/>
                                 </Button>
                                 <Button Command="{x:Bind ViewModel.LastPageCommand}"
                                         IsEnabled="{x:Bind ViewModel.HasNextPage, Mode=OneWay}"
-                                        Padding="8,6" ToolTipService.ToolTip="Last Page"
+                                        MinWidth="32" MinHeight="32" Padding="8"
+                                        ToolTipService.ToolTip="Last Page"
                                         AutomationProperties.Name="Last page"
                                         Style="{StaticResource SubtleButtonStyle}">
-                                    <FontIcon Glyph="&#xE893;" FontSize="12"/>
+                                    <FontIcon Glyph="&#xE893;" FontSize="14"/>
                                 </Button>
                             </StackPanel>
 
@@ -478,11 +484,14 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Orientation="Horizontal" Padding="16" Background="{ThemeResource LayerFillColorDefaultBrush}">
-                        <Button Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Background="Transparent" BorderThickness="0"
+                        <Button MinWidth="32" MinHeight="32" Padding="8"
+                                Background="Transparent" BorderThickness="0"
                                 Command="{x:Bind ViewModel.CloseDrawerCommand}"
                                 AutomationProperties.Name="Close transfer details"
                                 ToolTipService.ToolTip="Close details (Esc)"
-                                Margin="0,0,12,0"/>
+                                Margin="0,0,12,0">
+                            <FontIcon Glyph="&#xE711;" FontSize="14"/>
+                        </Button>
                         <TextBlock Text="Transfer Details" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center"/>
                     </StackPanel>
 

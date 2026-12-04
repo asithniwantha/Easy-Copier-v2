@@ -17,17 +17,31 @@
         <converters:NegativeToBackgroundConverter x:Key="NegativeToBackgroundConverter" />
         <sharedConverters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
         <DataTemplate x:Key="SmartAdderEntryTemplate" x:DataType="models:NumberCell">
-            <TextBox Text="{x:Bind InputValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     PlaceholderText="0"
-                     InputScope="Number"
-                     MinWidth="140"
-                     Margin="0,0,0,4"
-                     Foreground="{Binding IsNegative, Mode=OneWay, Converter={StaticResource NegativeToForegroundConverter}}"
-                     Background="{Binding IsNegative, Mode=OneWay, Converter={StaticResource NegativeToBackgroundConverter}}">
-                <interactivity:Interaction.Behaviors>
-                    <behaviors:NumericTextBoxBehavior/>
-                </interactivity:Interaction.Behaviors>
-            </TextBox>
+            <Grid ColumnSpacing="4" Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <FontIcon Grid.Column="0"
+                          Glyph="&#xE738;"
+                          FontSize="12"
+                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                          VerticalAlignment="Center"
+                          AutomationProperties.Name="Negative value"
+                          Visibility="{x:Bind IsNegative, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                <TextBox Grid.Column="1"
+                         Text="{x:Bind InputValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="0"
+                         AutomationProperties.Name="Number entry"
+                         InputScope="Number"
+                         MinWidth="140"
+                         Foreground="{Binding IsNegative, Mode=OneWay, Converter={StaticResource NegativeToForegroundConverter}}"
+                         Background="{Binding IsNegative, Mode=OneWay, Converter={StaticResource NegativeToBackgroundConverter}}">
+                    <interactivity:Interaction.Behaviors>
+                        <behaviors:NumericTextBoxBehavior/>
+                    </interactivity:Interaction.Behaviors>
+                </TextBox>
+            </Grid>
         </DataTemplate>
     </UserControl.Resources>
 
@@ -50,7 +64,9 @@
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <FontIcon Glyph="&#xE8EF;" FontSize="16" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                 <TextBlock Text="Smart Adder" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="{x:Bind ViewModel.TotalSum, Mode=OneWay}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
+                <TextBlock Text="{x:Bind ViewModel.TotalSum, Mode=OneWay}"
+                           AutomationProperties.LiveSetting="Polite"
+                           FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
             </StackPanel>
 
             <!-- Derived visibility: visible if hovering or focused -->
@@ -75,16 +91,18 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0" Command="{x:Bind ViewModel.ClearAllCommand}"
-                            HorizontalAlignment="Stretch" Padding="8,4">
+                            AutomationProperties.Name="Clear Smart Adder"
+                            MinHeight="32" HorizontalAlignment="Stretch" Padding="8,4">
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                            <FontIcon Glyph="&#xE74D;" FontSize="11"/>
+                            <FontIcon Glyph="&#xE74D;" FontSize="14"/>
                             <TextBlock Text="Clear" FontSize="12"/>
                         </StackPanel>
                     </Button>
                     <Button Grid.Column="1" Command="{x:Bind ViewModel.OpenHistoryCommand}"
-                            HorizontalAlignment="Stretch" Padding="8,4">
+                            AutomationProperties.Name="Open Smart Adder history"
+                            MinHeight="32" HorizontalAlignment="Stretch" Padding="8,4">
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                            <FontIcon Glyph="&#xE81C;" FontSize="11"/>
+                            <FontIcon Glyph="&#xE81C;" FontSize="14"/>
                             <TextBlock Text="History" FontSize="12"/>
                         </StackPanel>
                     </Button>
@@ -93,4 +111,3 @@
         </StackPanel>
     </Border>
 </UserControl>
-

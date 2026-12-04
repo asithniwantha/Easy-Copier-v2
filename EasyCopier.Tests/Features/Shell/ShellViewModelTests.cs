@@ -283,5 +283,17 @@ public sealed class ShellViewModelTests
         Assert.Equal("Dry Run Complete (E:)", shell.GlobalNotificationTitle);
         Assert.Contains("Dry run simulated 1 item(s)", shell.StatusMessage, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void GameEntry_BuildAccessibleName_ComposesNameSizePriceAndFat32Warning()
+    {
+        GameEntry smallApp = new("7-Zip", @"C:\Apps\7zip", 2_097_152L, null, DateTime.UtcNow, HasLargeFiles: false, LibraryCategory.App);
+        Assert.Equal("7-Zip, 2 MB", smallApp.AccessibleName);
+
+        GameEntry largeGame = new("Cyberpunk 2077", @"D:\Games\CP2077", 5_368_709_120L, null, DateTime.UtcNow, HasLargeFiles: true, LibraryCategory.Game);
+        string full = GameEntry.BuildAccessibleName(largeGame, "Rs. 200");
+        Assert.Equal("Cyberpunk 2077, 5 GB, Rs. 200, contains files larger than 4 GB", full);
+        Assert.Equal(string.Empty, GameEntry.BuildAccessibleName(null));
+    }
 }
 

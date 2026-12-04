@@ -13,13 +13,13 @@
                 <VisualState x:Name="Normal">
                     <VisualState.Setters>
                         <Setter Target="CardBorder.Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
-                        <Setter Target="OpenFolderButton.Opacity" Value="0" />
+                        <Setter Target="CardActionButtons.Opacity" Value="0.65" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="PointerOver">
                     <VisualState.Setters>
                         <Setter Target="CardBorder.Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                        <Setter Target="OpenFolderButton.Opacity" Value="1" />
+                        <Setter Target="CardActionButtons.Opacity" Value="1" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
@@ -29,101 +29,134 @@
                 Style="{StaticResource GameCardStyle}"
                 Width="{StaticResource GameCardWidth}"
                 Height="{StaticResource GameCardHeight}"
-                AutomationProperties.Name="{x:Bind Entry.Name, Mode=OneWay}"
-                RightTapped="Card_RightTapped"
+                AutomationProperties.Name="{x:Bind AccessibleCardName, Mode=OneWay}"
                 PointerEntered="Card_PointerEntered"
                 PointerExited="Card_PointerExited"
                 PointerCanceled="Card_PointerExited"
                 GotFocus="Card_GotFocus"
                 LostFocus="Card_LostFocus">
-        <Border.BackgroundTransition>
-            <BrushTransition Duration="0:0:0.15"/>
-        </Border.BackgroundTransition>
+            <Border.ContextFlyout>
+                <MenuFlyout>
+                    <MenuFlyoutItem Text="Show details"
+                                    Click="DetailsMenuItem_Click"
+                                    AutomationProperties.Name="Show item details">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE946;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Open folder in File Explorer"
+                                    Click="OpenFolderMenuItem_Click"
+                                    AutomationProperties.Name="Open folder in File Explorer">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE838;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </Border.ContextFlyout>
+            <Border.BackgroundTransition>
+                <BrushTransition Duration="0:0:0.15"/>
+            </Border.BackgroundTransition>
 
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-            <!-- Cover Art Area with Fallback and Folder Shortcut Action -->
-            <Grid x:Name="CoverAreaGrid"
-                  Grid.Row="0"
-                  Background="{ThemeResource CardStrokeColorDefaultBrush}"
-                  CornerRadius="6"
-                  PointerEntered="CoverArea_PointerEntered"
-                  PointerExited="CoverArea_PointerExited"
-                  PointerCanceled="CoverArea_PointerExited">
-                <Image x:Name="CoverImage"
-                       Source="{x:Bind Entry.CoverImagePath, Mode=OneWay, Converter={StaticResource PathToImageSourceConverter}}"
-                       Stretch="UniformToFill"
-                       ImageOpened="CoverImage_ImageOpened"
-                       Visibility="{x:Bind Entry.HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                    <Image.OpacityTransition>
-                        <ScalarTransition Duration="0:0:0.2"/>
-                    </Image.OpacityTransition>
-                </Image>
-                <FontIcon Glyph="{x:Bind Entry.FallbackGlyph, Mode=OneWay}" FontSize="48" Opacity="0.35"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"
-                          Visibility="{x:Bind Entry.HasNoCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <InfoBadge Style="{ThemeResource CautionIconInfoBadgeStyle}"
-                           HorizontalAlignment="Right" VerticalAlignment="Top"
-                           Margin="4,4,36,4"
-                           Visibility="{x:Bind Entry.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                           AutomationProperties.Name="Contains files larger than 4 GB"
-                           ToolTipService.ToolTip="Contains files larger than 4GB (FAT32 incompatible)"/>
-                <Button x:Name="OpenFolderButton"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Top"
-                        Margin="4"
-                        Padding="4"
-                        MinWidth="0"
-                        Opacity="0"
-                        Click="OpenFolderButton_Click"
-                        AutomationProperties.Name="Open folder in File Explorer"
-                        ToolTipService.ToolTip="Open folder in File Explorer">
-                    <Button.OpacityTransition>
-                        <ScalarTransition Duration="0:0:0.15"/>
-                    </Button.OpacityTransition>
-                    <FontIcon Glyph="&#xE838;" FontSize="12"/>
-                </Button>
+                <!-- Cover Art Area with Fallback, Details, and Folder Shortcut Actions -->
+                <Grid x:Name="CoverAreaGrid"
+                      Grid.Row="0"
+                      Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                      CornerRadius="6"
+                      PointerEntered="CoverArea_PointerEntered"
+                      PointerExited="CoverArea_PointerExited"
+                      PointerCanceled="CoverArea_PointerExited">
+                    <Image x:Name="CoverImage"
+                           Source="{x:Bind Entry.CoverImagePath, Mode=OneWay, Converter={StaticResource PathToImageSourceConverter}}"
+                           Stretch="UniformToFill"
+                           ImageOpened="CoverImage_ImageOpened"
+                           Visibility="{x:Bind Entry.HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Image.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.2"/>
+                        </Image.OpacityTransition>
+                    </Image>
+                    <FontIcon Glyph="{x:Bind Entry.FallbackGlyph, Mode=OneWay}" FontSize="48" Opacity="0.35"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Visibility="{x:Bind Entry.HasNoCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                    <InfoBadge Style="{ThemeResource CautionIconInfoBadgeStyle}"
+                               HorizontalAlignment="Left" VerticalAlignment="Top"
+                               Margin="6"
+                               Visibility="{x:Bind Entry.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                               AutomationProperties.Name="Contains files larger than 4 GB"
+                               ToolTipService.ToolTip="Contains files larger than 4 GB (FAT32 incompatible)"/>
+                    <StackPanel x:Name="CardActionButtons"
+                                Orientation="Horizontal"
+                                Spacing="4"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="4"
+                                Opacity="0.65">
+                        <StackPanel.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.15"/>
+                        </StackPanel.OpacityTransition>
+                        <Button x:Name="DetailsButton"
+                                MinWidth="32"
+                                MinHeight="32"
+                                Padding="6"
+                                Click="DetailsButton_Click"
+                                AutomationProperties.Name="Show item details"
+                                ToolTipService.ToolTip="Show item details (Menu / Right-click)">
+                            <FontIcon Glyph="&#xE946;" FontSize="14"/>
+                        </Button>
+                        <Button x:Name="OpenFolderButton"
+                                MinWidth="32"
+                                MinHeight="32"
+                                Padding="6"
+                                Click="OpenFolderButton_Click"
+                                AutomationProperties.Name="Open folder in File Explorer"
+                                ToolTipService.ToolTip="Open folder in File Explorer">
+                            <FontIcon Glyph="&#xE838;" FontSize="14"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Title and Tooltip for Long Names -->
+                <TextBlock Grid.Row="1" Text="{x:Bind Entry.Name, Mode=OneWay}"
+                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           ToolTipService.ToolTip="{x:Bind Entry.Name, Mode=OneWay}"
+                           Margin="0,8,0,2"/>
+
+                <!-- Category Description -->
+                <TextBlock Grid.Row="2" Text="{x:Bind Entry.Categories, Mode=OneWay, Converter={StaticResource CategoryFormatConverter}}"
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTipService.ToolTip="{x:Bind Entry.Categories, Mode=OneWay, Converter={StaticResource CategoryFormatConverter}}"
+                           Margin="0,0,0,2" />
+
+                <!-- Size and Pricing Row -->
+                <Grid Grid.Row="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0"
+                               Text="{x:Bind Entry.TotalBytes, Mode=OneWay, Converter={StaticResource BytesToSizeConverter}}"
+                               Style="{ThemeResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Bottom"/>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{x:Bind Entry.TotalBytes, Mode=OneWay, Converter={StaticResource GameSizeToPriceConverter}}"
+                               FontWeight="Bold" FontSize="14" VerticalAlignment="Bottom"
+                               HorizontalAlignment="Right"
+                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                               Visibility="{x:Bind Entry.Category, Mode=OneWay, Converter={StaticResource GameCategoryToVisibilityConverter}}"/>
+                </Grid>
             </Grid>
-
-            <!-- Title and Tooltip for Long Names -->
-            <TextBlock Grid.Row="1" Text="{x:Bind Entry.Name, Mode=OneWay}"
-                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                       ToolTipService.ToolTip="{x:Bind Entry.Name, Mode=OneWay}"
-                       Margin="0,8,0,2"/>
-
-            <!-- Category Description -->
-            <TextBlock Grid.Row="2" Text="{x:Bind Entry.Categories, Mode=OneWay, Converter={StaticResource CategoryFormatConverter}}"
-                       FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                       TextTrimming="CharacterEllipsis"
-                       ToolTipService.ToolTip="{x:Bind Entry.Categories, Mode=OneWay, Converter={StaticResource CategoryFormatConverter}}"
-                       Margin="0,0,0,2" />
-
-            <!-- Size and Pricing Row -->
-            <Grid Grid.Row="3">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <TextBlock Grid.Column="0"
-                           Text="{x:Bind Entry.TotalBytes, Mode=OneWay, Converter={StaticResource BytesToSizeConverter}}"
-                           Opacity="0.75" FontSize="12" VerticalAlignment="Bottom"/>
-
-                <TextBlock Grid.Column="1"
-                           Text="{x:Bind Entry.TotalBytes, Mode=OneWay, Converter={StaticResource GameSizeToPriceConverter}}"
-                           FontWeight="Bold" FontSize="14" VerticalAlignment="Bottom"
-                           HorizontalAlignment="Right"
-                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                           Visibility="{x:Bind Entry.Category, Mode=OneWay, Converter={StaticResource GameCategoryToVisibilityConverter}}"/>
-            </Grid>
-        </Grid>
         </Border>
     </Grid>
 </UserControl>
-

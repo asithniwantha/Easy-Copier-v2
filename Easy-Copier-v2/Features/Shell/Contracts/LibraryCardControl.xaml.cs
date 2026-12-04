@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using EasyCopier.Shared.UI.Converters;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -13,12 +14,13 @@ namespace EasyCopier.Features.Shell.Contracts;
 /// <summary>
 /// Reusable card control for displaying a library entry (game, application, TV/film, or OS image)
 /// within grid views, encapsulating thumbnail presentation, metadata badges, hover video previews,
-/// and contextual flyout interactions.
+/// and accessible contextual/flyout interactions.
 /// </summary>
 public sealed partial class LibraryCardControl : UserControl
 {
     private const int PreviewDelayMs = 500;
 
+    private static readonly GameSizeToPriceConverter PriceConverter = new();
     private static readonly HashSet<string> PreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm"
@@ -32,12 +34,25 @@ public sealed partial class LibraryCardControl : UserControl
             nameof(Entry),
             typeof(GameEntry),
             typeof(LibraryCardControl),
-            new PropertyMetadata(null));
+            new PropertyMetadata(null, OnEntryPropertyChanged));
+
+    public static readonly DependencyProperty AccessibleCardNameProperty =
+        DependencyProperty.Register(
+            nameof(AccessibleCardName),
+            typeof(string),
+            typeof(LibraryCardControl),
+            new PropertyMetadata(string.Empty));
 
     public GameEntry? Entry
     {
         get => (GameEntry?)GetValue(EntryProperty);
         set => SetValue(EntryProperty, value);
+    }
+
+    public string AccessibleCardName
+    {
+        get => (string)GetValue(AccessibleCardNameProperty);
+        private set => SetValue(AccessibleCardNameProperty, value);
     }
 
     public LibraryCardControl()
@@ -49,11 +64,28 @@ public sealed partial class LibraryCardControl : UserControl
             if (DataContext is GameEntry entry)
             {
                 Entry = entry;
+                UpdateAccessibleName(entry);
                 CoverImage?.Opacity = 0.0;
             }
         };
 
         Unloaded += (_, _) => StopPreview();
+    }
+
+    private static void OnEntryPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is LibraryCardControl control)
+        {
+            control.UpdateAccessibleName(e.NewValue as GameEntry);
+        }
+    }
+
+    private void UpdateAccessibleName(GameEntry? entry)
+    {
+        string? priceText = entry is not null && entry.Category == LibraryCategory.Game
+            ? PriceConverter.Convert(entry.TotalBytes, typeof(string), null!, string.Empty) as string
+            : null;
+        AccessibleCardName = GameEntry.BuildAccessibleName(entry, priceText);
     }
 
     private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)
@@ -76,7 +108,19 @@ public sealed partial class LibraryCardControl : UserControl
         }
     }
 
-    private void OpenFolderButton_Click(object sender, RoutedEventArgs e)
+    private void OpenFolderButton_Click(object sender, RoutedEventArgs e) =>
+        OpenFolderForEntry(sender);
+
+    private void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e) =>
+        OpenFolderForEntry(CardBorder);
+
+    private async void DetailsButton_Click(object sender, RoutedEventArgs e) =>
+        await ShowDetailsAsync(DetailsButton);
+
+    private async void DetailsMenuItem_Click(object sender, RoutedEventArgs e) =>
+        await ShowDetailsAsync(CardBorder);
+
+    private void OpenFolderForEntry(object sender)
     {
         if (sender is FrameworkElement fe && fe.DataContext == null && Entry != null)
         {
@@ -86,10 +130,8 @@ public sealed partial class LibraryCardControl : UserControl
         FlyoutHelper.HandleOpenFolderClick(sender);
     }
 
-    private async void Card_RightTapped(object sender, RightTappedRoutedEventArgs e)
-    {
-        await FlyoutHelper.ShowDetailsFlyoutAsync(sender, e, Entry);
-    }
+    private Task ShowDetailsAsync(FrameworkElement anchor) =>
+        FlyoutHelper.ShowDetailsFlyoutAsync(anchor, Entry);
 
     private async void CoverArea_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -207,4 +249,3 @@ public sealed partial class LibraryCardControl : UserControl
         }
     }
 }
-

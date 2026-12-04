@@ -13,5 +13,8 @@ public interface ILibraryTabView
 
     /// <summary>Clears all active item selections in this view.</summary>
     void ClearSelection();
+
+    /// <summary>Moves keyboard focus to this tab's search input box.</summary>
+    void FocusSearchBox();
 }
 

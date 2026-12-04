@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Media;
 namespace EasyCopier.Features.SmartAdder.Converters;
 
 /// <summary>
-/// Converts a boolean indicating negative value status to a red text foreground brush.
+/// Converts a boolean indicating negative value status to a theme-aware critical text foreground brush.
 /// </summary>
 public sealed class NegativeToForegroundConverter : IValueConverter
 {
@@ -15,7 +15,14 @@ public sealed class NegativeToForegroundConverter : IValueConverter
     {
         if (value is bool isNegative && isNegative)
         {
-            return new SolidColorBrush(Colors.Red);
+            if (Application.Current?.Resources is { } resources
+                && resources.TryGetValue("SystemFillColorCriticalBrush", out object? resource)
+                && resource is Brush brush)
+            {
+                return brush;
+            }
+
+            return new SolidColorBrush(Colors.Crimson);
         }
 
         return DependencyProperty.UnsetValue;
@@ -23,8 +30,5 @@ public sealed class NegativeToForegroundConverter : IValueConverter
 
     /// <inheritdoc />
     public object ConvertBack(object value, Type targetType, object parameter, string language)
-    {
-        throw new NotImplementedException();
-    }
+        => throw new NotImplementedException();
 }
-
