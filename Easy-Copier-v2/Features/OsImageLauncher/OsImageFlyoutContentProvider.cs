@@ -1,6 +1,7 @@
 using EasyCopier.Features.Shell.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace EasyCopier.Features.OsImageLauncher;
 
@@ -30,9 +31,13 @@ public sealed class OsImageFlyoutContentProvider : IFlyoutContentProvider
         ArgumentNullException.ThrowIfNull(entry);
 
         OsImageDetailsViewModel vm = _serviceProvider.GetRequiredService<OsImageDetailsViewModel>();
-        vm.Initialize(entry.Name, entry.FolderPath);
+        vm.Initialize(entry);
         OsImageDetailsFlyout flyout = new(vm);
-        return Task.FromResult<(UIElement Content, Style? PresenterStyle)?>((flyout, null));
+
+        Style flyoutStyle = new(typeof(FlyoutPresenter));
+        flyoutStyle.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, double.PositiveInfinity));
+
+        return Task.FromResult<(UIElement Content, Style? PresenterStyle)?>((flyout, flyoutStyle));
     }
 }
 

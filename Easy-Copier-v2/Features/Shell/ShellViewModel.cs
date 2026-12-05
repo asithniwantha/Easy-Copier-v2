@@ -27,7 +27,7 @@ namespace EasyCopier.Features.Shell;
 /// SmartAdder overlay ViewModel, global notifications, updates, and window routing without domain logic.
 /// </summary>
 public sealed partial class ShellViewModel
-    : ObservableRecipient, IRecipient<TransferBatchCompletedMessage>, IDisposable
+    : ObservableRecipient, IRecipient<TransferBatchCompletedMessage>, IRecipient<RequestAddSourceFolderMessage>, IDisposable
 {
     private static readonly Uri DefaultReleaseNotesUri = new("https://github.com/asithniwantha/Easy-Copier-v2/releases");
 
@@ -303,6 +303,7 @@ public sealed partial class ShellViewModel
     protected override void OnActivated()
     {
         Messenger.Register<TransferBatchCompletedMessage>(this);
+        Messenger.Register<RequestAddSourceFolderMessage>(this);
         Messenger.Register<ShellViewModel, SettingsChangedMessage>(this, static (recipient, _) =>
         {
             Volatile.Write(ref recipient._cachedSettings, null);
@@ -445,6 +446,34 @@ public sealed partial class ShellViewModel
     private void OpenSettings()
     {
         _windowService.ShowWindow(AppWindowKind.Settings);
+    }
+
+    /// <inheritdoc />
+    public void Receive(RequestAddSourceFolderMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        SettingsOpenAction openAction = message.FolderCategory switch
+        {
+            "Game" => SettingsOpenAction.AddGameFolder,
+            "App" => SettingsOpenAction.AddAppFolder,
+            "TvAndFilm" => SettingsOpenAction.AddTvAndFilmFolder,
+            "OsImage" => SettingsOpenAction.AddOsImageFolder,
+            _ => SettingsOpenAction.AddGameFolder
+        };
+
+        _ = _dispatcherService.TryEnqueue(() =>
+        {
+            if (!IsDisposed)
+            {
+                _windowService.ShowWindow(AppWindowKind.Settings, openAction);
+            }
+        });
     }
 
     /// <summary>Opens the transfer History window.</summary>

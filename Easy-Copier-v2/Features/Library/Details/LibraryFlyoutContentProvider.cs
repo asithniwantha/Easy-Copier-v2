@@ -32,20 +32,22 @@ public sealed class LibraryFlyoutContentProvider : IFlyoutContentProvider
     {
         ArgumentNullException.ThrowIfNull(entry);
 
+        Style flyoutStyle = new(typeof(FlyoutPresenter));
+        flyoutStyle.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, double.PositiveInfinity));
+        flyoutStyle.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, double.PositiveInfinity));
+
         if (entry.Category == LibraryCategory.TvAndFilm)
         {
             VideoDetailsViewModel videoVm = _serviceProvider.GetRequiredService<VideoDetailsViewModel>();
             VideoDetailsFlyout videoFlyout = new(videoVm);
-            _ = videoVm.InitializeAsync(entry.Name, entry.FolderPath);
-            return (videoFlyout, null);
+            _ = videoVm.InitializeAsync(entry);
+            return (videoFlyout, flyoutStyle);
         }
 
         string formattedText = await _gameRequirementsService.GetFormattedRequirementsAsync(entry.FolderPath);
         GameDetailsViewModel gameDetailsViewModel = _serviceProvider.GetRequiredService<GameDetailsViewModel>();
+        gameDetailsViewModel.Initialize(entry);
         GameDetailsFlyout detailsFlyout = new(gameDetailsViewModel, formattedText, entry.FolderPath);
-
-        Style flyoutStyle = new(typeof(FlyoutPresenter));
-        flyoutStyle.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, double.PositiveInfinity));
 
         return (detailsFlyout, flyoutStyle);
     }

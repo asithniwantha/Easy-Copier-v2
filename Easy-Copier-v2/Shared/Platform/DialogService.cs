@@ -31,6 +31,7 @@ public class DialogService : IDialogService
             Title = title,
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
             CloseButtonText = closeButtonText,
+            DefaultButton = ContentDialogButton.Close,
             XamlRoot = xamlRoot
         };
 

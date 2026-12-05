@@ -62,6 +62,10 @@ public sealed partial class TvAndFilmsTabViewModel : LibraryTabViewModelBase, IS
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         IsScanning = _catalog.IsScanning;
+        ScannedItemsCount = _catalog.ScannedItemsCount;
+        HasConfiguredFolders = _catalog.HasTvAndFilmFoldersConfigured;
+        HasItems = _catalog.TvAndFilms.Count > 0;
+        HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText);
         _catalog.PropertyChanged += OnCatalogPropertyChanged;
     }
 
@@ -73,7 +77,15 @@ public sealed partial class TvAndFilmsTabViewModel : LibraryTabViewModelBase, IS
                 IsScanning = _catalog.IsScanning;
                 OnPropertyChanged(nameof(IsTvAndFilmsEmpty));
                 break;
+            case nameof(ILibraryCatalogService.ScannedItemsCount):
+                ScannedItemsCount = _catalog.ScannedItemsCount;
+                break;
+            case nameof(ILibraryCatalogService.HasTvAndFilmFoldersConfigured):
+                HasConfiguredFolders = _catalog.HasTvAndFilmFoldersConfigured;
+                OnPropertyChanged(nameof(EmptyTvAndFilmsMessage));
+                break;
             case nameof(ILibraryCatalogService.IsTvAndFilmsEmpty):
+                HasItems = _catalog.TvAndFilms.Count > 0;
                 OnPropertyChanged(nameof(IsTvAndFilmsEmpty));
                 break;
             case nameof(ILibraryCatalogService.EmptyTvAndFilmsMessage):
@@ -86,8 +98,22 @@ public sealed partial class TvAndFilmsTabViewModel : LibraryTabViewModelBase, IS
                 OnPropertyChanged(nameof(IsTvAndFilmsSortAscending));
                 break;
             case nameof(ILibraryCatalogService.TvAndFilmsSearchText):
+                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText);
                 OnPropertyChanged(nameof(SearchText));
                 break;
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnExecuteEmptyAction()
+    {
+        if (HasActiveFilter)
+        {
+            _catalog.ClearFiltersForCategory(Category);
+        }
+        else
+        {
+            _catalog.RequestAddFolder(Category);
         }
     }
 

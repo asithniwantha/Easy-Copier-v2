@@ -54,7 +54,11 @@ public sealed partial class OsImagesTabViewModel
     public bool IsOsImagesEmpty => !IsScanning && OsImages.Count == 0;
 
     /// <summary>Gets the message displayed when no OS Images are present or match search criteria.</summary>
-    public string EmptyOsImagesMessage => FormattingHelpers.FormatEmptyLibraryMessage("OS images", "OS image", SearchText);
+    public string EmptyOsImagesMessage => FormattingHelpers.FormatEmptyLibraryMessage(
+        "OS images",
+        "OS image",
+        SearchText,
+        HasConfiguredFolders);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OsImagesTabViewModel"/> class.
@@ -81,7 +85,11 @@ public sealed partial class OsImagesTabViewModel
         IsActive = true;
     }
 
-    partial void OnSearchTextChanged(string value) => ApplyFilterAndSort();
+    partial void OnSearchTextChanged(string value)
+    {
+        HasActiveFilter = !string.IsNullOrWhiteSpace(value);
+        ApplyFilterAndSort();
+    }
 
     partial void OnSelectedOsImageSortOptionChanged(OsImageSortOption value)
     {
@@ -112,19 +120,22 @@ public sealed partial class OsImagesTabViewModel
         _ = _dispatcherService.TryEnqueue(() =>
         {
             IsScanning = true;
+            ScannedItemsCount = 0;
             OnPropertyChanged(nameof(IsOsImagesEmpty));
         });
 
         try
         {
             AppSettings settings = await _settingsService.LoadSettingsAsync();
-            IReadOnlyList<string> folders = settings.OsImageSourceFolders ?? [];
+            List<string> folders = settings.OsImageSourceFolders ?? [];
             List<GameEntry> discovered = await Task.Run(() => ScanFoldersForIsoFiles(folders, cancellationToken), cancellationToken);
 
             _ = _dispatcherService.TryEnqueue(() =>
             {
+                HasConfiguredFolders = folders.Count > 0;
                 _allOsImages.Clear();
                 _allOsImages.AddRange(discovered);
+                ScannedItemsCount = discovered.Count;
                 ApplyFilterAndSort();
             });
         }
@@ -210,11 +221,25 @@ public sealed partial class OsImagesTabViewModel
         };
 
         OsImages.UpdateFrom(sorted);
+        HasItems = OsImages.Count > 0;
         OnPropertyChanged(nameof(IsOsImagesEmpty));
         OnPropertyChanged(nameof(EmptyOsImagesMessage));
     }
 
-    private List<GameEntry> ScanFoldersForIsoFiles(IReadOnlyList<string> sourceFolders, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    protected override void OnExecuteEmptyAction()
+    {
+        if (HasActiveFilter)
+        {
+            SearchText = string.Empty;
+        }
+        else
+        {
+            _ = Messenger.Send(new RequestAddSourceFolderMessage("OsImage"));
+        }
+    }
+
+    private List<GameEntry> ScanFoldersForIsoFiles(List<string> sourceFolders, CancellationToken cancellationToken)
     {
         List<GameEntry> entries = [];
         HashSet<string> processedPaths = new(StringComparer.OrdinalIgnoreCase);

@@ -58,5 +58,13 @@ public sealed partial class DuplicateManagerWindow : Window
             group.DeselectAll();
         }
     }
+
+    private void EscapeAccelerator_Invoked(
+        Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+        Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        Close();
+    }
 }
 

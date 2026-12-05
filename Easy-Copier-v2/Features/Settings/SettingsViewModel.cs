@@ -139,16 +139,31 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     public bool CanDownloadCovers => !IsDownloadingCovers;
 
     public ObservableCollection<string> GameSourceFolders { get; } = [];
+    public ObservableCollection<ValidatedSourceFolderItem> GameFolderItems { get; } = [];
     public bool HasNoGameSourceFolders => GameSourceFolders.Count == 0;
 
     public ObservableCollection<string> AppSourceFolders { get; } = [];
+    public ObservableCollection<ValidatedSourceFolderItem> AppFolderItems { get; } = [];
     public bool HasNoAppSourceFolders => AppSourceFolders.Count == 0;
 
     public ObservableCollection<string> TvAndFilmSourceFolders { get; } = [];
+    public ObservableCollection<ValidatedSourceFolderItem> TvAndFilmFolderItems { get; } = [];
     public bool HasNoTvAndFilmSourceFolders => TvAndFilmSourceFolders.Count == 0;
 
     public ObservableCollection<string> OsImageSourceFolders { get; } = [];
+    public ObservableCollection<ValidatedSourceFolderItem> OsImageFolderItems { get; } = [];
     public bool HasNoOsImageSourceFolders => OsImageSourceFolders.Count == 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SaveStateLabel))]
+    [NotifyPropertyChangedFor(nameof(AllChangesSaved))]
+    public partial bool HasUnsavedChanges { get; set; }
+
+    /// <summary>Gets a value indicating whether all settings changes have been saved.</summary>
+    public bool AllChangesSaved => !HasUnsavedChanges;
+
+    /// <summary>Gets a human-readable indicator of whether settings have unsaved changes.</summary>
+    public string SaveStateLabel => HasUnsavedChanges ? "Unsaved changes" : "All changes saved";
 
     [ObservableProperty]
     public partial string RufusExecutablePath { get; set; } = string.Empty;
@@ -219,10 +234,54 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
 
         _allFolderCollections = [GameSourceFolders, AppSourceFolders, TvAndFilmSourceFolders, OsImageSourceFolders];
 
-        GameSourceFolders.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoGameSourceFolders));
-        AppSourceFolders.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoAppSourceFolders));
-        TvAndFilmSourceFolders.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoTvAndFilmSourceFolders));
-        OsImageSourceFolders.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoOsImageSourceFolders));
+        GameSourceFolders.CollectionChanged += (_, _) => OnFolderCollectionChanged(GameSourceFolders, GameFolderItems, nameof(HasNoGameSourceFolders));
+        AppSourceFolders.CollectionChanged += (_, _) => OnFolderCollectionChanged(AppSourceFolders, AppFolderItems, nameof(HasNoAppSourceFolders));
+        TvAndFilmSourceFolders.CollectionChanged += (_, _) => OnFolderCollectionChanged(TvAndFilmSourceFolders, TvAndFilmFolderItems, nameof(HasNoTvAndFilmSourceFolders));
+        OsImageSourceFolders.CollectionChanged += (_, _) => OnFolderCollectionChanged(OsImageSourceFolders, OsImageFolderItems, nameof(HasNoOsImageSourceFolders));
+    }
+
+    private void OnFolderCollectionChanged(
+        ObservableCollection<string> source,
+        ObservableCollection<ValidatedSourceFolderItem> items,
+        string emptyFlagPropertyName)
+    {
+        OnPropertyChanged(emptyFlagPropertyName);
+        if (!_isLoadingSettings)
+        {
+            SyncFolderItemsPreservingValidation(source, items);
+            RefreshDirtyState();
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        base.OnPropertyChanged(e);
+
+        if (_isLoadingSettings || _lastSavedSettings is null)
+        {
+            return;
+        }
+
+        if (e.PropertyName is nameof(StatusMessage)
+            or nameof(HasUnsavedChanges)
+            or nameof(AllChangesSaved)
+            or nameof(SaveStateLabel)
+            or nameof(SelectedNavTag)
+            or nameof(IsDownloadingCovers)
+            or nameof(CanDownloadCovers)
+            or nameof(OverwriteExistingCovers)
+            or nameof(VerificationModeIndex)
+            or nameof(HasNoGameSourceFolders)
+            or nameof(HasNoAppSourceFolders)
+            or nameof(HasNoTvAndFilmSourceFolders)
+            or nameof(HasNoOsImageSourceFolders))
+        {
+            return;
+        }
+
+        RefreshDirtyState();
     }
 
     [RelayCommand]
@@ -581,10 +640,68 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
 
         (bool sourcePathsUpdated, bool priceTiersUpdated) = ComputeSettingsChanges(_lastSavedSettings, settings);
         _lastSavedSettings = settings;
+        HasUnsavedChanges = false;
         _messenger.Send(new SettingsChangedMessage(sourcePathsUpdated, priceTiersUpdated));
 
         StatusMessage = "Settings saved";
         return true;
+    }
+
+    [RelayCommand]
+    private void RestorePageDefaults(string pageTag)
+    {
+        AppSettings defaults = new();
+
+        switch (pageTag)
+        {
+            case "General":
+                AutoScanOnStartup = defaults.AutoScanOnStartup;
+                StartOnLogon = defaults.StartOnLogon;
+                AutoDownloadUpdates = defaults.AutoDownloadUpdates;
+                PlayNotificationSounds = defaults.PlayNotificationSounds;
+                ShowDesktopNotifications = defaults.ShowDesktopNotifications;
+                MinimizeToTrayOnClose = defaults.MinimizeToTrayOnClose;
+                VerificationMode = defaults.VerificationMode;
+                StatusMessage = "Restored General settings to defaults (click Apply or Save to keep).";
+                break;
+
+            case "Games":
+                EnablePricing = defaults.EnablePricing;
+                CurrencySymbol = defaults.CurrencySymbol;
+                PricePerGb = defaults.PricePerGb.ToString("0.##", CultureInfo.InvariantCulture);
+                PriceTier1 = defaults.PriceTier1.ToString(CultureInfo.InvariantCulture);
+                PriceTier2 = defaults.PriceTier2.ToString(CultureInfo.InvariantCulture);
+                PriceTier3 = defaults.PriceTier3.ToString(CultureInfo.InvariantCulture);
+                PriceTier4 = defaults.PriceTier4.ToString(CultureInfo.InvariantCulture);
+                OverwriteExistingCovers = false;
+                UseSteamMetadataSource = defaults.UseSteamMetadataSource;
+                UseCheapSharkMetadataSource = defaults.UseCheapSharkMetadataSource;
+                UseGogMetadataSource = defaults.UseGogMetadataSource;
+                UsePcGamingWikiMetadataSource = defaults.UsePcGamingWikiMetadataSource;
+                UseWikipediaMetadataSource = defaults.UseWikipediaMetadataSource;
+                UseOpenCriticMetadataSource = defaults.UseOpenCriticMetadataSource;
+                UseLutrisMetadataSource = defaults.UseLutrisMetadataSource;
+                UseGameSystemRequirementsMetadataSource = defaults.UseGameSystemRequirementsMetadataSource;
+                StatusMessage = "Restored Games pricing and metadata sources to defaults.";
+                break;
+
+            case "Apps":
+                AppFileExtensions = defaults.AppFileExtensions;
+                StatusMessage = "Restored Apps file recognition extensions to defaults.";
+                break;
+
+            case "FilmAndTv":
+                VideoFileExtensions = defaults.VideoFileExtensions;
+                StatusMessage = "Restored Films & TV video file extensions to defaults.";
+                break;
+
+            case "OsImages":
+                RufusExecutablePath = _rufusExecutableResolver.ResolveLatestRufusPath(string.Empty);
+                StatusMessage = "Restored OS Images Rufus path to auto-detected default.";
+                break;
+        }
+
+        RefreshDirtyState();
     }
 
     private string? GetPriceTierValidationError()

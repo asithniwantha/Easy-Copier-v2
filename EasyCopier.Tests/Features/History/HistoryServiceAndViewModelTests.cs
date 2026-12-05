@@ -586,4 +586,76 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         IReadOnlyList<string> subFiles = await historyService.GetRecordSubFilesAsync(2);
         Assert.Equal(["bin/app.exe"], subFiles);
     }
+
+    [Fact]
+    public async Task HistoryViewModel_SupportsColumnSortingDatePresetsFailedChipAndRowActions()
+    {
+        StrongReferenceMessenger messenger = new();
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        await historyService.InitializeAsync();
+
+        DateTime now = DateTime.Now;
+        await historyService.AddRecordsAsync(
+        [
+            new CopyHistoryRecord(0, now.AddMinutes(-20), "Zelda", "E:", "USB", 1_000, true, 100, @"C:\Src\Zelda", @"E:\Zelda", DurationMs: 5_000, StatusText: "Completed"),
+            new CopyHistoryRecord(0, now.AddMinutes(-10), "Alpha", "E:", "USB", 5_000, false, 300, @"C:\Src\Alpha", @"E:\Alpha", "Disk error", DurationMs: 1_000, StatusText: "Failed"),
+            new CopyHistoryRecord(0, now.AddDays(-5), "OldGame", "E:", "USB", 3_000, true, 200, @"C:\Src\OldGame", @"E:\OldGame", DurationMs: 2_000, StatusText: "Completed")
+        ]);
+
+        Mock<IClipboardService> clipboardMock = new();
+        Mock<IProcessService> processMock = new();
+
+        HistoryViewModel vm = new(
+            historyService,
+            new ReportService(NullLogger<ReportService>.Instance),
+            Mock.Of<IFilePickerService>(),
+            new HistoryAnalysisService(),
+            CreateSyncDispatcher(),
+            messenger,
+            NullLogger<HistoryViewModel>.Instance,
+            clipboardMock.Object,
+            processMock.Object);
+
+        await vm.InitializeAsync();
+        Assert.True(vm.IsTodayPreset);
+        Assert.Equal(2, vm.Records.Count);
+
+        // Sort by GameName ascending (first click on non-default string column sorts ascending)
+        await vm.SortByColumnCommand.ExecuteAsync("GameName");
+        Assert.Equal(HistorySortColumn.GameName, vm.SortColumn);
+        Assert.False(vm.SortDescending);
+        Assert.Equal("Alpha", vm.Records[0].GameName);
+        Assert.Equal("Zelda", vm.Records[1].GameName);
+
+        // Second click toggles descending
+        await vm.SortByColumnCommand.ExecuteAsync("GameName");
+        Assert.True(vm.SortDescending);
+        Assert.Equal("Zelda", vm.Records[0].GameName);
+
+        // Date preset switches to All Time
+        vm.SelectDatePresetCommand.Execute(HistoryViewModel.FilterAllTime);
+        await Task.Delay(50);
+        Assert.True(vm.IsAllTimePreset);
+        Assert.Equal(3, vm.TotalRecordCount);
+
+        // Failed-only filter chip
+        vm.IsFailedOnlyFilter = true;
+        await Task.Delay(50);
+        Assert.Equal(HistoryViewModel.StatusFailed, vm.SelectedStatusFilterString);
+        Assert.Equal("Alpha", Assert.Single(vm.Records).GameName);
+
+        // Row actions
+        CopyHistoryRecord failedRow = vm.Records[0];
+        vm.CopyPreferredPathCommand.Execute(failedRow);
+        clipboardMock.Verify(c => c.SetText(@"E:\Alpha"), Times.Once);
+
+        vm.OpenSourceFolderCommand.Execute(failedRow);
+        processMock.Verify(p => p.OpenInExplorer(@"C:\Src\Alpha"), Times.Once);
+
+        // Accessible chart tooltips & summary
+        PeriodTotal period = new("May 1", 4, 1, 2048, 0.5);
+        Assert.Contains("May 1", period.TooltipText, StringComparison.Ordinal);
+        Assert.Contains("4 transfer(s)", period.TooltipText, StringComparison.Ordinal);
+        Assert.Contains("1 failed", period.AccessibleSummary, StringComparison.Ordinal);
+    }
 }

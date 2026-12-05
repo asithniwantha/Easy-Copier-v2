@@ -446,5 +446,24 @@ public sealed class ShellViewModelTests
         Assert.False(sut.IsPricingEnabled);
         Assert.Equal(string.Empty, sut.FormattedSelectedGamesTotalPrice);
     }
+
+    [Fact]
+    public void RequestAddSourceFolderMessage_And_CanStartUpdateDownload_WorkAsExpected()
+    {
+        (ShellViewModel sut, StrongReferenceMessenger messenger, Mock<IWindowService> windowMock, _, _) = CreateShellSut();
+        using ShellViewModel disposedShell = sut;
+
+        Assert.True(sut.CanStartUpdateDownload);
+        sut.IsUpdateDownloading = true;
+        Assert.False(sut.CanStartUpdateDownload);
+        sut.IsUpdateDownloading = false;
+        Assert.True(sut.CanStartUpdateDownload);
+
+        messenger.Send(new RequestAddSourceFolderMessage("App"));
+        windowMock.Verify(w => w.ShowWindow(AppWindowKind.Settings, SettingsOpenAction.AddAppFolder, null), Times.Once);
+
+        messenger.Send(new RequestAddSourceFolderMessage("OsImage"));
+        windowMock.Verify(w => w.ShowWindow(AppWindowKind.Settings, SettingsOpenAction.AddOsImageFolder, null), Times.Once);
+    }
 }
 

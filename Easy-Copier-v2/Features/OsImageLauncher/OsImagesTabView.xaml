@@ -79,10 +79,13 @@
                       AutomationProperties.Name="OS Images library list" />
 
             <contracts:LibraryEmptyStateView IsScanning="{x:Bind ViewModel.IsScanning, Mode=OneWay}"
+                                             HasItems="{x:Bind ViewModel.HasItems, Mode=OneWay}"
                                              IsEmpty="{x:Bind ViewModel.IsOsImagesEmpty, Mode=OneWay}"
-                                             ScanningMessage="Scanning OS images..."
+                                             ScanningMessage="{x:Bind ViewModel.ScanningStatusText, Mode=OneWay}"
                                              EmptyGlyph="&#xE7F4;"
-                                             EmptyMessage="{x:Bind ViewModel.EmptyOsImagesMessage, Mode=OneWay}" />
+                                             EmptyMessage="{x:Bind ViewModel.EmptyOsImagesMessage, Mode=OneWay}"
+                                             ActionButtonText="{x:Bind ViewModel.EmptyActionLabel, Mode=OneWay}"
+                                             ActionCommand="{x:Bind ViewModel.ExecuteEmptyActionCommand, Mode=OneWay}" />
         </Grid>
     </Grid>
 </UserControl>

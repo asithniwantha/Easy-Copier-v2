@@ -24,6 +24,42 @@ public abstract partial class LibraryTabViewModelBase : ObservableRecipient, IDi
     [ObservableProperty]
     public partial bool IsScanning { get; set; }
 
+    /// <summary>Gets or sets the live count of items discovered during the current scan.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScanningStatusText))]
+    public partial int ScannedItemsCount { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the active tab currently displays one or more items.</summary>
+    [ObservableProperty]
+    public partial bool HasItems { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether at least one source folder is configured for this tab.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyActionLabel))]
+    public partial bool HasConfiguredFolders { get; set; } = true;
+
+    /// <summary>Gets or sets a value indicating whether a search query or category filter is active on this tab.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyActionLabel))]
+    public partial bool HasActiveFilter { get; set; }
+
+    /// <summary>Gets the progress caption shown while scanning this library tab.</summary>
+    public string ScanningStatusText => ScannedItemsCount > 0
+        ? $"Scanning\u2026 {ScannedItemsCount} found"
+        : "Scanning library\u2026";
+
+    /// <summary>Gets the contextual primary action label for the empty state button.</summary>
+    public virtual string EmptyActionLabel => HasActiveFilter ? "Clear filters" : "Add folder";
+
+    /// <summary>Executes the contextual empty state action (clearing active filters or opening folder setup).</summary>
+    [RelayCommand]
+    private void ExecuteEmptyAction() => OnExecuteEmptyAction();
+
+    /// <summary>Handles the contextual empty-state action in derived tab ViewModels.</summary>
+    protected virtual void OnExecuteEmptyAction()
+    {
+    }
+
     /// <summary>Gets or sets a value indicating whether items are displayed in compact list rows instead of cards.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsGridView))]

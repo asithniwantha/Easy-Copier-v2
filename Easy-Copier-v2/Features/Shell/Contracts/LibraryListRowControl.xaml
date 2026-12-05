@@ -74,12 +74,21 @@
             </StackPanel>
 
             <!-- >4 GB FAT32 Warning -->
-            <InfoBadge Grid.Column="2"
-                       Style="{ThemeResource CautionIconInfoBadgeStyle}"
-                       VerticalAlignment="Center"
-                       Visibility="{x:Bind Entry.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                       AutomationProperties.Name="Contains files larger than 4 GB"
-                       ToolTipService.ToolTip="Contains files larger than 4 GB (FAT32 incompatible)" />
+            <Border Grid.Column="2"
+                    Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="6,2"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind Entry.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                    AutomationProperties.Name="Contains files larger than 4 GB (FAT32 incompatible)"
+                    ToolTipService.ToolTip="Contains files larger than 4 GB (FAT32 incompatible)">
+                <TextBlock Text="&gt; 4 GB"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="{ThemeResource AppWarningBrush}" />
+            </Border>
 
             <!-- Size -->
             <TextBlock Grid.Column="3"

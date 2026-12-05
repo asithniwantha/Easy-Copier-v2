@@ -6,14 +6,29 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:EasyCopier.Features.Settings"
     mc:Ignorable="d">
 
     <ScrollViewer Padding="24">
         <StackPanel Spacing="16">
-            <TextBlock Text="Games Settings" Style="{StaticResource SectionHeaderStyle}" />
+            <Grid>
+                <TextBlock x:Uid="GamesSettingsHeader" Text="Games Settings" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" />
+                <Button HorizontalAlignment="Right"
+                        MinHeight="32"
+                        Command="{x:Bind ViewModel.RestorePageDefaultsCommand}"
+                        CommandParameter="Games"
+                        ToolTipService.ToolTip="Reset pricing and metadata source settings to defaults"
+                        AutomationProperties.Name="Restore Games settings defaults">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE777;" FontSize="13"/>
+                        <TextBlock x:Uid="RestoreDefaultsLabel" Text="Restore defaults"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
 
             <!-- Pricing & Currency SettingsExpander -->
-            <controls:SettingsExpander Header="Pricing &amp; Currency"
+            <controls:SettingsExpander x:Uid="GamesPricingExpander"
+                                       Header="Pricing &amp; Currency"
                                        Description="Configure currency symbol, per-GB pricing, and size-tier charges"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>
@@ -73,46 +88,17 @@
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>
 
-            <!-- Game Source Folders SettingsExpander -->
-            <controls:SettingsExpander Header="Game Source Folders"
-                                       Description="Manage directories scanned for game titles"
-                                       ItemsSource="{x:Bind ViewModel.GameSourceFolders, Mode=OneWay}"
-                                       IsExpanded="True">
-                <controls:SettingsExpander.HeaderIcon>
-                    <FontIcon Glyph="&#xE8F4;"/>
-                </controls:SettingsExpander.HeaderIcon>
-                <Button Command="{x:Bind ViewModel.AddNewSourceFolderCommand}" CommandParameter="Game">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                        <TextBlock Text="Add Folder"/>
-                    </StackPanel>
-                </Button>
-                <controls:SettingsExpander.ItemTemplate>
-                    <DataTemplate x:DataType="x:String">
-                        <controls:SettingsCard Header="{x:Bind}">
-                            <controls:SettingsCard.HeaderIcon>
-                                <FontIcon Glyph="&#xE8F4;"/>
-                            </controls:SettingsCard.HeaderIcon>
-                            <Button Command="{Binding ElementName=RootPage, Path=ViewModel.RemoveSourceFolderByPathCommand}"
-                                    CommandParameter="{x:Bind}"
-                                    AutomationProperties.Name="Remove game folder"
-                                    ToolTipService.ToolTip="Remove folder"
-                                    Padding="8,6">
-                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                            </Button>
-                        </controls:SettingsCard>
-                    </DataTemplate>
-                </controls:SettingsExpander.ItemTemplate>
-                <controls:SettingsExpander.ItemsFooter>
-                    <controls:SettingsCard Visibility="{x:Bind ViewModel.HasNoGameSourceFolders, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                                           Header="No game folders added yet"
-                                           Description="Click 'Add Folder' above to add a source directory">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE7FC;"/>
-                        </controls:SettingsCard.HeaderIcon>
-                    </controls:SettingsCard>
-                </controls:SettingsExpander.ItemsFooter>
-            </controls:SettingsExpander>
+            <!-- Game Source Folders -->
+            <local:SourceFoldersControl Header="Game Source Folders"
+                                        Description="Manage directories scanned for game titles"
+                                        EmptyTitle="No game folders added yet"
+                                        EmptyIconGlyph="&#xE7FC;"
+                                        CategoryParameter="Game"
+                                        AddButtonAutomationName="Add game source folder"
+                                        ItemsSource="{x:Bind ViewModel.GameFolderItems, Mode=OneWay}"
+                                        HasNoFolders="{x:Bind ViewModel.HasNoGameSourceFolders, Mode=OneWay}"
+                                        AddCommand="{x:Bind ViewModel.AddNewSourceFolderCommand}"
+                                        RemoveCommand="{x:Bind ViewModel.RemoveSourceFolderByPathCommand}" />
 
             <!-- Game Cover Art & Metadata SettingsCard -->
             <controls:SettingsCard Header="Cover Art &amp; System Requirements"
@@ -145,7 +131,8 @@
             </controls:SettingsCard>
 
             <!-- Metadata Sources Expander -->
-            <controls:SettingsExpander Header="Metadata Sources"
+            <controls:SettingsExpander x:Uid="GamesMetadataExpander"
+                                       Header="Metadata Sources"
                                        Description="Enable or disable individual online providers for covers, requirements, and categories"
                                        IsExpanded="False">
                 <controls:SettingsExpander.HeaderIcon>

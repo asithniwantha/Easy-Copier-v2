@@ -82,17 +82,34 @@ public static class FormattingHelpers
     }
 
     /// <summary>
-    /// Formats an empty state message for a library tab, reflecting whether a search query is active.
+    /// Formats an empty state message for a library tab, explaining whether folders are missing, a filter/search matched nothing, or folders are empty.
     /// </summary>
     /// <param name="entityPlural">The plural display name of the entity (e.g. "games", "apps", "films/TV series", "OS images").</param>
     /// <param name="folderType">The singular display name of the folder type (e.g. "game", "app", "film/TV", "OS image").</param>
     /// <param name="searchText">The active search query string.</param>
+    /// <param name="hasConfiguredFolders">Whether at least one source folder is configured for this library category.</param>
+    /// <param name="hasCategoryFilter">Whether a non-default category filter is active.</param>
     /// <returns>A formatted message describing the empty or filtered state.</returns>
-    public static string FormatEmptyLibraryMessage(string entityPlural, string folderType, string? searchText)
+    public static string FormatEmptyLibraryMessage(
+        string entityPlural,
+        string folderType,
+        string? searchText,
+        bool hasConfiguredFolders = true,
+        bool hasCategoryFilter = false)
     {
-        return string.IsNullOrWhiteSpace(searchText)
-            ? $"No {entityPlural} found. Add a {folderType} folder in Settings and scan your library."
-            : $"No {entityPlural} match \"{searchText}\".";
+        if (!string.IsNullOrWhiteSpace(searchText))
+        {
+            return $"No {entityPlural} match \"{searchText}\".";
+        }
+
+        if (hasCategoryFilter)
+        {
+            return $"No {entityPlural} match the selected category filter.";
+        }
+
+        return hasConfiguredFolders
+            ? $"No {entityPlural} found in your configured {folderType} folders."
+            : $"No {folderType} folders configured. Add a {folderType} folder to scan your library.";
     }
 }
 

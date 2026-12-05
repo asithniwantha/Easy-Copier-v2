@@ -64,6 +64,21 @@ public sealed partial class LibraryCatalogService
     public partial bool IsScanning { get; set; }
 
     [ObservableProperty]
+    public partial int ScannedItemsCount { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyGamesMessage))]
+    public partial bool HasGameFoldersConfigured { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyAppsMessage))]
+    public partial bool HasAppFoldersConfigured { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyTvAndFilmsMessage))]
+    public partial bool HasTvAndFilmFoldersConfigured { get; set; } = true;
+
+    [ObservableProperty]
     public partial string StatusMessage { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -100,13 +115,63 @@ public sealed partial class LibraryCatalogService
     public bool IsTvAndFilmsEmpty => !IsScanning && TvAndFilms.Count == 0;
 
     /// <inheritdoc />
-    public string EmptyGamesMessage => FormattingHelpers.FormatEmptyLibraryMessage("games", "game", GamesSearchText);
+    public string EmptyGamesMessage => FormattingHelpers.FormatEmptyLibraryMessage(
+        "games",
+        "game",
+        GamesSearchText,
+        HasGameFoldersConfigured,
+        SelectedCategory != GameCategory.All);
 
     /// <inheritdoc />
-    public string EmptyAppsMessage => FormattingHelpers.FormatEmptyLibraryMessage("apps", "app", AppsSearchText);
+    public string EmptyAppsMessage => FormattingHelpers.FormatEmptyLibraryMessage(
+        "apps",
+        "app",
+        AppsSearchText,
+        HasAppFoldersConfigured,
+        SelectedCategory != GameCategory.All);
 
     /// <inheritdoc />
-    public string EmptyTvAndFilmsMessage => FormattingHelpers.FormatEmptyLibraryMessage("films/TV series", "film/TV", TvAndFilmsSearchText);
+    public string EmptyTvAndFilmsMessage => FormattingHelpers.FormatEmptyLibraryMessage(
+        "films/TV series",
+        "film/TV",
+        TvAndFilmsSearchText,
+        HasTvAndFilmFoldersConfigured,
+        SelectedCategory != GameCategory.All);
+
+    /// <inheritdoc />
+    public void ClearFiltersForCategory(LibraryCategory category)
+    {
+        switch (category)
+        {
+            case LibraryCategory.Game:
+                GamesSearchText = string.Empty;
+                SelectedCategory = GameCategory.All;
+                break;
+            case LibraryCategory.App:
+                AppsSearchText = string.Empty;
+                SelectedCategory = GameCategory.All;
+                break;
+            case LibraryCategory.TvAndFilm:
+                TvAndFilmsSearchText = string.Empty;
+                SelectedCategory = GameCategory.All;
+                break;
+        }
+    }
+
+    /// <inheritdoc />
+    public void RequestAddFolder(LibraryCategory category)
+    {
+        string key = category switch
+        {
+            LibraryCategory.Game => "Game",
+            LibraryCategory.App => "App",
+            LibraryCategory.TvAndFilm => "TvAndFilm",
+            LibraryCategory.OsImage => "OsImage",
+            _ => "Game"
+        };
+
+        _ = Messenger.Send(new RequestAddSourceFolderMessage(key));
+    }
 
     /// <inheritdoc />
     public IRelayCommand ToggleTvAndFilmsSortDirectionCommand => ToggleTvAndFilmsSortDirectionInternalCommand;
@@ -181,6 +246,7 @@ public sealed partial class LibraryCatalogService
         try
         {
             AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+            _ = _dispatcherService.TryEnqueue(() => UpdateConfiguredFolderFlags(settings));
             LibraryCacheSnapshot? cache = await _libraryCacheService.LoadCacheAsync().ConfigureAwait(false);
 
             if (cache != null)
@@ -230,6 +296,7 @@ public sealed partial class LibraryCatalogService
             _ = _dispatcherService.TryEnqueue(() =>
             {
                 IsScanning = true;
+                ScannedItemsCount = 0;
                 _allGames.Clear();
                 _allApps.Clear();
                 _allTvAndFilms.Clear();
@@ -242,6 +309,7 @@ public sealed partial class LibraryCatalogService
             });
 
             AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+            _ = _dispatcherService.TryEnqueue(() => UpdateConfiguredFolderFlags(settings));
             if (!HasCoreSourceFolders(settings))
             {
                 await _libraryCacheService.InvalidateCacheAsync().ConfigureAwait(false);
@@ -278,6 +346,7 @@ public sealed partial class LibraryCatalogService
                 _allTvAndFilms.Clear();
                 _allTvAndFilms.AddRange(tvAndFilms);
 
+                ScannedItemsCount = _allGames.Count + _allApps.Count + _allTvAndFilms.Count;
                 ApplyAllFilters();
 
                 StatusMessage = _allGames.Count == 0 && _allApps.Count == 0 && _allTvAndFilms.Count == 0
@@ -675,6 +744,18 @@ public sealed partial class LibraryCatalogService
         {
             ApplyTvAndFilmsFilter();
         }
+
+        if (gamesAdded || appsAdded || tvAndFilmsAdded)
+        {
+            ScannedItemsCount = _allGames.Count + _allApps.Count + _allTvAndFilms.Count;
+        }
+    }
+
+    private void UpdateConfiguredFolderFlags(AppSettings settings)
+    {
+        HasGameFoldersConfigured = settings.GameSourceFolders.Count > 0;
+        HasAppFoldersConfigured = settings.AppSourceFolders.Count > 0;
+        HasTvAndFilmFoldersConfigured = (settings.TvAndFilmSourceFolders?.Count ?? 0) > 0;
     }
 
     /// <summary>Holds entries discovered during a scan until the next batched UI update.</summary>

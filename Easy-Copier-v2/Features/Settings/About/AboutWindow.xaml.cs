@@ -30,5 +30,13 @@ public sealed partial class AboutWindow : Window
         InitializeComponent();
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 540, 780);
     }
+
+    private void EscapeAccelerator_Invoked(
+        Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+        Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        Close();
+    }
 }
 

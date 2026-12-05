@@ -173,6 +173,15 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void ToggleSmartAdderAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (ViewModel?.SmartAdderViewModel.ToggleOpenCommand.CanExecute(null) == true)
+        {
+            ViewModel.SmartAdderViewModel.ToggleOpenCommand.Execute(null);
+            args.Handled = true;
+        }
+    }
+
     private void SwitchTab1Accelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
         SwitchTab(LibraryTabIndex.Games, args);
 

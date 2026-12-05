@@ -822,8 +822,22 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
     private static string ToUtcTimestampString(DateTime timestamp) =>
         ToUtcDateTime(timestamp).ToString("O", CultureInfo.InvariantCulture);
 
+    private static string BuildOrderByClause(HistorySortColumn sortBy, bool sortDescending)
+    {
+        string direction = sortDescending ? "DESC" : "ASC";
+        return sortBy switch
+        {
+            HistorySortColumn.GameName => $"ORDER BY GameName COLLATE NOCASE {direction}, Timestamp DESC",
+            HistorySortColumn.Status => $"ORDER BY COALESCE(NULLIF(StatusText, ''), CASE WHEN IsSuccess = 1 THEN 'Completed' ELSE 'Failed' END) COLLATE NOCASE {direction}, Timestamp DESC",
+            HistorySortColumn.BytesTransferred => $"ORDER BY BytesTransferred {direction}, Timestamp DESC",
+            HistorySortColumn.Amount => $"ORDER BY Amount {direction}, Timestamp DESC",
+            HistorySortColumn.DurationMs => $"ORDER BY DurationMs {direction}, Timestamp DESC",
+            _ => $"ORDER BY Timestamp {direction}"
+        };
+    }
+
     /// <inheritdoc />
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Parameterized query using internally constructed WHERE clauses with parameter objects.")]
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Parameterized query using internally constructed WHERE/ORDER BY clauses with compile-time constants.")]
     public async Task<PagedResult<CopyHistoryRecord>> GetPagedRecordsAsync(
         DateTime? startDate = null,
         DateTime? endDate = null,
@@ -831,6 +845,8 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
         string? searchPattern = null,
         int page = 1,
         int pageSize = 50,
+        HistorySortColumn sortBy = HistorySortColumn.Timestamp,
+        bool sortDescending = true,
         CancellationToken cancellationToken = default)
     {
         page = Math.Max(1, page);
@@ -838,6 +854,7 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
         int offset = (page - 1) * pageSize;
 
         (string whereClause, List<SqliteParameter> parameters) = BuildWhereClause(startDate, endDate, statusFilter, searchPattern);
+        string orderByClause = BuildOrderByClause(sortBy, sortDescending);
 
         try
         {
@@ -870,7 +887,7 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                     SELECT {ListSelectColumns}
                     FROM CopyHistory
                     {whereClause}
-                    ORDER BY Timestamp DESC
+                    {orderByClause}
                     LIMIT $pageSize OFFSET $offset
                     """;
 
@@ -947,15 +964,18 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Parameterized query using internally constructed WHERE clauses with parameter objects.")]
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Parameterized query using internally constructed WHERE/ORDER BY clauses with compile-time constants.")]
     public async Task<List<CopyHistoryRecord>> GetAllFilteredRecordsAsync(
         DateTime? startDate = null,
         DateTime? endDate = null,
         TransferStatus? statusFilter = null,
         string? searchPattern = null,
+        HistorySortColumn sortBy = HistorySortColumn.Timestamp,
+        bool sortDescending = true,
         CancellationToken cancellationToken = default)
     {
         (string whereClause, List<SqliteParameter> parameters) = BuildWhereClause(startDate, endDate, statusFilter, searchPattern);
+        string orderByClause = BuildOrderByClause(sortBy, sortDescending);
         List<CopyHistoryRecord> records = [];
 
         try
@@ -966,7 +986,7 @@ public sealed class CopyHistoryService : ICopyHistoryService, IRecipient<Transfe
                 SELECT {ListSelectColumns}
                 FROM CopyHistory
                 {whereClause}
-                ORDER BY Timestamp DESC
+                {orderByClause}
                 """;
 
             foreach (SqliteParameter p in parameters)

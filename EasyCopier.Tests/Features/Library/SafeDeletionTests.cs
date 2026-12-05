@@ -187,5 +187,47 @@ public sealed class SafeDeletionTests
         Assert.Contains("permanently deleted", capturedMessage, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("remaining 1 item(s) will be moved to the Windows Recycle Bin", capturedMessage, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task DuplicateManagerViewModel_ComputesGroupSummaryAndPreviewMetrics()
+    {
+        DuplicateGroup group = new("SampleGame",
+        [
+            new DuplicateItemEntry("SampleGame", @"E:\Games\SampleGame", LibraryCategory.Game, 2048, new DateTime(2024, 1, 1)),
+            new DuplicateItemEntry("SampleGame", @"C:\Games\SampleGame", LibraryCategory.Game, 2048, new DateTime(2025, 1, 1))
+        ]);
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.Setup(s => s.GetDuplicateGroupsAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([group]);
+
+        Mock<ISafeDeletionService> deletionMock = new();
+        deletionMock.Setup(d => d.GetPathsWithoutRecycleBin(It.IsAny<IEnumerable<string>>()))
+            .Returns([@"E:\Games\SampleGame"]);
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        using DuplicateManagerViewModel vm = new(
+            scannerMock.Object,
+            deletionMock.Object,
+            settingsMock.Object,
+            Mock.Of<IDialogService>(),
+            CreateSyncDispatcher(),
+            NullLogger<DuplicateManagerViewModel>.Instance);
+
+        await vm.ScanDuplicatesAsync();
+        DuplicateGroupViewModel groupVm = Assert.Single(vm.DuplicateGroups);
+        Assert.Equal("Keeping all 2 copies", groupVm.GroupSelectionSummary);
+
+        vm.SelectOlderCopies();
+        Assert.Equal("Keep 1 \u2022 Delete 1 (2 KB)", groupVm.GroupSelectionSummary);
+        Assert.Equal("Permanent delete", groupVm.Entries[0].DispositionLabel);
+        Assert.Equal("Keep", groupVm.Entries[1].DispositionLabel);
+        Assert.True(vm.HasPermanentDeletions);
+        Assert.Equal("Delete 1 Permanently", vm.PrimaryDeleteButtonText);
+        Assert.Contains("Will remove 1 item(s) across 1 group(s), keep 1 copy/copies, and recover 2 KB.", vm.DeletionPreviewSummary, StringComparison.Ordinal);
+        Assert.Contains("without a Windows Recycle Bin", vm.PermanentDeletionWarningText, StringComparison.Ordinal);
+    }
 }
 

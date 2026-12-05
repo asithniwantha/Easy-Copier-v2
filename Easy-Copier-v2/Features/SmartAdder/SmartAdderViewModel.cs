@@ -18,6 +18,10 @@ public sealed partial class SmartAdderViewModel : ObservableObject
     private readonly IWindowService _windowService;
     private readonly ISmartAdderHistoryService _smartAdderHistoryService;
     private readonly ILogger<SmartAdderViewModel> _logger;
+    private List<string>? _undoCellValues;
+
+    /// <summary>Raised when the SmartAdder input list should receive keyboard focus.</summary>
+    public event EventHandler? FocusRequested;
 
     /// <summary>
     /// Gets or sets the total sum computed from all numeric input cells.
@@ -40,9 +44,23 @@ public sealed partial class SmartAdderViewModel : ObservableObject
     public partial bool IsListFocused { get; set; }
 
     /// <summary>
-    /// Gets a value indicating whether the SmartAdder panel should remain visible based on hover or focus state.
+    /// Gets or sets a value indicating whether the user pinned SmartAdder to stay open regardless of hover/focus.
     /// </summary>
-    public bool IsPanelVisible => IsHovering || IsListFocused;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPanelVisible))]
+    public partial bool IsPinnedOpen { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether an accidentally cleared cell list can be restored.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(UndoClearCommand))]
+    public partial bool CanUndoClear { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the SmartAdder panel should remain visible based on pin, hover, or focus state.
+    /// </summary>
+    public bool IsPanelVisible => IsPinnedOpen || IsHovering || IsListFocused;
 
     /// <summary>
     /// Gets the collection of dynamic numeric input cells.
@@ -149,6 +167,24 @@ public sealed partial class SmartAdderViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Toggles pinned visibility and requests focus when opening via keyboard shortcut.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleOpen()
+    {
+        if (IsPinnedOpen)
+        {
+            IsPinnedOpen = false;
+            IsHovering = false;
+            IsListFocused = false;
+            return;
+        }
+
+        IsPinnedOpen = true;
+        FocusRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
     /// Opens the SmartAdder calculation history dialog window.
     /// </summary>
     [RelayCommand]
@@ -158,12 +194,47 @@ public sealed partial class SmartAdderViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Restores the cell values captured prior to the most recent <see cref="ClearAllAsync"/> action.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanUndoClear))]
+    private void UndoClear()
+    {
+        if (_undoCellValues is null || _undoCellValues.Count == 0)
+        {
+            return;
+        }
+
+        foreach (NumberCell cell in Cells)
+        {
+            cell.PropertyChanged -= Cell_PropertyChanged;
+        }
+
+        Cells.Clear();
+        foreach (string value in _undoCellValues)
+        {
+            NumberCell restored = new() { InputValue = value };
+            restored.PropertyChanged += Cell_PropertyChanged;
+            Cells.Add(restored);
+        }
+
+        _undoCellValues = null;
+        CanUndoClear = false;
+        EnsureOneEmptyBottomCell();
+        RecalculateTotal();
+    }
+
+    /// <summary>
     /// Asynchronously logs the current valid entry list to history storage and resets all cells.
     /// </summary>
     /// <returns>A task representing the asynchronous clear and history recording operation.</returns>
     [RelayCommand]
     private async Task ClearAllAsync()
     {
+        List<string> snapshot = Cells
+            .Select(c => c.InputValue)
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .ToList();
+
         try
         {
             List<double> parsedValues = [];
@@ -200,6 +271,9 @@ public sealed partial class SmartAdderViewModel : ObservableObject
         TotalSum = 0;
 
         AddNewCell();
+
+        _undoCellValues = snapshot.Count > 0 ? snapshot : null;
+        CanUndoClear = _undoCellValues is not null;
     }
 }
 

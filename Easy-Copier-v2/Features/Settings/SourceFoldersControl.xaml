@@ -1,0 +1,75 @@
+<UserControl
+    x:Class="EasyCopier.Features.Settings.SourceFoldersControl"
+    x:Name="RootControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:EasyCopier.Features.Settings"
+    mc:Ignorable="d">
+
+    <controls:SettingsExpander Header="{x:Bind Header, Mode=OneWay}"
+                               Description="{x:Bind Description, Mode=OneWay}"
+                               ItemsSource="{x:Bind ItemsSource, Mode=OneWay}"
+                               IsExpanded="True">
+        <controls:SettingsExpander.HeaderIcon>
+            <FontIcon Glyph="&#xE8F4;"/>
+        </controls:SettingsExpander.HeaderIcon>
+        <Button Command="{x:Bind AddCommand, Mode=OneWay}"
+                CommandParameter="{x:Bind CategoryParameter, Mode=OneWay}"
+                MinHeight="32"
+                AutomationProperties.Name="{x:Bind AddButtonAutomationName, Mode=OneWay}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                <TextBlock Text="Add Folder"/>
+            </StackPanel>
+        </Button>
+        <controls:SettingsExpander.ItemTemplate>
+            <DataTemplate x:DataType="local:ValidatedSourceFolderItem">
+                <controls:SettingsCard Header="{x:Bind FolderPath}"
+                                       AutomationProperties.Name="{x:Bind AccessibleDescription}">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="{x:Bind StatusIconGlyph}"/>
+                    </controls:SettingsCard.HeaderIcon>
+                    <controls:SettingsCard.Description>
+                        <TextBlock Text="{x:Bind ValidationMessage}"
+                                   Visibility="{x:Bind IsInvalid, Converter={StaticResource BoolToVisibilityConverter}}"
+                                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                   TextWrapping="Wrap"/>
+                    </controls:SettingsCard.Description>
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border Padding="8,3"
+                                CornerRadius="4"
+                                Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                Visibility="{x:Bind IsInvalid, Converter={StaticResource BoolToVisibilityConverter}}"
+                                ToolTipService.ToolTip="{x:Bind ValidationMessage}">
+                            <TextBlock Text="Inaccessible"
+                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+                        </Border>
+                        <Button Command="{Binding RemoveCommand, ElementName=RootControl}"
+                                CommandParameter="{x:Bind FolderPath}"
+                                MinWidth="32"
+                                MinHeight="32"
+                                Padding="8,6"
+                                AutomationProperties.Name="Remove source folder"
+                                ToolTipService.ToolTip="Remove folder">
+                            <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                        </Button>
+                    </StackPanel>
+                </controls:SettingsCard>
+            </DataTemplate>
+        </controls:SettingsExpander.ItemTemplate>
+        <controls:SettingsExpander.ItemsFooter>
+            <controls:SettingsCard Visibility="{x:Bind HasNoFolders, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                   Header="{x:Bind EmptyTitle, Mode=OneWay}"
+                                   Description="Click 'Add Folder' above to add a source directory">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="{x:Bind EmptyIconGlyph, Mode=OneWay}"/>
+                </controls:SettingsCard.HeaderIcon>
+            </controls:SettingsCard>
+        </controls:SettingsExpander.ItemsFooter>
+    </controls:SettingsExpander>
+</UserControl>

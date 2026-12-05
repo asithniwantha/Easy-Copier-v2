@@ -114,5 +114,13 @@ public sealed partial class SettingsWindow : Window
             updateBindings();
         }
     }
+
+    private void EscapeAccelerator_Invoked(
+        Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+        Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        Close();
+    }
 }
 

@@ -84,6 +84,7 @@ public sealed partial class LibraryCardControl : UserControl
                 Entry = entry;
                 UpdateAccessibleName(entry);
                 CoverImage?.Opacity = 0.0;
+                CoverSkeleton?.Opacity = 1.0;
             }
         };
 
@@ -144,6 +145,8 @@ public sealed partial class LibraryCardControl : UserControl
         {
             img.Opacity = 1.0;
         }
+
+        CoverSkeleton?.Opacity = 0.0;
     }
 
     private void OpenFolderButton_Click(object sender, RoutedEventArgs e) =>

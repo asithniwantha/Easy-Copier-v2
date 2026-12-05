@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace EasyCopier.Features.SmartAdder;
 
@@ -33,14 +34,62 @@ public sealed partial class SmartAdderControl : UserControl
     public SmartAdderControl()
     {
         InitializeComponent();
+        Unloaded += (_, _) =>
+        {
+            if (ViewModel is not null)
+            {
+                ViewModel.FocusRequested -= OnViewModelFocusRequested;
+            }
+        };
     }
 
     private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is SmartAdderControl control && e.NewValue is SmartAdderViewModel newVm)
+        if (d is not SmartAdderControl control)
+        {
+            return;
+        }
+
+        if (e.OldValue is SmartAdderViewModel oldVm)
+        {
+            oldVm.FocusRequested -= control.OnViewModelFocusRequested;
+        }
+
+        if (e.NewValue is SmartAdderViewModel newVm)
         {
             control.DataContext = newVm;
+            newVm.FocusRequested += control.OnViewModelFocusRequested;
         }
+    }
+
+    private void OnViewModelFocusRequested(object? sender, EventArgs e)
+    {
+        _ = DispatcherQueue.TryEnqueue(() =>
+        {
+            TextBox? firstBox = FindFirstDescendant<TextBox>(CellsItemsControl);
+            _ = firstBox?.Focus(FocusState.Keyboard);
+        });
+    }
+
+    private static T? FindFirstDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            T? nested = FindFirstDescendant<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 }
 

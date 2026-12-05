@@ -47,5 +47,25 @@ public sealed class FormattingHelpersTests
         AppSettings defaultCurrency = new();
         Assert.Equal("Rs. 100", FormattingHelpers.FormatPrice(100, defaultCurrency));
     }
+
+    [Fact]
+    public void FormatEmptyLibraryMessage_ExplainsSearchCategoryAndMissingFolders()
+    {
+        Assert.Equal(
+            "No games match \"Hades\".",
+            FormattingHelpers.FormatEmptyLibraryMessage("games", "game", "Hades", hasConfiguredFolders: false));
+
+        Assert.Equal(
+            "No games match the selected category filter.",
+            FormattingHelpers.FormatEmptyLibraryMessage("games", "game", string.Empty, hasConfiguredFolders: true, hasCategoryFilter: true));
+
+        Assert.Equal(
+            "No game folders configured. Add a game folder to scan your library.",
+            FormattingHelpers.FormatEmptyLibraryMessage("games", "game", string.Empty, hasConfiguredFolders: false));
+
+        Assert.Equal(
+            "No games found in your configured game folders.",
+            FormattingHelpers.FormatEmptyLibraryMessage("games", "game", string.Empty, hasConfiguredFolders: true));
+    }
 }
 

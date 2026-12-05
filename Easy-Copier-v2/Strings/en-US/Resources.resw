@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+	<value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+	<value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+	<value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+	<value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- MainPage Shell -->
+  <data name="MainLibraryTitle.Text" xml:space="preserve">
+	<value>Library</value>
+  </data>
+  <data name="MainAddFolderButton.Label" xml:space="preserve">
+	<value>Add Folder</value>
+  </data>
+  <data name="MainScanLibraryButton.Label" xml:space="preserve">
+	<value>Scan Library</value>
+  </data>
+  <data name="MainDeselectAllButton.Label" xml:space="preserve">
+	<value>Deselect All</value>
+  </data>
+  <data name="MainHistoryButton.Label" xml:space="preserve">
+	<value>History</value>
+  </data>
+  <data name="MainSettingsButton.Label" xml:space="preserve">
+	<value>Settings</value>
+  </data>
+  <data name="MainAboutButton.Label" xml:space="preserve">
+	<value>About</value>
+  </data>
+  <data name="MainActionCenterToggleText.Text" xml:space="preserve">
+	<value>Action Center</value>
+  </data>
+  <data name="GamesSelectorItem.Text" xml:space="preserve">
+	<value>Games</value>
+  </data>
+  <data name="AppsSelectorItem.Text" xml:space="preserve">
+	<value>Apps</value>
+  </data>
+  <data name="TvAndFilmsSelectorItem.Text" xml:space="preserve">
+	<value>Films &amp; TV</value>
+  </data>
+  <data name="OsImagesSelectorItem.Text" xml:space="preserve">
+	<value>OS Images</value>
+  </data>
+
+  <!-- MainPage Notifications & Action Center -->
+  <data name="UpdateReadyBar.Title" xml:space="preserve">
+	<value>Update Ready</value>
+  </data>
+  <data name="UpdateAvailableBar.Title" xml:space="preserve">
+	<value>Update Available</value>
+  </data>
+  <data name="UpdateRestartApplyButton.Content" xml:space="preserve">
+	<value>Restart &amp; Apply</value>
+  </data>
+  <data name="UpdateDownloadButton.Content" xml:space="preserve">
+	<value>Download</value>
+  </data>
+  <data name="UpdateLaterButton.Content" xml:space="preserve">
+	<value>Later</value>
+  </data>
+  <data name="UpdateReleaseNotesLink.Content" xml:space="preserve">
+	<value>Release notes</value>
+  </data>
+  <data name="ActionCenterHeader.Text" xml:space="preserve">
+	<value>Action Center</value>
+  </data>
+  <data name="TargetDriveHeader.Text" xml:space="preserve">
+	<value>Target Drive</value>
+  </data>
+  <data name="NoDriveTitle.Text" xml:space="preserve">
+	<value>Insert a USB drive</value>
+  </data>
+  <data name="NoDriveSubtitle.Text" xml:space="preserve">
+	<value>Connect a removable drive to start copying</value>
+  </data>
+  <data name="NoDriveRefreshText.Text" xml:space="preserve">
+	<value>Refresh</value>
+  </data>
+  <data name="DriveComboBox.PlaceholderText" xml:space="preserve">
+	<value>Select a removable drive</value>
+  </data>
+  <data name="TransferQueueHeader.Text" xml:space="preserve">
+	<value>Transfer Queue</value>
+  </data>
+  <data name="ClearFinishedText.Text" xml:space="preserve">
+	<value>Clear finished</value>
+  </data>
+  <data name="EmptyQueueTitle.Text" xml:space="preserve">
+	<value>Your queue is empty</value>
+  </data>
+  <data name="EmptyQueueSubtitle.Text" xml:space="preserve">
+	<value>Select items and click Add to Copy Queue</value>
+  </data>
+  <data name="NoSelectionTitle.Text" xml:space="preserve">
+	<value>No items selected</value>
+  </data>
+  <data name="NoSelectionSubtitle.Text" xml:space="preserve">
+	<value>Select items from the library to copy</value>
+  </data>
+  <data name="DryRunCheckBox.Content" xml:space="preserve">
+	<value>Dry run (simulate copy without writing)</value>
+  </data>
+  <data name="AddToQueueButtonText.Text" xml:space="preserve">
+	<value>Add to Copy Queue</value>
+  </data>
+  <data name="OpenInRufusButtonText.Text" xml:space="preserve">
+	<value>Open in Rufus</value>
+  </data>
+
+  <!-- Settings Window & Pages -->
+  <data name="SettingsNavGeneral.Content" xml:space="preserve">
+	<value>General</value>
+  </data>
+  <data name="SettingsNavGames.Content" xml:space="preserve">
+	<value>Games</value>
+  </data>
+  <data name="SettingsNavApps.Content" xml:space="preserve">
+	<value>Apps</value>
+  </data>
+  <data name="SettingsNavFilmAndTv.Content" xml:space="preserve">
+	<value>Films &amp; TV</value>
+  </data>
+  <data name="SettingsNavOsImages.Content" xml:space="preserve">
+	<value>OS Images</value>
+  </data>
+  <data name="SettingsNavLogs.Content" xml:space="preserve">
+	<value>Logs &amp; Troubleshooting</value>
+  </data>
+  <data name="SettingsUnsavedText.Text" xml:space="preserve">
+	<value>Unsaved changes</value>
+  </data>
+  <data name="SettingsSavedText.Text" xml:space="preserve">
+	<value>All changes saved</value>
+  </data>
+  <data name="SettingsOpenDataFolderButton.Content" xml:space="preserve">
+	<value>Open Data Folder</value>
+  </data>
+  <data name="SettingsApplyButton.Content" xml:space="preserve">
+	<value>Apply</value>
+  </data>
+  <data name="SettingsSaveAndCloseButton.Content" xml:space="preserve">
+	<value>Save and Close</value>
+  </data>
+  <data name="GeneralSettingsHeader.Text" xml:space="preserve">
+	<value>General Settings</value>
+  </data>
+  <data name="GamesSettingsHeader.Text" xml:space="preserve">
+	<value>Games Settings</value>
+  </data>
+  <data name="AppsSettingsHeader.Text" xml:space="preserve">
+	<value>Apps Settings</value>
+  </data>
+  <data name="FilmAndTvSettingsHeader.Text" xml:space="preserve">
+	<value>Films &amp; TV Settings</value>
+  </data>
+  <data name="OsImagesSettingsHeader.Text" xml:space="preserve">
+	<value>OS Images Settings</value>
+  </data>
+  <data name="LogsSettingsHeader.Text" xml:space="preserve">
+	<value>Logs &amp; Troubleshooting</value>
+  </data>
+  <data name="RestoreDefaultsLabel.Text" xml:space="preserve">
+	<value>Restore defaults</value>
+  </data>
+  <data name="GeneralStartupExpander.Header" xml:space="preserve">
+	<value>Startup &amp; Windows Integration</value>
+  </data>
+  <data name="GeneralStartupExpander.Description" xml:space="preserve">
+	<value>Configure how Easy Copier interacts with Windows on launch</value>
+  </data>
+  <data name="GeneralUpdatesExpander.Header" xml:space="preserve">
+	<value>Updates &amp; Maintenance</value>
+  </data>
+  <data name="GeneralUpdatesExpander.Description" xml:space="preserve">
+	<value>Manage updates and database maintenance tools</value>
+  </data>
+  <data name="GeneralNotificationsExpander.Header" xml:space="preserve">
+	<value>Notifications &amp; Feedback</value>
+  </data>
+  <data name="GeneralNotificationsExpander.Description" xml:space="preserve">
+	<value>Manage audio and visual alerts for transfer operations</value>
+  </data>
+  <data name="GeneralVerificationExpander.Header" xml:space="preserve">
+	<value>Data Verification &amp; Integrity</value>
+  </data>
+  <data name="GeneralVerificationExpander.Description" xml:space="preserve">
+	<value>Configure post-copy file size and cryptographic checksum validation</value>
+  </data>
+  <data name="GamesPricingExpander.Header" xml:space="preserve">
+	<value>Pricing &amp; Currency</value>
+  </data>
+  <data name="GamesPricingExpander.Description" xml:space="preserve">
+	<value>Configure currency symbol, per-GB pricing, and size-tier charges</value>
+  </data>
+  <data name="GamesMetadataExpander.Header" xml:space="preserve">
+	<value>Metadata Sources</value>
+  </data>
+  <data name="GamesMetadataExpander.Description" xml:space="preserve">
+	<value>Enable or disable individual online providers for covers, requirements, and categories</value>
+  </data>
+  <data name="LogsEventLogsCard.Header" xml:space="preserve">
+	<value>Application Event Logs</value>
+  </data>
+  <data name="LogsEventLogsCard.Description" xml:space="preserve">
+	<value>Open the local folder containing diagnostic log files for troubleshooting</value>
+  </data>
+  <data name="OpenLogsFolderButtonText.Text" xml:space="preserve">
+	<value>Open Logs Folder</value>
+  </data>
+</root>

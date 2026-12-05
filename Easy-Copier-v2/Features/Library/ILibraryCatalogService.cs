@@ -16,7 +16,12 @@ public interface ILibraryCatalogService : INotifyPropertyChanged, IDisposable
     ObservableCollection<GameEntry> TvAndFilms { get; }
 
     bool IsScanning { get; }
+    int ScannedItemsCount { get; }
     string StatusMessage { get; }
+
+    bool HasGameFoldersConfigured { get; }
+    bool HasAppFoldersConfigured { get; }
+    bool HasTvAndFilmFoldersConfigured { get; }
 
     GameCategory SelectedCategory { get; set; }
     IReadOnlyList<GameCategory> AvailableCategories { get; }
@@ -38,6 +43,16 @@ public interface ILibraryCatalogService : INotifyPropertyChanged, IDisposable
     string EmptyGamesMessage { get; }
     string EmptyAppsMessage { get; }
     string EmptyTvAndFilmsMessage { get; }
+
+    /// <summary>
+    /// Clears active search and category filters for the specified library category.
+    /// </summary>
+    void ClearFiltersForCategory(LibraryCategory category);
+
+    /// <summary>
+    /// Requests opening Settings to add a source folder for the specified library category.
+    /// </summary>
+    void RequestAddFolder(LibraryCategory category);
 
     /// <summary>
     /// Loads persisted library cache (if valid) or triggers an initial scan when configured.

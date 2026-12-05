@@ -14,9 +14,13 @@
     </Window.SystemBackdrop>
 
     <Grid Padding="24" RowSpacing="16">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -102,11 +106,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:DuplicateGroupViewModel">
                             <Border Margin="0,0,0,12"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="10"
-                                    Padding="16">
+                                    Style="{StaticResource SurfaceCardStyle}">
                                 <StackPanel Spacing="12">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -122,6 +122,11 @@
                                             <Border Background="{ThemeResource AccentFillColorTertiaryBrush}" CornerRadius="6" Padding="8,2">
                                                 <TextBlock Text="{x:Bind CopiesCountText}"
                                                            FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                            </Border>
+                                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,2">
+                                                <TextBlock Text="{x:Bind GroupSelectionSummary, Mode=OneWay}"
+                                                           FontSize="12" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             </Border>
                                         </StackPanel>
 
@@ -158,6 +163,7 @@
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
 
                                                     <CheckBox Grid.Column="0" IsChecked="{x:Bind IsMarkedForDeletion, Mode=TwoWay}"
@@ -172,12 +178,23 @@
                                                                    TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
 
-                                                    <TextBlock Grid.Column="3" Text="{x:Bind FormattedDate}"
+                                                    <Border Grid.Column="3"
+                                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                            CornerRadius="4" Padding="6,2"
+                                                            Margin="12,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind DispositionLabel, Mode=OneWay}"
+                                                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                    </Border>
+
+                                                    <TextBlock Grid.Column="4" Text="{x:Bind FormattedDate}"
                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                Style="{ThemeResource CaptionTextBlockStyle}"
                                                                VerticalAlignment="Center" Margin="16,0,16,0"/>
 
-                                                    <TextBlock Grid.Column="4" Text="{x:Bind FormattedSize}"
+                                                    <TextBlock Grid.Column="5" Text="{x:Bind FormattedSize}"
                                                                FontWeight="SemiBold"
                                                                Style="{ThemeResource BodyTextBlockStyle}"
                                                                VerticalAlignment="Center"/>
@@ -193,7 +210,20 @@
             </ScrollViewer>
         </Grid>
 
-        <Grid Grid.Row="2" ColumnSpacing="12">
+        <StackPanel Grid.Row="2" Spacing="6">
+            <InfoBar IsOpen="{x:Bind ViewModel.HasSelection, Mode=OneWay}"
+                     IsClosable="False"
+                     Severity="Informational"
+                     Title="Cleanup Preview"
+                     Message="{x:Bind ViewModel.DeletionPreviewSummary, Mode=OneWay}" />
+            <InfoBar IsOpen="{x:Bind ViewModel.HasPermanentDeletions, Mode=OneWay}"
+                     IsClosable="False"
+                     Severity="Warning"
+                     Title="Permanent Deletion on Removable / Network Storage"
+                     Message="{x:Bind ViewModel.PermanentDeletionWarningText, Mode=OneWay}" />
+        </StackPanel>
+
+        <Grid Grid.Row="3" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -219,7 +249,7 @@
                     Style="{ThemeResource AccentButtonStyle}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                    <TextBlock Text="Recycle Selected"/>
+                    <TextBlock Text="{x:Bind ViewModel.PrimaryDeleteButtonText, Mode=OneWay}"/>
                 </StackPanel>
             </Button>
         </Grid>

@@ -292,5 +292,70 @@ public sealed class SettingsViewModelTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task LoadSettingsAsync_PopulatesInlineFolderValidationItemsForMissingAndUnreachableShares()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings
+        {
+            GameSourceFolders = [@"C:\Games", @"Z:\MissingLocal"],
+            AppSourceFolders = [@"\\server\missing-share"]
+        });
+
+        _folderValidatorMock
+            .Setup(v => v.ValidateSourceFoldersAsync(It.IsAny<IEnumerable<string>>()))
+            .ReturnsAsync((IEnumerable<string> paths) =>
+                [.. paths.Select(p => new SourceFolder(p, p == @"C:\Games", DateTime.UtcNow))]);
+
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        Assert.Equal(2, vm.GameFolderItems.Count);
+        Assert.True(vm.GameFolderItems[0].IsValid);
+        Assert.Equal(string.Empty, vm.GameFolderItems[0].ValidationMessage);
+
+        Assert.False(vm.GameFolderItems[1].IsValid);
+        Assert.Contains("missing or inaccessible", vm.GameFolderItems[1].ValidationMessage, StringComparison.OrdinalIgnoreCase);
+
+        ValidatedSourceFolderItem uncItem = Assert.Single(vm.AppFolderItems);
+        Assert.False(uncItem.IsValid);
+        Assert.Contains("network share", uncItem.ValidationMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_TracksUnsavedChangesAndRestoresPageDefaults()
+    {
+        _settingsServiceMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings
+        {
+            AutoScanOnStartup = false,
+            PriceTier1 = 250,
+            CurrencySymbol = "$",
+            AppFileExtensions = ".dmg",
+            GameSourceFolders = [@"D:\Games"]
+        });
+
+        using SettingsViewModel vm = CreateViewModel();
+        await vm.LoadSettingsAsync();
+
+        Assert.False(vm.HasUnsavedChanges);
+        Assert.Equal("All changes saved", vm.SaveStateLabel);
+
+        vm.AutoScanOnStartup = true;
+        Assert.True(vm.HasUnsavedChanges);
+        Assert.Equal("Unsaved changes", vm.SaveStateLabel);
+
+        await vm.SaveSettingsCommand.ExecuteAsync(null);
+        Assert.False(vm.HasUnsavedChanges);
+        Assert.Equal("All changes saved", vm.SaveStateLabel);
+
+        vm.RestorePageDefaultsCommand.Execute("Games");
+        Assert.Equal("100", vm.PriceTier1);
+        Assert.Equal("Rs.", vm.CurrencySymbol);
+        Assert.Single(vm.GameSourceFolders);
+        Assert.True(vm.HasUnsavedChanges);
+
+        vm.RestorePageDefaultsCommand.Execute("Apps");
+        Assert.Equal(".exe,.msi,.rar,.zip", vm.AppFileExtensions);
+    }
 }
 

@@ -308,38 +308,38 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 
 ### 7D — Library & details
 
-- [ ] **7.18 Card polish**
+- [x] **7.18 Card polish**
   - Selected-state visual (accent border + checkmark overlay), fixed placeholder cover while loading (skeleton/shimmer instead of pop-in), badge legend for "> 4 GB (FAT32)", consistent cover aspect ratios, and `DecodePixelWidth` in addition to the current `DecodePixelHeight` to cap memory.
 
-- [ ] **7.19 Loading, empty and error states**
+- [x] **7.19 Loading, empty and error states**
   - Ensure the scan `ProgressRing` and the "no items" message never show together; show "Scanning… N found" text and a determinate progress when counts are known; explain *why* a library is empty (no folders configured → "Add folder" button; search has no match → "Clear filters").
 
-- [ ] **7.20 Details flyouts**
+- [x] **7.20 Details flyouts**
   - Game/Video/OS-image flyouts are fixed `MaxHeight="400"/"320"` scrollers. Convert to a side `ContentDialog`/`TeachingTip`-style panel or an expandable details pane with a larger cover, a copy-path button, and a primary "Add to queue" action.
 
-- [ ] **7.21 Duplicate Manager clarity**
+- [x] **7.21 Duplicate Manager clarity**
   - Add a preview of what will be deleted (total recoverable size, per-group keep/delete summary), a stronger final confirmation naming the number of items, and a note when deletion on removable/network drives is permanent (ties to 2.6).
 
 ### 7E — History, Settings, SmartAdder
 
-- [ ] **7.22 History page**
+- [x] **7.22 History page**
   - Keep the 3-tier layout. Add column sorting, a date-range presets bar, "copy path"/"open folder" row actions, a failed-only filter chip, and a visible empty state. Chart bars (`FontSize="10"` labels, 42 px columns) need tooltips with values and a text alternative for accessibility.
 
-- [ ] **7.23 Settings window**
+- [x] **7.23 Settings window**
   - Opened as a separate window with one page per source type, each repeating the same folder-list UI. Extract a reusable "Source folders" control, add inline validation (missing folder, unreachable share), a "Restore defaults" button per page, and apply changes with a visible saved/unsaved indicator.
 
-- [ ] **7.24 SmartAdder**
+- [x] **7.24 SmartAdder**
   - Improve discoverability (shortcut to open, always-on-top toggle), clear/undo for the cell list, and ensure negative-number coloring does not rely on color alone (add a minus sign/icon).
 
 ### 7F — Consistency & localization
 
-- [ ] **7.25 Design tokens and shared styles**
+- [x] **7.25 Design tokens and shared styles**
   - Consolidate spacing, corner radii (4/6/8/10 are mixed), card styles and icon sizes into `Shared/UI/Styles.xaml` tokens; replace one-off `FontFamily="Consolas"`/size values with named styles. Avoid per-page `ListView` item templates that duplicate row layouts.
 
-- [ ] **7.26 Localization readiness**
+- [x] **7.26 Localization readiness**
   - No `x:Uid`/resource files are used and strings are inline. Move user-visible strings to `Strings/en-US/Resources.resw` and apply `x:Uid` incrementally (start with MainPage, then Settings), so future translation does not require code changes.
 
-- [ ] **7.27 Final UX pass**
+- [x] **7.27 Final UX pass**
   - Run Accessibility Insights/Narrator on each window; verify focus order, Esc/Enter behavior in every window and dialog, screen-reader announcements for queue changes, and visual parity in Light/Dark/High Contrast.
 
 ---
@@ -354,4 +354,4 @@ Findings come from reading `MainPage.xaml`, the four library tab views, `Library
 | 4 | Performance | ☑ |
 | 5 | Architecture & product | ☑ |
 | 6 | Build, tests, release | ☑ |
-| 7 | UI / UX improvements | ☐ |
+| 7 | UI / UX improvements | ☑ |

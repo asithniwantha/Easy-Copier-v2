@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.History.Models;
+using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Models;
 using EasyCopier.Shared.Platform;
@@ -42,17 +43,30 @@ public enum StatusFilter
 /// spatial reporting density, and CSV exports.
 /// </summary>
 public partial class HistoryViewModel
-    : ObservableRecipient, IRecipient<TransferBatchCompletedMessage>
+    : ObservableRecipient,
+      ICloseableViewModel,
+      IRecipient<TransferBatchCompletedMessage>,
+      IRecipient<SettingsChangedMessage>
 {
     private readonly ICopyHistoryService _copyHistoryService;
     private readonly IReportService _reportService;
     private readonly IFilePickerService _filePickerService;
     private readonly IHistoryAnalysisService _historyAnalysisService;
     private readonly IDispatcherService _dispatcherService;
+    private readonly IClipboardService? _clipboardService;
+    private readonly IProcessService? _processService;
+    private readonly ISettingsService? _settingsService;
     private readonly ILogger<HistoryViewModel>? _logger;
 
     private bool _isInitialized;
     private int _drawerSelectionVersion;
+    private bool _isSyncingStatusChip;
+
+    /// <inheritdoc />
+    public event EventHandler? CloseRequested;
+
+    /// <inheritdoc />
+    public void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
     public const string FilterToday = "Today";
     public const string FilterLast7Days = "Last 7 Days";
@@ -69,6 +83,7 @@ public partial class HistoryViewModel
     private static readonly string[] DefaultStatusFilterStrings = [StatusAll, StatusCompleted, StatusFailed, StatusSkipped, StatusCancelled];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FormattedTotalRevenue))]
     public partial HistoryStats SelectedFilterStats { get; set; } = new(0, 0, 0, 0, "0%");
 
     [ObservableProperty]
@@ -81,6 +96,9 @@ public partial class HistoryViewModel
     public partial string StatusMessage { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveFilters))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateTitle))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateSubtitle))]
     public partial string SearchQuery { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -99,13 +117,31 @@ public partial class HistoryViewModel
     /// <summary>Gets the active row density label for the UI toggle button.</summary>
     public string DensityLabel => IsCompactDensity ? "Compact" : "Comfortable";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FormattedTotalRevenue))]
+    public partial string CurrencySymbol { get; set; } = "Rs.";
+
+    [ObservableProperty]
+    public partial bool IsPricingEnabled { get; set; } = true;
+
+    /// <summary>Gets the formatted revenue total using the configured currency symbol.</summary>
+    public string FormattedTotalRevenue => FormattingHelpers.FormatPrice(
+        SelectedFilterStats.TotalAmount,
+        new AppSettings { EnablePricing = true, CurrencySymbol = CurrencySymbol });
+
     public IReadOnlyList<DateFilter> AvailableDateFilters { get; } = Enum.GetValues<DateFilter>();
     public IReadOnlyList<StatusFilter> AvailableStatusFilters { get; } = Enum.GetValues<StatusFilter>();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveFilters))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateTitle))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateSubtitle))]
     public partial DateFilter SelectedDateFilter { get; set; } = DateFilter.Today;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveFilters))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateTitle))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateSubtitle))]
     public partial StatusFilter SelectedStatusFilter { get; set; } = StatusFilter.All;
 
     [ObservableProperty]
@@ -115,10 +151,80 @@ public partial class HistoryViewModel
     public partial ObservableCollection<string> AvailableStatusFilterStrings { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTodayPreset))]
+    [NotifyPropertyChangedFor(nameof(IsLast7DaysPreset))]
+    [NotifyPropertyChangedFor(nameof(IsThisMonthPreset))]
+    [NotifyPropertyChangedFor(nameof(IsAllTimePreset))]
     public partial string SelectedDateFilterString { get; set; }
 
     [ObservableProperty]
     public partial string SelectedStatusFilterString { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsFailedOnlyFilter { get; set; }
+
+    /// <summary>Gets whether the Today date preset is selected.</summary>
+    public bool IsTodayPreset => SelectedDateFilterString == FilterToday;
+
+    /// <summary>Gets whether the Last 7 Days date preset is selected.</summary>
+    public bool IsLast7DaysPreset => SelectedDateFilterString == FilterLast7Days;
+
+    /// <summary>Gets whether the This Month date preset is selected.</summary>
+    public bool IsThisMonthPreset => SelectedDateFilterString == FilterThisMonth;
+
+    /// <summary>Gets whether the All Time date preset is selected.</summary>
+    public bool IsAllTimePreset => SelectedDateFilterString == FilterAllTime;
+
+    /// <summary>Gets whether any non-default search or filter is active.</summary>
+    public bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(SearchQuery)
+        || SelectedStatusFilter != StatusFilter.All
+        || SelectedDateFilter != DateFilter.Custom;
+
+    /// <summary>Gets the primary empty-state title depending on whether filters are active.</summary>
+    public string EmptyStateTitle => HasActiveFilters
+        ? "No transfers match your filters"
+        : "No transfer history yet";
+
+    /// <summary>Gets the supporting empty-state description.</summary>
+    public string EmptyStateSubtitle => HasActiveFilters
+        ? "Try clearing filters or widening the selected date range."
+        : "Completed, failed, skipped, and cancelled transfers will appear here.";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(NameSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(SizeSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PriceSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(DurationSortGlyph))]
+    public partial HistorySortColumn SortColumn { get; set; } = HistorySortColumn.Timestamp;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(NameSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(SizeSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(PriceSortGlyph))]
+    [NotifyPropertyChangedFor(nameof(DurationSortGlyph))]
+    public partial bool SortDescending { get; set; } = true;
+
+    public string StatusSortGlyph => GetSortGlyph(HistorySortColumn.Status);
+    public string NameSortGlyph => GetSortGlyph(HistorySortColumn.GameName);
+    public string SizeSortGlyph => GetSortGlyph(HistorySortColumn.BytesTransferred);
+    public string PriceSortGlyph => GetSortGlyph(HistorySortColumn.Amount);
+    public string DurationSortGlyph => GetSortGlyph(HistorySortColumn.DurationMs);
+
+    private string GetSortGlyph(HistorySortColumn column)
+    {
+        if (SortColumn != column)
+        {
+            return string.Empty;
+        }
+
+        return SortDescending ? "\u25BC" : "\u25B2";
+    }
+
+    [ObservableProperty]
+    public partial string DailyChartSummaryText { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial int CurrentPage { get; set; } = 1;
@@ -188,7 +294,10 @@ public partial class HistoryViewModel
         IHistoryAnalysisService historyAnalysisService,
         IDispatcherService dispatcherService,
         IMessenger messenger,
-        ILogger<HistoryViewModel>? logger = null)
+        ILogger<HistoryViewModel>? logger = null,
+        IClipboardService? clipboardService = null,
+        IProcessService? processService = null,
+        ISettingsService? settingsService = null)
         : base(messenger)
     {
         _copyHistoryService = copyHistoryService ?? throw new ArgumentNullException(nameof(copyHistoryService));
@@ -197,6 +306,11 @@ public partial class HistoryViewModel
         _historyAnalysisService = historyAnalysisService ?? throw new ArgumentNullException(nameof(historyAnalysisService));
         _dispatcherService = dispatcherService ?? throw new ArgumentNullException(nameof(dispatcherService));
         _logger = logger;
+        _clipboardService = clipboardService;
+        _processService = processService;
+        _settingsService = settingsService;
+
+        ApplySettingsSnapshot();
 
         AvailableDateFilterStrings = [.. DefaultDateFilterStrings];
         AvailableStatusFilterStrings = [.. DefaultStatusFilterStrings];
@@ -207,6 +321,7 @@ public partial class HistoryViewModel
     protected override void OnActivated()
     {
         Messenger.Register<TransferBatchCompletedMessage>(this);
+        Messenger.Register<SettingsChangedMessage>(this);
         _copyHistoryService.HistoryChanged += OnServiceHistoryChanged;
     }
 
@@ -214,6 +329,24 @@ public partial class HistoryViewModel
     {
         _copyHistoryService.HistoryChanged -= OnServiceHistoryChanged;
         Messenger.UnregisterAll(this);
+    }
+
+    /// <inheritdoc />
+    public void Receive(SettingsChangedMessage message)
+    {
+        _ = _dispatcherService.TryEnqueue(ApplySettingsSnapshot);
+    }
+
+    private void ApplySettingsSnapshot()
+    {
+        if (_settingsService is null)
+        {
+            return;
+        }
+
+        AppSettings settings = _settingsService.LoadSettingsSync();
+        CurrencySymbol = string.IsNullOrWhiteSpace(settings.CurrencySymbol) ? "Rs." : settings.CurrencySymbol.Trim();
+        IsPricingEnabled = settings.EnablePricing;
     }
 
     /// <summary>Asynchronously loads history records from storage and applies active filters.</summary>
@@ -298,6 +431,11 @@ public partial class HistoryViewModel
         WeeklyTotals.UpdateFrom(stats.WeeklyTotals);
         TopItems.UpdateFrom(stats.TopItems);
         FailureRateText = $"{Math.Round(stats.OverallFailureRate, 1)}%";
+
+        int periodItems = stats.DailyTotals.Sum(d => d.TotalItems);
+        long periodBytes = stats.DailyTotals.Sum(d => d.TotalBytes);
+        int periodFailed = stats.DailyTotals.Sum(d => d.FailedItems);
+        DailyChartSummaryText = $"{SelectedDashboardRange}: {periodItems} transfer(s), {FormattingHelpers.FormatBytes(periodBytes)}, {periodFailed} failed";
     }
 
     partial void OnSearchQueryChanged(string value) => ApplyFilters();
@@ -319,6 +457,13 @@ public partial class HistoryViewModel
 
     partial void OnSelectedStatusFilterStringChanged(string value)
     {
+        if (!_isSyncingStatusChip)
+        {
+            _isSyncingStatusChip = true;
+            IsFailedOnlyFilter = value == StatusFailed;
+            _isSyncingStatusChip = false;
+        }
+
         SelectedStatusFilter = value switch
         {
             StatusCompleted => StatusFilter.Completed,
@@ -327,6 +472,132 @@ public partial class HistoryViewModel
             StatusCancelled => StatusFilter.Cancelled,
             _ => StatusFilter.All
         };
+    }
+
+    partial void OnIsFailedOnlyFilterChanged(bool value)
+    {
+        if (_isSyncingStatusChip)
+        {
+            return;
+        }
+
+        _isSyncingStatusChip = true;
+        SelectedStatusFilterString = value ? StatusFailed : StatusAll;
+        _isSyncingStatusChip = false;
+    }
+
+    [RelayCommand]
+    private void SelectDatePreset(string preset)
+    {
+        if (!string.IsNullOrWhiteSpace(preset))
+        {
+            SelectedDateFilterString = preset;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SortByColumnAsync(string columnKey)
+    {
+        HistorySortColumn target = columnKey switch
+        {
+            "Status" => HistorySortColumn.Status,
+            "GameName" => HistorySortColumn.GameName,
+            "BytesTransferred" => HistorySortColumn.BytesTransferred,
+            "Amount" => HistorySortColumn.Amount,
+            "DurationMs" => HistorySortColumn.DurationMs,
+            _ => HistorySortColumn.Timestamp
+        };
+
+        if (SortColumn == target)
+        {
+            SortDescending = !SortDescending;
+        }
+        else
+        {
+            SortColumn = target;
+            SortDescending = target is HistorySortColumn.Timestamp
+                or HistorySortColumn.BytesTransferred
+                or HistorySortColumn.Amount
+                or HistorySortColumn.DurationMs;
+        }
+
+        CurrentPage = 1;
+        await LoadPageDataAsync();
+    }
+
+    [RelayCommand]
+    private void CopySourcePath(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null || string.IsNullOrWhiteSpace(target.SourcePath))
+        {
+            return;
+        }
+
+        _clipboardService?.SetText(target.SourcePath);
+        StatusMessage = $"Copied source path for {target.GameName}.";
+    }
+
+    [RelayCommand]
+    private void CopyDestinationPath(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null || string.IsNullOrWhiteSpace(target.DestinationPath))
+        {
+            return;
+        }
+
+        _clipboardService?.SetText(target.DestinationPath);
+        StatusMessage = $"Copied destination path for {target.GameName}.";
+    }
+
+    [RelayCommand]
+    private void CopyPreferredPath(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null || string.IsNullOrWhiteSpace(target.PreferredPath))
+        {
+            return;
+        }
+
+        _clipboardService?.SetText(target.PreferredPath);
+        StatusMessage = $"Copied path for {target.GameName}.";
+    }
+
+    [RelayCommand]
+    private void OpenSourceFolder(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null || string.IsNullOrWhiteSpace(target.SourcePath))
+        {
+            return;
+        }
+
+        _processService?.OpenInExplorer(target.SourcePath);
+    }
+
+    [RelayCommand]
+    private void OpenDestinationFolder(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null || string.IsNullOrWhiteSpace(target.DestinationPath))
+        {
+            return;
+        }
+
+        _processService?.OpenInExplorer(target.DestinationPath);
+    }
+
+    [RelayCommand]
+    private void OpenPreferredFolder(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null || string.IsNullOrWhiteSpace(target.PreferredPath))
+        {
+            return;
+        }
+
+        _processService?.OpenInExplorer(target.PreferredPath);
     }
 
     partial void OnSelectedRecordChanged(CopyHistoryRecord? value)
@@ -455,7 +726,7 @@ public partial class HistoryViewModel
         (DateTime? startDate, DateTime? endDate, TransferStatus? statusFilter, string? search) = BuildQueryFilters();
 
         Task<PagedResult<CopyHistoryRecord>> pageTask = _copyHistoryService.GetPagedRecordsAsync(
-            startDate, endDate, statusFilter, search, CurrentPage, PageSize);
+            startDate, endDate, statusFilter, search, CurrentPage, PageSize, SortColumn, SortDescending);
         Task<(int TotalItems, int SuccessfulItems, long TotalBytes, int TotalAmount)> statsTask = _copyHistoryService.GetFilteredStatsAsync(
             startDate, endDate, statusFilter, search);
 
@@ -578,7 +849,8 @@ public partial class HistoryViewModel
         {
             StatusMessage = $"Exporting {formatLabel} records...";
             (DateTime? startDate, DateTime? endDate, TransferStatus? statusFilter, string? search) = BuildQueryFilters();
-            List<CopyHistoryRecord> allFiltered = await _copyHistoryService.GetAllFilteredRecordsAsync(startDate, endDate, statusFilter, search);
+            List<CopyHistoryRecord> allFiltered = await _copyHistoryService.GetAllFilteredRecordsAsync(
+                startDate, endDate, statusFilter, search, SortColumn, SortDescending);
             bool success = await exportAction(filePath, allFiltered);
             StatusMessage = success
                 ? $"Exported {allFiltered.Count} record(s) to {Path.GetFileName(filePath)}"

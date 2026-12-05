@@ -54,7 +54,7 @@ public interface ICopyHistoryService
     Task<(int TotalItems, int SuccessfulItems, long TotalBytes, int TotalAmount)> GetStatsAsync(DateTime startDate, DateTime endDate);
 
     /// <summary>
-    /// Retrieves a paginated slice of copy history records matching the specified filters, ordered by timestamp descending.
+    /// Retrieves a paginated slice of copy history records matching the specified filters and sort order.
     /// </summary>
     Task<PagedResult<CopyHistoryRecord>> GetPagedRecordsAsync(
         DateTime? startDate = null,
@@ -63,6 +63,8 @@ public interface ICopyHistoryService
         string? searchPattern = null,
         int page = 1,
         int pageSize = 50,
+        HistorySortColumn sortBy = HistorySortColumn.Timestamp,
+        bool sortDescending = true,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -83,6 +85,8 @@ public interface ICopyHistoryService
         DateTime? endDate = null,
         TransferStatus? statusFilter = null,
         string? searchPattern = null,
+        HistorySortColumn sortBy = HistorySortColumn.Timestamp,
+        bool sortDescending = true,
         CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -6,46 +6,127 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:EasyCopier.Features.Library.Details"
-    xmlns:sharedConverters="using:EasyCopier.Shared.UI.Converters"
     mc:Ignorable="d">
 
-    <UserControl.Resources>
-        <sharedConverters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
-    </UserControl.Resources>
-
-    <Grid Padding="16" MinWidth="360" MaxWidth="520" RowSpacing="8">
+    <Grid Padding="16" Width="540" MaxHeight="520" RowSpacing="12">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="{x:Bind ViewModel.Title, Mode=OneWay}"
-                   FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis"/>
-        <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.FolderPath, Mode=OneWay}"
-                   FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
-        <TextBlock Grid.Row="2" Text="{x:Bind ViewModel.Summary, Mode=OneWay}" FontWeight="Medium"/>
-        <TextBlock Grid.Row="3" Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                   Visibility="{x:Bind ViewModel.IsStatusVisible, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                   Foreground="{ThemeResource SystemFillColorCriticalBrush}" FontStyle="Italic" FontSize="12"/>
+        <!-- Hero Header -->
+        <Grid Grid.Row="0" ColumnSpacing="14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="72" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-        <ListView Grid.Row="4" ItemsSource="{x:Bind ViewModel.Files}" SelectionMode="None" MaxHeight="320">
+            <Grid Grid.Column="0"
+                  Width="72"
+                  Height="98"
+                  Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                  CornerRadius="6"
+                  VerticalAlignment="Top">
+                <FontIcon Glyph="&#xE714;"
+                          FontSize="28"
+                          Opacity="0.4"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          Visibility="{x:Bind ViewModel.HasNoCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                <Image Source="{x:Bind ViewModel.CoverImagePath, Mode=OneWay, Converter={StaticResource PathToImageSourceConverter}}"
+                       Stretch="UniformToFill"
+                       Visibility="{x:Bind ViewModel.HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+            </Grid>
+
+            <StackPanel Grid.Column="1" Spacing="6">
+                <TextBlock Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                           Style="{ThemeResource SubtitleTextBlockStyle}"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind ViewModel.Summary, Mode=OneWay}"
+                               Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                            CornerRadius="4" Padding="6,2"
+                            Visibility="{x:Bind ViewModel.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="&gt; 4 GB (FAT32)"
+                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource AppWarningBrush}" />
+                    </Border>
+                </StackPanel>
+
+                <TextBlock Text="{x:Bind ViewModel.FolderPath, Mode=OneWay}"
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           IsTextSelectionEnabled="True" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                    <Button Style="{StaticResource AccentButtonStyle}"
+                            Command="{x:Bind ViewModel.AddToQueueCommand}"
+                            AutomationProperties.Name="Add item to copy queue">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE896;" FontSize="14" />
+                            <TextBlock Text="Add to Queue" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{x:Bind ViewModel.CopyPathCommand}"
+                            AutomationProperties.Name="Copy folder path to clipboard">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                            <TextBlock Text="{x:Bind ViewModel.CopyPathButtonText, Mode=OneWay}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{x:Bind ViewModel.OpenFolderCommand}"
+                            AutomationProperties.Name="Open folder in File Explorer">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE838;" FontSize="14" />
+                            <TextBlock Text="Open folder" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <TextBlock Text="{x:Bind ViewModel.QueueActionMessage, Mode=OneWay}"
+                           Visibility="{x:Bind ViewModel.HasQueueActionMessage, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                           Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource AppSuccessBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Height="1" />
+
+        <TextBlock Grid.Row="2"
+                   Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                   Visibility="{x:Bind ViewModel.IsStatusVisible, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                   FontStyle="Italic"
+                   Style="{ThemeResource CaptionTextBlockStyle}" />
+
+        <ListView Grid.Row="3"
+                  ItemsSource="{x:Bind ViewModel.Files}"
+                  SelectionMode="None"
+                  MaxHeight="340">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:VideoFileInfo">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis"
-                                   ToolTipService.ToolTip="{x:Bind Name}"/>
-                        <TextBlock Grid.Column="1" Text="{x:Bind SizeFormatted}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind Name}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTipService.ToolTip="{x:Bind Name}" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{x:Bind SizeFormatted}"
+                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
     </Grid>
 </UserControl>
-

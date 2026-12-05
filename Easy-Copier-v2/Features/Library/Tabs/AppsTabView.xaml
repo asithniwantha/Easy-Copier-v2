@@ -65,10 +65,13 @@
                       AutomationProperties.Name="Apps library list" />
 
             <contracts:LibraryEmptyStateView IsScanning="{x:Bind ViewModel.IsScanning, Mode=OneWay}"
+                                             HasItems="{x:Bind ViewModel.HasItems, Mode=OneWay}"
                                              IsEmpty="{x:Bind ViewModel.IsAppsEmpty, Mode=OneWay}"
-                                             ScanningMessage="Scanning apps library..."
+                                             ScanningMessage="{x:Bind ViewModel.ScanningStatusText, Mode=OneWay}"
                                              EmptyGlyph="&#xE7FC;"
-                                             EmptyMessage="{x:Bind ViewModel.EmptyAppsMessage, Mode=OneWay}" />
+                                             EmptyMessage="{x:Bind ViewModel.EmptyAppsMessage, Mode=OneWay}"
+                                             ActionButtonText="{x:Bind ViewModel.EmptyActionLabel, Mode=OneWay}"
+                                             ActionCommand="{x:Bind ViewModel.ExecuteEmptyActionCommand, Mode=OneWay}" />
         </Grid>
     </Grid>
 </UserControl>

@@ -6,52 +6,37 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:EasyCopier.Features.Settings"
     mc:Ignorable="d">
 
     <ScrollViewer Padding="24">
         <StackPanel Spacing="16">
-            <TextBlock Text="Apps Settings" Style="{StaticResource SectionHeaderStyle}" />
-
-            <!-- App Folders SettingsExpander -->
-            <controls:SettingsExpander Header="App Source Folders"
-                                       Description="Manage directories scanned for application packages"
-                                       ItemsSource="{x:Bind ViewModel.AppSourceFolders, Mode=OneWay}"
-                                       IsExpanded="True">
-                <controls:SettingsExpander.HeaderIcon>
-                    <FontIcon Glyph="&#xE8F4;"/>
-                </controls:SettingsExpander.HeaderIcon>
-                <Button Command="{x:Bind ViewModel.AddNewSourceFolderCommand}" CommandParameter="App">
+            <Grid>
+                <TextBlock x:Uid="AppsSettingsHeader" Text="Apps Settings" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" />
+                <Button HorizontalAlignment="Right"
+                        MinHeight="32"
+                        Command="{x:Bind ViewModel.RestorePageDefaultsCommand}"
+                        CommandParameter="Apps"
+                        ToolTipService.ToolTip="Reset app file recognition extensions to defaults"
+                        AutomationProperties.Name="Restore Apps settings defaults">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                        <TextBlock Text="Add Folder"/>
+                        <FontIcon Glyph="&#xE777;" FontSize="13"/>
+                        <TextBlock x:Uid="RestoreDefaultsLabel" Text="Restore defaults"/>
                     </StackPanel>
                 </Button>
-                <controls:SettingsExpander.ItemTemplate>
-                    <DataTemplate x:DataType="x:String">
-                        <controls:SettingsCard Header="{x:Bind}">
-                            <controls:SettingsCard.HeaderIcon>
-                                <FontIcon Glyph="&#xE8F4;"/>
-                            </controls:SettingsCard.HeaderIcon>
-                            <Button Command="{Binding ElementName=RootPage, Path=ViewModel.RemoveSourceFolderByPathCommand}"
-                                    CommandParameter="{x:Bind}"
-                                    AutomationProperties.Name="Remove app folder"
-                                    ToolTipService.ToolTip="Remove folder"
-                                    Padding="8,6">
-                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                            </Button>
-                        </controls:SettingsCard>
-                    </DataTemplate>
-                </controls:SettingsExpander.ItemTemplate>
-                <controls:SettingsExpander.ItemsFooter>
-                    <controls:SettingsCard Visibility="{x:Bind ViewModel.HasNoAppSourceFolders, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                                           Header="No app folders added yet"
-                                           Description="Click 'Add Folder' above to add a source directory">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE71D;"/>
-                        </controls:SettingsCard.HeaderIcon>
-                    </controls:SettingsCard>
-                </controls:SettingsExpander.ItemsFooter>
-            </controls:SettingsExpander>
+            </Grid>
+
+            <!-- App Source Folders -->
+            <local:SourceFoldersControl Header="App Source Folders"
+                                        Description="Manage directories scanned for application packages"
+                                        EmptyTitle="No app folders added yet"
+                                        EmptyIconGlyph="&#xE71D;"
+                                        CategoryParameter="App"
+                                        AddButtonAutomationName="Add app source folder"
+                                        ItemsSource="{x:Bind ViewModel.AppFolderItems, Mode=OneWay}"
+                                        HasNoFolders="{x:Bind ViewModel.HasNoAppSourceFolders, Mode=OneWay}"
+                                        AddCommand="{x:Bind ViewModel.AddNewSourceFolderCommand}"
+                                        RemoveCommand="{x:Bind ViewModel.RemoveSourceFolderByPathCommand}" />
 
             <!-- App File Recognition SettingsCard -->
             <controls:SettingsCard Header="App File Recognition"

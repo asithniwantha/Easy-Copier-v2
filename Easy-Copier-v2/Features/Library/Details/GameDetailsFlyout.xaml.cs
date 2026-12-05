@@ -1,4 +1,5 @@
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -33,45 +34,41 @@ public sealed partial class GameDetailsFlyout : UserControl
     private static Paragraph CreateColoredParagraph(string text)
     {
         Paragraph paragraph = new();
+        Brush? accentBrush = ResolveThemeBrush("AccentTextFillColorPrimaryBrush");
+        Brush? secondaryBrush = ResolveThemeBrush("TextFillColorSecondaryBrush");
+
         if (string.IsNullOrWhiteSpace(text))
         {
-            paragraph.Inlines.Add(new Run
+            Run emptyRun = new()
             {
                 Text = "System requirements not available.\n",
-                FontStyle = Windows.UI.Text.FontStyle.Italic,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray)
-            });
+                FontStyle = Windows.UI.Text.FontStyle.Italic
+            };
+            if (secondaryBrush is not null)
+            {
+                emptyRun.Foreground = secondaryBrush;
+            }
+
+            paragraph.Inlines.Add(emptyRun);
             return paragraph;
         }
 
         string[] lines = text.Split(["\r\n", "\n"], StringSplitOptions.None);
+        string[] specPrefixes = ["CPU:", "GPU:", "RAM:", "Storage:", "OS:"];
 
         foreach (string line in lines)
         {
-            if (line.StartsWith("CPU:", StringComparison.Ordinal))
+            string? prefix = specPrefixes.FirstOrDefault(p => line.StartsWith(p, StringComparison.Ordinal));
+            if (prefix is not null)
             {
-                paragraph.Inlines.Add(new Run { Text = "CPU:", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0, 0, 255)), FontWeight = FontWeights.Bold });
-                paragraph.Inlines.Add(new Run { Text = line[4..] + "\n", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 100, 149, 237)) });
-            }
-            else if (line.StartsWith("GPU:", StringComparison.Ordinal))
-            {
-                paragraph.Inlines.Add(new Run { Text = "GPU:", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 0, 0)), FontWeight = FontWeights.Bold });
-                paragraph.Inlines.Add(new Run { Text = line[4..] + "\n", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 100, 100)) });
-            }
-            else if (line.StartsWith("RAM:", StringComparison.Ordinal))
-            {
-                paragraph.Inlines.Add(new Run { Text = "RAM:", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0, 128, 0)), FontWeight = FontWeights.Bold });
-                paragraph.Inlines.Add(new Run { Text = line[4..] + "\n", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 50, 205, 50)) });
-            }
-            else if (line.StartsWith("Storage:", StringComparison.Ordinal))
-            {
-                paragraph.Inlines.Add(new Run { Text = "Storage:", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 165, 0)), FontWeight = FontWeights.Bold });
-                paragraph.Inlines.Add(new Run { Text = line[8..] + "\n", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 200, 100)) });
-            }
-            else if (line.StartsWith("OS:", StringComparison.Ordinal))
-            {
-                paragraph.Inlines.Add(new Run { Text = "OS:", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 128, 0, 128)), FontWeight = FontWeights.Bold });
-                paragraph.Inlines.Add(new Run { Text = line[3..] + "\n", Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 186, 85, 211)) });
+                Run labelRun = new() { Text = prefix, FontWeight = FontWeights.SemiBold };
+                if (accentBrush is not null)
+                {
+                    labelRun.Foreground = accentBrush;
+                }
+
+                paragraph.Inlines.Add(labelRun);
+                paragraph.Inlines.Add(new Run { Text = line[prefix.Length..] + "\n" });
             }
             else if (line.StartsWith("Minimum:", StringComparison.Ordinal))
             {
@@ -91,5 +88,10 @@ public sealed partial class GameDetailsFlyout : UserControl
 
         return paragraph;
     }
+
+    private static Brush? ResolveThemeBrush(string key) =>
+        Application.Current?.Resources?.TryGetValue(key, out object? resource) == true && resource is Brush brush
+            ? brush
+            : null;
 }
 
