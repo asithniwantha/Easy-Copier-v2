@@ -10,10 +10,11 @@
 
     <ScrollViewer Padding="24">
         <StackPanel Spacing="16">
-            <TextBlock Text="Logs &amp; Troubleshooting" Style="{StaticResource SectionHeaderStyle}" />
+            <TextBlock x:Uid="LogsSettingsHeader" Text="Logs &amp; Troubleshooting" Style="{StaticResource SectionHeaderStyle}" />
 
             <!-- Diagnostic Logs SettingsCard -->
-            <controls:SettingsCard Header="Application Event Logs"
+            <controls:SettingsCard x:Uid="LogsEventLogsCard"
+                                   Header="Application Event Logs"
                                    Description="Open the local folder containing diagnostic log files for troubleshooting"
                                    ActionIconToolTip="Open Logs Folder"
                                    IsClickEnabled="True"
@@ -24,7 +25,7 @@
                 <Button Command="{x:Bind ViewModel.OpenLogsFolderCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE8F4;" FontSize="12"/>
-                        <TextBlock Text="Open Logs Folder"/>
+                        <TextBlock x:Uid="OpenLogsFolderButtonText" Text="Open Logs Folder"/>
                     </StackPanel>
                 </Button>
             </controls:SettingsCard>

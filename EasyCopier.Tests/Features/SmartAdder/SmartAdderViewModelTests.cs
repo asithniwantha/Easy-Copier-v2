@@ -111,5 +111,41 @@ public sealed class SmartAdderViewModelTests
         Assert.Equal([10d, 20d], historyVm.Records[0].Entries);
         Assert.Contains("30", historyVm.Records[0].TotalDisplay, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ToggleOpenAndUndoClear_ManagePinnedVisibilityAndRestoreClearedCells()
+    {
+        SmartAdderViewModel vm = CreateViewModel();
+        Assert.False(vm.IsPanelVisible);
+        Assert.False(vm.CanUndoClear);
+
+        bool focusRequested = false;
+        vm.FocusRequested += (_, _) => focusRequested = true;
+
+        vm.ToggleOpenCommand.Execute(null);
+        Assert.True(vm.IsPinnedOpen);
+        Assert.True(vm.IsPanelVisible);
+        Assert.True(focusRequested);
+
+        vm.Cells[0].InputValue = "150";
+        vm.Cells[1].InputValue = "-50";
+        Assert.Equal(100, vm.TotalSum);
+
+        await vm.ClearAllCommand.ExecuteAsync(null);
+        Assert.True(vm.CanUndoClear);
+        Assert.Equal(0, vm.TotalSum);
+
+        vm.UndoClearCommand.Execute(null);
+        Assert.False(vm.CanUndoClear);
+        Assert.Equal(100, vm.TotalSum);
+        Assert.Equal(3, vm.Cells.Count);
+        Assert.Equal("150", vm.Cells[0].InputValue);
+        Assert.Equal("-50", vm.Cells[1].InputValue);
+        Assert.True(vm.Cells[1].IsNegative);
+
+        vm.ToggleOpenCommand.Execute(null);
+        Assert.False(vm.IsPinnedOpen);
+        Assert.False(vm.IsPanelVisible);
+    }
 }
 

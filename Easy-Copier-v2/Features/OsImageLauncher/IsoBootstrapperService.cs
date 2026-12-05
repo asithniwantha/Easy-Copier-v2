@@ -3,6 +3,7 @@ using System.Text.Json;
 using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Platform;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.OsImageLauncher;
@@ -17,16 +18,19 @@ public sealed class IsoBootstrapperService : IIsoBootstrapperService
     private readonly IProcessService _processService;
     private readonly IRufusExecutableResolver _rufusResolver;
     private readonly ILogger<IsoBootstrapperService> _logger;
+    private readonly IFilePickerService? _filePickerService;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IsoBootstrapperService"/> class.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public IsoBootstrapperService(
         ISettingsService settingsService,
         IFileSystemService fileSystemService,
         IProcessService processService,
         IRufusExecutableResolver rufusResolver,
-        ILogger<IsoBootstrapperService> logger)
+        ILogger<IsoBootstrapperService> logger,
+        IFilePickerService? filePickerService = null)
     {
         ArgumentNullException.ThrowIfNull(settingsService);
         ArgumentNullException.ThrowIfNull(fileSystemService);
@@ -39,6 +43,7 @@ public sealed class IsoBootstrapperService : IIsoBootstrapperService
         _processService = processService;
         _rufusResolver = rufusResolver;
         _logger = logger;
+        _filePickerService = filePickerService;
     }
 
     /// <inheritdoc />
@@ -59,16 +64,28 @@ public sealed class IsoBootstrapperService : IIsoBootstrapperService
             AppSettings settings = await _settingsService.LoadSettingsAsync();
             string latestRufusPath = _rufusResolver.ResolveLatestRufusPath(settings.RufusExecutablePath);
 
+            if (string.IsNullOrWhiteSpace(latestRufusPath) || !_fileSystemService.FileExists(latestRufusPath))
+            {
+                if (_filePickerService is not null)
+                {
+                    string? pickedPath = await _filePickerService.PickOpenFileAsync((string[])[".exe"]);
+                    if (!string.IsNullOrWhiteSpace(pickedPath))
+                    {
+                        latestRufusPath = _rufusResolver.ResolveLatestRufusPath(pickedPath);
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(latestRufusPath) || !_fileSystemService.FileExists(latestRufusPath))
+            {
+                _logger.LogWarning("Rufus executable not found at resolved path: {RufusPath}", latestRufusPath);
+                return (false, "Rufus executable not found. Install Rufus (e.g. 'winget install Rufus.Rufus') or select rufus.exe in Settings.");
+            }
+
             if (!string.Equals(latestRufusPath, settings.RufusExecutablePath, StringComparison.OrdinalIgnoreCase))
             {
                 settings.RufusExecutablePath = latestRufusPath;
                 await _settingsService.SaveSettingsAsync(settings);
-            }
-
-            if (!_fileSystemService.FileExists(latestRufusPath))
-            {
-                _logger.LogWarning("Rufus executable not found at resolved path: {RufusPath}", latestRufusPath);
-                return (false, $"Rufus executable not found at: {latestRufusPath}");
             }
 
             _processService.LaunchExecutable(latestRufusPath, $"-i \"{isoPath}\"");

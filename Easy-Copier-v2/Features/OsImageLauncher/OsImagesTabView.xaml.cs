@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using EasyCopier.Features.Shell.Contracts;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -9,6 +10,8 @@ namespace EasyCopier.Features.OsImageLauncher;
 /// </summary>
 public sealed partial class OsImagesTabView : UserControl, ILibraryTabView
 {
+    private bool _isSyncingSelection;
+
     /// <summary>
     /// Identifies the <see cref="ViewModel"/> dependency property.
     /// </summary>
@@ -29,14 +32,14 @@ public sealed partial class OsImagesTabView : UserControl, ILibraryTabView
     }
 
     /// <summary>
-    /// Event raised when the selection in the OS Images grid changes.
+    /// Event raised when the selection in the OS Images view changes.
     /// </summary>
     public event SelectionChangedEventHandler? SelectionChanged;
 
     /// <summary>
-    /// Gets the selected items from the OS Images grid.
+    /// Gets the selected items from the active OS Images collection control.
     /// </summary>
-    public IList<object> SelectedItems => OsImagesGridView.SelectedItems;
+    public IList<object> SelectedItems => GetActiveListView().SelectedItems;
 
     /// <inheritdoc />
     public bool IsOsImagesTab => true;
@@ -50,10 +53,29 @@ public sealed partial class OsImagesTabView : UserControl, ILibraryTabView
     }
 
     /// <inheritdoc />
-    public IEnumerable<GameEntry> GetSelectedEntries() => OsImagesGridView.GetSelectedEntries();
+    public IEnumerable<GameEntry> GetSelectedEntries() => GetActiveListView().GetSelectedEntries();
 
     /// <inheritdoc />
-    public void ClearSelection() => OsImagesGridView.ClearSingleSelection();
+    public void ClearSelection()
+    {
+        _isSyncingSelection = true;
+        try
+        {
+            OsImagesGridView.ClearSingleSelection();
+            OsImagesListView.ClearSingleSelection();
+        }
+        finally
+        {
+            _isSyncingSelection = false;
+        }
+
+        ViewModel?.UpdateSelection([]);
+    }
+
+    /// <inheritdoc />
+    public void FocusSearchBox() => Toolbar.FocusSearchBox();
+
+    private ListViewBase GetActiveListView() => ViewModel?.IsListView == true ? OsImagesListView : OsImagesGridView;
 
     private static void OnViewModelPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -62,20 +84,61 @@ public sealed partial class OsImagesTabView : UserControl, ILibraryTabView
             if (e.OldValue is OsImagesTabViewModel oldVm)
             {
                 oldVm.ClearSelectionRequested -= view.OnClearSelectionRequested;
+                oldVm.PropertyChanged -= view.OnViewModelInnerPropertyChanged;
             }
 
             if (e.NewValue is OsImagesTabViewModel newVm)
             {
                 newVm.ClearSelectionRequested += view.OnClearSelectionRequested;
+                newVm.PropertyChanged += view.OnViewModelInnerPropertyChanged;
+                view.OsImagesGridView.ApplyCompactCardTemplate(newVm.IsCompactCards);
+            }
+        }
+    }
+
+    private void OnViewModelInnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(LibraryTabViewModelBase.IsCompactCards))
+        {
+            OsImagesGridView.ApplyCompactCardTemplate(ViewModel.IsCompactCards);
+        }
+        else if (e.PropertyName == nameof(LibraryTabViewModelBase.IsListView))
+        {
+            _isSyncingSelection = true;
+            try
+            {
+                ListViewBase source = ViewModel.IsListView ? OsImagesGridView : OsImagesListView;
+                ListViewBase target = ViewModel.IsListView ? OsImagesListView : OsImagesGridView;
+                source.SyncSelectionTo(target, isMultiSelect: false);
+            }
+            finally
+            {
+                _isSyncingSelection = false;
             }
         }
     }
 
     private void OnClearSelectionRequested(object? sender, EventArgs e) => ClearSelection();
 
-    private void OsImagesGridView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OsImagesGridView_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        HandleSelectionChanged(OsImagesGridView, e);
+
+    private void OsImagesListView_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        HandleSelectionChanged(OsImagesListView, e);
+
+    private void HandleSelectionChanged(ListViewBase sender, SelectionChangedEventArgs e)
     {
-        ViewModel?.UpdateSelection(OsImagesGridView.GetSelectedEntries());
+        if (_isSyncingSelection || !ReferenceEquals(sender, GetActiveListView()))
+        {
+            return;
+        }
+
+        ViewModel?.UpdateSelection(sender.GetSelectedEntries());
         SelectionChanged?.Invoke(this, e);
     }
 }

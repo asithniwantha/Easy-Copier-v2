@@ -13,16 +13,16 @@
     </Window.SystemBackdrop>
 
     <Grid Padding="24">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
+                Style="{StaticResource SurfaceCardStyle}"
                 Padding="24"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
@@ -33,7 +33,7 @@
                 <TextBlock Text="Easy Copier" Style="{ThemeResource TitleLargeTextBlockStyle}" HorizontalAlignment="Center"/>
 
                 <!-- Version Badge Pill -->
-                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="12" Padding="12,4" HorizontalAlignment="Center">
+                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="{StaticResource PillCornerRadius}" Padding="12,4" HorizontalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="v" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
                         <TextBlock Text="{x:Bind ViewModel.AppVersion, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>

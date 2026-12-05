@@ -15,7 +15,23 @@ public enum TransferStatus
     Failed,
 
     /// <summary>The item was skipped (for example due to a destination conflict choice).</summary>
-    Skipped
+    Skipped,
+
+    /// <summary>The user cancelled the transfer before this item finished.</summary>
+    Cancelled
+}
+
+/// <summary>
+/// Specifies the column used to sort transfer history records.
+/// </summary>
+public enum HistorySortColumn
+{
+    Timestamp,
+    GameName,
+    Status,
+    BytesTransferred,
+    Amount,
+    DurationMs
 }
 
 /// <summary>
@@ -43,8 +59,15 @@ public sealed record CopyHistoryRecord(
     /// <summary>Gets the formatted human-readable byte size string.</summary>
     public string FormattedSize => FormattingHelpers.FormatBytes(BytesTransferred);
 
-    /// <summary>Gets the formatted timestamp string for single-line table rows.</summary>
-    public string FormattedTimestamp => Timestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    /// <summary>Gets the formatted timestamp string in local time for single-line table rows.</summary>
+    public string FormattedTimestamp => ToDisplayLocalTime(Timestamp).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private static DateTime ToDisplayLocalTime(DateTime timestamp) => timestamp.Kind switch
+    {
+        DateTimeKind.Utc => timestamp.ToLocalTime(),
+        DateTimeKind.Local => timestamp,
+        _ => DateTime.SpecifyKind(timestamp, DateTimeKind.Local)
+    };
 
     /// <summary>Gets the transfer duration derived from <see cref="DurationMs"/>.</summary>
     public TimeSpan Duration => TimeSpan.FromMilliseconds(Math.Max(0, DurationMs));
@@ -70,6 +93,7 @@ public sealed record CopyHistoryRecord(
     public TransferStatus Status => StatusText.Trim().ToUpperInvariant() switch
     {
         "SKIPPED" => TransferStatus.Skipped,
+        "CANCELLED" => TransferStatus.Cancelled,
         "FAILED" => TransferStatus.Failed,
         "COMPLETED" => TransferStatus.Completed,
         _ => IsSuccess ? TransferStatus.Completed : TransferStatus.Failed
@@ -86,6 +110,25 @@ public sealed record CopyHistoryRecord(
 
     /// <summary>Gets a value indicating whether the transfer was skipped.</summary>
     public bool IsSkippedStatus => Status == TransferStatus.Skipped;
+
+    /// <summary>Gets a value indicating whether the transfer was cancelled by the user.</summary>
+    public bool IsCancelledStatus => Status == TransferStatus.Cancelled;
+
+    /// <summary>Gets a value indicating whether a source path was recorded.</summary>
+    public bool HasSourcePath => !string.IsNullOrWhiteSpace(SourcePath);
+
+    /// <summary>Gets a value indicating whether a destination path was recorded.</summary>
+    public bool HasDestinationPath => !string.IsNullOrWhiteSpace(DestinationPath);
+
+    /// <summary>Gets a value indicating whether either a source or destination path was recorded.</summary>
+    public bool HasAnyPath => HasSourcePath || HasDestinationPath;
+
+    /// <summary>Gets the preferred path to copy or open (destination first, falling back to source).</summary>
+    public string PreferredPath => HasDestinationPath ? DestinationPath : SourcePath;
+
+    /// <summary>Gets an accessible summary string for screen readers describing this row.</summary>
+    public string AccessibleRowSummary =>
+        $"{GameName}, {DisplayStatusText}, {FormattedSize}, {FormattedTimestamp}, {TargetDriveLetter} {TargetDriveLabel}".Trim();
 }
 
 /// <summary>
@@ -113,6 +156,15 @@ public sealed record PeriodTotal(
 
     /// <summary>Gets the bar height in device-independent pixels for chart rendering.</summary>
     public double BarHeight => Math.Max(2, BarRatio * 120);
+
+    /// <summary>Gets the formatted human-readable byte size for this period.</summary>
+    public string FormattedSize => FormattingHelpers.FormatBytes(TotalBytes);
+
+    /// <summary>Gets the tooltip text containing the period label and transfer metrics.</summary>
+    public string TooltipText => $"{Label}: {TotalItems} transfer(s), {FormattedSize}, {FailedItems} failed";
+
+    /// <summary>Gets an accessible name describing the chart bar metrics for screen readers.</summary>
+    public string AccessibleSummary => $"{Label}: {TotalItems} transfers, {FormattedSize}, {FailedItems} failed";
 }
 
 /// <summary>

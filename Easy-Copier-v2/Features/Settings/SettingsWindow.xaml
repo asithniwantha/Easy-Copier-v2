@@ -13,6 +13,9 @@
     </Window.SystemBackdrop>
 
     <Grid x:Name="SettingsRoot">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -25,32 +28,32 @@
                         SelectionChanged="SettingsNav_SelectionChanged"
                         Loaded="SettingsNav_Loaded">
             <NavigationView.MenuItems>
-                <NavigationViewItem Tag="General" Content="General">
+                <NavigationViewItem x:Uid="SettingsNavGeneral" Tag="General" Content="General">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Setting" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="Games" Content="Games">
+                <NavigationViewItem x:Uid="SettingsNavGames" Tag="Games" Content="Games">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Library" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="Apps" Content="Apps">
+                <NavigationViewItem x:Uid="SettingsNavApps" Tag="Apps" Content="Apps">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="AllApps" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="FilmAndTv" Content="Films &amp; TV">
+                <NavigationViewItem x:Uid="SettingsNavFilmAndTv" Tag="FilmAndTv" Content="Films &amp; TV">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Video" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="OsImages" Content="OS Images">
+                <NavigationViewItem x:Uid="SettingsNavOsImages" Tag="OsImages" Content="OS Images">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Save" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="Logs" Content="Logs &amp; Troubleshooting">
+                <NavigationViewItem x:Uid="SettingsNavLogs" Tag="Logs" Content="Logs &amp; Troubleshooting">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Document" />
                     </NavigationViewItem.Icon>
@@ -63,12 +66,57 @@
         <!-- Bottom Actions Bar -->
         <Border Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="0,1,0,0" Padding="24,16">
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <Button Content="Open Data Folder" Command="{x:Bind ViewModel.OpenDataFolderCommand}"/>
-                <Button Content="Save and Close" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.SaveAndCloseCommand}"/>
-            </StackPanel>
+                BorderThickness="0,1,0,0" Padding="24,14">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Border Style="{StaticResource PillBadgeStyle}"
+                            Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                            Visibility="{x:Bind ViewModel.HasUnsavedChanges, Mode=OneWay}"
+                            AutomationProperties.LiveSetting="Polite">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
+                            <TextBlock x:Uid="SettingsUnsavedText" Text="Unsaved changes" Style="{ThemeResource CaptionTextBlockStyle}" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource PillBadgeStyle}"
+                            Background="{ThemeResource SystemFillColorSuccessBackgroundBrush}"
+                            Visibility="{x:Bind ViewModel.AllChangesSaved, Mode=OneWay}"
+                            AutomationProperties.LiveSetting="Polite">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource SystemFillColorSuccessBrush}"/>
+                            <TextBlock x:Uid="SettingsSavedText" Text="All changes saved" Style="{ThemeResource CaptionTextBlockStyle}" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Uid="SettingsOpenDataFolderButton"
+                            Content="Open Data Folder"
+                            MinHeight="32"
+                            Command="{x:Bind ViewModel.OpenDataFolderCommand}"/>
+                    <Button x:Uid="SettingsApplyButton"
+                            Content="Apply"
+                            MinHeight="32"
+                            IsEnabled="{x:Bind ViewModel.HasUnsavedChanges, Mode=OneWay}"
+                            Command="{x:Bind ViewModel.SaveSettingsCommand}"
+                            ToolTipService.ToolTip="Save changes without closing Settings"/>
+                    <Button x:Uid="SettingsSaveAndCloseButton"
+                            Content="Save and Close"
+                            MinHeight="32"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Command="{x:Bind ViewModel.SaveAndCloseCommand}"/>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

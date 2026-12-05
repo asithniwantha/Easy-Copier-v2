@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using EasyCopier.Shared.UI.Converters;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -13,12 +14,17 @@ namespace EasyCopier.Features.Shell.Contracts;
 /// <summary>
 /// Reusable card control for displaying a library entry (game, application, TV/film, or OS image)
 /// within grid views, encapsulating thumbnail presentation, metadata badges, hover video previews,
-/// and contextual flyout interactions.
+/// and accessible contextual/flyout interactions.
 /// </summary>
 public sealed partial class LibraryCardControl : UserControl
 {
     private const int PreviewDelayMs = 500;
+    private const double NormalCardWidth = 200;
+    private const double NormalCardHeight = 280;
+    private const double CompactCardWidth = 164;
+    private const double CompactCardHeight = 230;
 
+    private static readonly GameSizeToPriceConverter PriceConverter = new();
     private static readonly HashSet<string> PreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm"
@@ -32,12 +38,39 @@ public sealed partial class LibraryCardControl : UserControl
             nameof(Entry),
             typeof(GameEntry),
             typeof(LibraryCardControl),
-            new PropertyMetadata(null));
+            new PropertyMetadata(null, OnEntryPropertyChanged));
+
+    public static readonly DependencyProperty AccessibleCardNameProperty =
+        DependencyProperty.Register(
+            nameof(AccessibleCardName),
+            typeof(string),
+            typeof(LibraryCardControl),
+            new PropertyMetadata(string.Empty));
+
+    public static readonly DependencyProperty IsCompactProperty =
+        DependencyProperty.Register(
+            nameof(IsCompact),
+            typeof(bool),
+            typeof(LibraryCardControl),
+            new PropertyMetadata(false, OnIsCompactPropertyChanged));
 
     public GameEntry? Entry
     {
         get => (GameEntry?)GetValue(EntryProperty);
         set => SetValue(EntryProperty, value);
+    }
+
+    public string AccessibleCardName
+    {
+        get => (string)GetValue(AccessibleCardNameProperty);
+        private set => SetValue(AccessibleCardNameProperty, value);
+    }
+
+    /// <summary>Gets or sets a value indicating whether the card uses compact sizing.</summary>
+    public bool IsCompact
+    {
+        get => (bool)GetValue(IsCompactProperty);
+        set => SetValue(IsCompactProperty, value);
     }
 
     public LibraryCardControl()
@@ -49,30 +82,62 @@ public sealed partial class LibraryCardControl : UserControl
             if (DataContext is GameEntry entry)
             {
                 Entry = entry;
+                UpdateAccessibleName(entry);
                 CoverImage?.Opacity = 0.0;
+                CoverSkeleton?.Opacity = 1.0;
             }
         };
 
+        Loaded += (_, _) => ApplyCardDensity();
         Unloaded += (_, _) => StopPreview();
     }
 
-    private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)
+    private static void OnEntryPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        OpenFolderButton.Opacity = 1.0;
-        if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorDefaultBrush", out object? brush) && brush is Brush b)
+        if (d is LibraryCardControl control)
         {
-            CardBorder.Background = b;
+            control.UpdateAccessibleName(e.NewValue as GameEntry);
         }
     }
 
-    private void Card_PointerExited(object sender, PointerRoutedEventArgs e)
+    private static void OnIsCompactPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        OpenFolderButton.Opacity = 0.0;
-        if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorSecondaryBrush", out object? brush) && brush is Brush b)
+        if (d is LibraryCardControl control)
         {
-            CardBorder.Background = b;
+            control.ApplyCardDensity();
         }
     }
+
+    private void ApplyCardDensity()
+    {
+        if (CardBorder is null)
+        {
+            return;
+        }
+
+        CardBorder.Width = IsCompact ? CompactCardWidth : NormalCardWidth;
+        CardBorder.Height = IsCompact ? CompactCardHeight : NormalCardHeight;
+    }
+
+    private void UpdateAccessibleName(GameEntry? entry)
+    {
+        string? priceText = entry is not null && entry.Category == LibraryCategory.Game
+            ? PriceConverter.Convert(entry.TotalBytes, typeof(string), null!, string.Empty) as string
+            : null;
+        AccessibleCardName = GameEntry.BuildAccessibleName(entry, priceText);
+    }
+
+    private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)
+        => _ = VisualStateManager.GoToState(this, "PointerOver", useTransitions: true);
+
+    private void Card_PointerExited(object sender, PointerRoutedEventArgs e)
+        => _ = VisualStateManager.GoToState(this, "Normal", useTransitions: true);
+
+    private void Card_GotFocus(object sender, RoutedEventArgs e)
+        => _ = VisualStateManager.GoToState(this, "PointerOver", useTransitions: true);
+
+    private void Card_LostFocus(object sender, RoutedEventArgs e)
+        => _ = VisualStateManager.GoToState(this, "Normal", useTransitions: true);
 
     private void CoverImage_ImageOpened(object sender, RoutedEventArgs e)
     {
@@ -80,9 +145,23 @@ public sealed partial class LibraryCardControl : UserControl
         {
             img.Opacity = 1.0;
         }
+
+        CoverSkeleton?.Opacity = 0.0;
     }
 
-    private void OpenFolderButton_Click(object sender, RoutedEventArgs e)
+    private void OpenFolderButton_Click(object sender, RoutedEventArgs e) =>
+        OpenFolderForEntry(sender);
+
+    private void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e) =>
+        OpenFolderForEntry(CardBorder);
+
+    private async void DetailsButton_Click(object sender, RoutedEventArgs e) =>
+        await ShowDetailsAsync(DetailsButton);
+
+    private async void DetailsMenuItem_Click(object sender, RoutedEventArgs e) =>
+        await ShowDetailsAsync(CardBorder);
+
+    private void OpenFolderForEntry(object sender)
     {
         if (sender is FrameworkElement fe && fe.DataContext == null && Entry != null)
         {
@@ -92,10 +171,8 @@ public sealed partial class LibraryCardControl : UserControl
         FlyoutHelper.HandleOpenFolderClick(sender);
     }
 
-    private async void Card_RightTapped(object sender, RightTappedRoutedEventArgs e)
-    {
-        await FlyoutHelper.ShowDetailsFlyoutAsync(sender, e, Entry);
-    }
+    private Task ShowDetailsAsync(FrameworkElement anchor) =>
+        FlyoutHelper.ShowDetailsFlyoutAsync(anchor, Entry);
 
     private async void CoverArea_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
@@ -213,4 +290,3 @@ public sealed partial class LibraryCardControl : UserControl
         }
     }
 }
-

@@ -5,50 +5,95 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:sharedConverters="using:EasyCopier.Shared.UI.Converters"
     mc:Ignorable="d">
 
-    <UserControl.Resources>
-        <sharedConverters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
-    </UserControl.Resources>
-
-    <Grid Padding="16" MinWidth="280">
+    <Grid Padding="16" Width="420">
         <StackPanel Spacing="12">
-            <TextBlock Text="{x:Bind ViewModel.ImageName, Mode=OneWay}"
-                       FontWeight="SemiBold"
-                       FontSize="16"
-                       TextTrimming="CharacterEllipsis"
-                       MaxWidth="320"/>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        Width="48" Height="48"
+                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                        CornerRadius="6"
+                        VerticalAlignment="Top">
+                    <FontIcon Glyph="&#xE7F4;" FontSize="22" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </Border>
+
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="{x:Bind ViewModel.ImageName, Mode=OneWay}"
+                               Style="{ThemeResource SubtitleTextBlockStyle}"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{x:Bind ViewModel.FormattedSize, Mode=OneWay}"
+                                   Visibility="{x:Bind ViewModel.HasFormattedSize, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                   Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                        <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                CornerRadius="4" Padding="6,2"
+                                Visibility="{x:Bind ViewModel.HasLargeFiles, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock Text="&gt; 4 GB (FAT32)"
+                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{ThemeResource AppWarningBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{x:Bind ViewModel.FilePath, Mode=OneWay}"
+                               Style="{ThemeResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
+                </StackPanel>
+            </Grid>
 
             <MenuFlyoutSeparator />
 
             <Grid RowSpacing="8" ColumnSpacing="16">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="Created:" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.DateCreatedFormatted, Mode=OneWay}"/>
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Created:" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.DateCreatedFormatted, Mode=OneWay}" />
 
-                <TextBlock Grid.Row="1" Grid.Column="0" Text="Modified:" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.DateModifiedFormatted, Mode=OneWay}"/>
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Modified:" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.DateModifiedFormatted, Mode=OneWay}" />
 
-                <TextBlock Grid.Row="2" Grid.Column="0" Text="Accessed:" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.DateAccessedFormatted, Mode=OneWay}"/>
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Accessed:" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.DateAccessedFormatted, Mode=OneWay}" />
             </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Command="{x:Bind ViewModel.CopyPathCommand}"
+                        AutomationProperties.Name="Copy ISO path to clipboard">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                        <TextBlock Text="{x:Bind ViewModel.CopyPathButtonText, Mode=OneWay}" />
+                    </StackPanel>
+                </Button>
+                <Button Command="{x:Bind ViewModel.OpenFolderCommand}"
+                        AutomationProperties.Name="Open containing folder in File Explorer">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE838;" FontSize="14" />
+                        <TextBlock Text="Open folder" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
 
             <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
                        Visibility="{x:Bind ViewModel.IsStatusVisible, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                        FontStyle="Italic"
-                       FontSize="12"/>
+                       Style="{ThemeResource CaptionTextBlockStyle}" />
         </StackPanel>
     </Grid>
 </UserControl>
-

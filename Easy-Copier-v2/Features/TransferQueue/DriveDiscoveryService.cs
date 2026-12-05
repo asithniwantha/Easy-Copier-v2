@@ -1,31 +1,51 @@
 using System.Globalization;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Security;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Messages;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.TransferQueue;
 
 /// <summary>
-/// Provides physical and logical drive detection, real-time drive insertion/removal monitoring via WMI,
-/// and cross-slice notifications via <see cref="DriveConnectionChangedMessage"/>.
+/// Provides physical and logical drive detection, debounced real-time insertion/removal monitoring via WMI
+/// with a polling fallback, WMI metadata caching, and thread-safe <see cref="DriveConnectionChangedMessage"/> publishing.
 /// </summary>
 public sealed class DriveDiscoveryService : IDriveDiscoveryService
 {
     private const ushort UsbBusType = 7;
+    private static readonly TimeSpan DefaultDebounceDelay = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan DefaultPollingInterval = TimeSpan.FromSeconds(3);
 
     private readonly ILogger<DriveDiscoveryService> _logger;
     private readonly IMessenger _messenger;
-    private readonly object _watcherLock = new();
-    private readonly ManualResetEventSlim _driveChangeCallbacksCompleted = new(initialState: true);
-    private Dictionary<string, RemovableDrive> _knownDrives = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Func<IReadOnlyList<DriveVolumeSnapshot>> _driveEnumerator;
+    private readonly Func<string, (string? Model, bool IsUsb)> _physicalDiskInfoProvider;
+    private readonly Func<Action, IDisposable?> _wmiWatcherStarter;
+    private readonly TimeSpan _debounceDelay;
+    private readonly TimeSpan _pollingInterval;
+    private readonly string _systemDriveRoot;
 
-    private ManagementEventWatcher? _driveWatcher;
+    private readonly object _watcherLock = new();
+    private readonly object _knownDrivesLock = new();
+    private readonly object _wmiCacheLock = new();
+    private readonly ManualResetEventSlim _driveChangeCallbacksCompleted = new(initialState: true);
+    private readonly Dictionary<string, WmiCacheEntry> _wmiCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private Dictionary<string, RemovableDrive> _knownDrives = new(StringComparer.OrdinalIgnoreCase);
+    private IDisposable? _wmiWatcherHandle;
+    private Timer? _debounceTimer;
+    private Timer? _pollingTimer;
+    private string _lastPolledSignature = string.Empty;
+    private int _isPolling;
     private int _activeDriveChangeCallbacks;
     private int _isWatching;
     private int _isDisposed;
+
+    private readonly record struct WmiCacheEntry(string? Model, bool IsUsb, long TotalSize, string VolumeLabel);
 
     /// <inheritdoc />
     public event EventHandler? DrivesChanged;
@@ -33,6 +53,7 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
     /// <summary>
     /// Initializes a new instance of the <see cref="DriveDiscoveryService"/> class.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public DriveDiscoveryService(ILogger<DriveDiscoveryService> logger, IMessenger messenger)
     {
         ArgumentNullException.ThrowIfNull(logger);
@@ -40,6 +61,41 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
 
         _logger = logger;
         _messenger = messenger;
+        _driveEnumerator = EnumerateSystemDrives;
+        _physicalDiskInfoProvider = GetPhysicalDiskInfo;
+        _wmiWatcherStarter = StartDefaultWmiWatcher;
+        _debounceDelay = DefaultDebounceDelay;
+        _pollingInterval = DefaultPollingInterval;
+        _systemDriveRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory));
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DriveDiscoveryService"/> class with injectable dependencies (for tests).
+    /// </summary>
+    public DriveDiscoveryService(
+        ILogger<DriveDiscoveryService> logger,
+        IMessenger messenger,
+        Func<IReadOnlyList<DriveVolumeSnapshot>> driveEnumerator,
+        Func<string, (string? Model, bool IsUsb)> physicalDiskInfoProvider,
+        Func<Action, IDisposable?> wmiWatcherStarter,
+        TimeSpan? debounceDelay = null,
+        TimeSpan? pollingInterval = null,
+        string? systemDriveRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(messenger);
+        ArgumentNullException.ThrowIfNull(driveEnumerator);
+        ArgumentNullException.ThrowIfNull(physicalDiskInfoProvider);
+        ArgumentNullException.ThrowIfNull(wmiWatcherStarter);
+
+        _logger = logger;
+        _messenger = messenger;
+        _driveEnumerator = driveEnumerator;
+        _physicalDiskInfoProvider = physicalDiskInfoProvider;
+        _wmiWatcherStarter = wmiWatcherStarter;
+        _debounceDelay = debounceDelay ?? DefaultDebounceDelay;
+        _pollingInterval = pollingInterval ?? DefaultPollingInterval;
+        _systemDriveRoot = NormalizeDriveRoot(systemDriveRoot ?? Path.GetPathRoot(Environment.SystemDirectory));
     }
 
     /// <inheritdoc />
@@ -51,9 +107,10 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
 
             try
             {
-                DriveInfo[] allDrives = DriveInfo.GetDrives();
+                IReadOnlyList<DriveVolumeSnapshot> allDrives = _driveEnumerator();
+                HashSet<string> activeDriveLetters = new(StringComparer.OrdinalIgnoreCase);
 
-                foreach (DriveInfo drive in allDrives)
+                foreach (DriveVolumeSnapshot drive in allDrives)
                 {
                     try
                     {
@@ -62,8 +119,26 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
                             continue;
                         }
 
+                        // Short-circuit Network, CDRom, Ram, Unknown, and the OS system volume before querying WMI.
+                        if (drive.DriveType is not (DriveType.Removable or DriveType.Fixed))
+                        {
+                            continue;
+                        }
+
                         string driveLetterWithColon = drive.Name.TrimEnd('\\');
-                        (string? model, bool isUsb) = GetPhysicalDiskInfo(driveLetterWithColon);
+                        _ = activeDriveLetters.Add(driveLetterWithColon);
+
+                        if (drive.DriveType == DriveType.Fixed
+                            && !string.IsNullOrEmpty(_systemDriveRoot)
+                            && string.Equals(NormalizeDriveRoot(drive.Name), _systemDriveRoot, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        (string? model, bool isUsb) = GetCachedOrQueryPhysicalDiskInfo(
+                            driveLetterWithColon,
+                            drive.TotalSize,
+                            drive.VolumeLabel);
 
                         bool isEligible = drive.DriveType == DriveType.Removable
                             || (drive.DriveType == DriveType.Fixed && isUsb);
@@ -91,7 +166,7 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
 
                         removableDrives.Add(removableDrive);
 
-                        _logger.LogInformation(
+                        _logger.LogDebug(
                             "Found removable drive: {Letter} ({Label}), {Format}, {Brand}, {Free} free of {Total}",
                             drive.Name, drive.VolumeLabel, drive.DriveFormat, brand,
                             drive.AvailableFreeSpace, drive.TotalSize);
@@ -101,6 +176,8 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
                         _logger.LogWarning(ex, "Error reading drive: {Name}", drive.Name);
                     }
                 }
+
+                EvictDisconnectedWmiCacheEntries(activeDriveLetters);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or ManagementException or COMException)
             {
@@ -108,39 +185,141 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
             }
 
             return (IReadOnlyList<RemovableDrive>)removableDrives;
-        });
+        }).ConfigureAwait(false);
 
         PublishConnectionChanges(drives);
         return drives;
     }
 
+    private (string? Model, bool IsUsb) GetCachedOrQueryPhysicalDiskInfo(
+        string driveLetterWithColon,
+        long totalSize,
+        string volumeLabel)
+    {
+        lock (_wmiCacheLock)
+        {
+            if (_wmiCache.TryGetValue(driveLetterWithColon, out WmiCacheEntry cached)
+                && cached.TotalSize == totalSize
+                && string.Equals(cached.VolumeLabel, volumeLabel, StringComparison.Ordinal))
+            {
+                return (cached.Model, cached.IsUsb);
+            }
+        }
+
+        (string? model, bool isUsb) = _physicalDiskInfoProvider(driveLetterWithColon);
+
+        lock (_wmiCacheLock)
+        {
+            _wmiCache[driveLetterWithColon] = new WmiCacheEntry(model, isUsb, totalSize, volumeLabel);
+        }
+
+        return (model, isUsb);
+    }
+
+    private void EvictDisconnectedWmiCacheEntries(HashSet<string> activeDriveLetters)
+    {
+        lock (_wmiCacheLock)
+        {
+            if (_wmiCache.Count == 0)
+            {
+                return;
+            }
+
+            List<string> staleKeys = [];
+            foreach (string key in _wmiCache.Keys)
+            {
+                if (!activeDriveLetters.Contains(key))
+                {
+                    staleKeys.Add(key);
+                }
+            }
+
+            foreach (string staleKey in staleKeys)
+            {
+                _ = _wmiCache.Remove(staleKey);
+            }
+        }
+    }
+
     private void PublishConnectionChanges(IReadOnlyList<RemovableDrive> currentDrives)
     {
         Dictionary<string, RemovableDrive> currentMap = currentDrives.ToDictionary(d => d.DriveLetter, StringComparer.OrdinalIgnoreCase);
+        List<DriveConnectionChangedMessage> pendingMessages = [];
 
-        foreach ((string letter, RemovableDrive previous) in _knownDrives)
+        lock (_knownDrivesLock)
         {
-            if (!currentMap.ContainsKey(letter))
+            foreach ((string letter, RemovableDrive previous) in _knownDrives)
             {
-                _messenger.Send(new DriveConnectionChangedMessage(letter, false, 0, previous.TotalBytes));
+                if (!currentMap.ContainsKey(letter))
+                {
+                    pendingMessages.Add(new DriveConnectionChangedMessage(letter, false, 0, previous.TotalBytes));
+                }
+            }
+
+            foreach (RemovableDrive drive in currentDrives)
+            {
+                if (!_knownDrives.TryGetValue(drive.DriveLetter, out RemovableDrive? previous)
+                    || previous.FreeBytes != drive.FreeBytes
+                    || previous.TotalBytes != drive.TotalBytes)
+                {
+                    pendingMessages.Add(new DriveConnectionChangedMessage(drive.DriveLetter, true, drive.FreeBytes, drive.TotalBytes));
+                }
+            }
+
+            _knownDrives = currentMap;
+        }
+
+        foreach (DriveConnectionChangedMessage message in pendingMessages)
+        {
+            _ = _messenger.Send(message);
+        }
+    }
+
+    private List<DriveVolumeSnapshot> EnumerateSystemDrives()
+    {
+        DriveInfo[] allDrives = DriveInfo.GetDrives();
+        List<DriveVolumeSnapshot> snapshots = new(allDrives.Length);
+
+        foreach (DriveInfo drive in allDrives)
+        {
+            try
+            {
+                // Skip non-eligible or unready drives before reading VolumeLabel/DriveFormat/TotalSize.
+                if (drive.DriveType is not (DriveType.Removable or DriveType.Fixed))
+                {
+                    continue;
+                }
+
+                if (!drive.IsReady)
+                {
+                    continue;
+                }
+
+                snapshots.Add(new DriveVolumeSnapshot(
+                    drive.Name,
+                    drive.DriveType,
+                    IsReady: true,
+                    drive.VolumeLabel,
+                    drive.DriveFormat,
+                    drive.TotalSize,
+                    drive.AvailableFreeSpace));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException)
+            {
+                _logger.LogDebug(ex, "Skipping unreadable drive {Name} during enumeration", drive.Name);
             }
         }
 
-        foreach (RemovableDrive drive in currentDrives)
-        {
-            if (!_knownDrives.TryGetValue(drive.DriveLetter, out RemovableDrive? previous)
-                || previous.FreeBytes != drive.FreeBytes
-                || previous.TotalBytes != drive.TotalBytes)
-            {
-                _messenger.Send(new DriveConnectionChangedMessage(drive.DriveLetter, true, drive.FreeBytes, drive.TotalBytes));
-            }
-        }
-
-        _knownDrives = currentMap;
+        return snapshots;
     }
 
     private (string? Model, bool IsUsb) GetPhysicalDiskInfo(string driveLetterWithColon)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return (null, false);
+        }
+
         try
         {
             string escapedLetter = driveLetterWithColon.Replace("\\", "\\\\", StringComparison.Ordinal);
@@ -186,7 +365,7 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
 
     private bool IsUsbBusType(string? diskIndex)
     {
-        if (string.IsNullOrEmpty(diskIndex))
+        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(diskIndex))
         {
             return false;
         }
@@ -226,17 +405,66 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
 
             try
             {
-                WqlEventQuery query = new("SELECT * FROM Win32_VolumeChangeEvent WHERE EventType = 2 OR EventType = 3");
-                _driveWatcher = new ManagementEventWatcher(query);
-                _driveWatcher.EventArrived += OnDriveChanged;
-                _driveWatcher.Start();
+                _wmiWatcherHandle = _wmiWatcherStarter(OnRawDriveChangeNotification);
                 _isWatching = 1;
-
                 _logger.LogInformation("Drive watcher started");
             }
             catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException)
             {
-                _logger.LogError(ex, "Failed to start drive watcher");
+                _logger.LogWarning(ex, "WMI drive watcher failed to start; falling back to periodic polling.");
+                _lastPolledSignature = ComputeDriveTopologySignature();
+                _pollingTimer = new Timer(OnPollingTimerTick, null, _pollingInterval, _pollingInterval);
+                _isWatching = 1;
+            }
+        }
+    }
+
+    private WmiWatcherSubscription StartDefaultWmiWatcher(Action onChanged)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("WMI drive watcher is only supported on Windows.");
+        }
+
+        WqlEventQuery query = new("SELECT * FROM Win32_VolumeChangeEvent WHERE EventType = 2 OR EventType = 3");
+        ManagementEventWatcher watcher = new(query);
+        void Handler(object sender, EventArrivedEventArgs e) => onChanged();
+        watcher.EventArrived += Handler;
+        try
+        {
+            watcher.Start();
+            return new WmiWatcherSubscription(watcher, Handler, _logger);
+        }
+        catch
+        {
+            watcher.EventArrived -= Handler;
+            watcher.Dispose();
+            throw;
+        }
+    }
+
+    private sealed class WmiWatcherSubscription(
+        ManagementEventWatcher watcher,
+        EventArrivedEventHandler handler,
+        ILogger<DriveDiscoveryService> logger) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    watcher.EventArrived -= handler;
+                    watcher.Stop();
+                }
+            }
+            catch (Exception ex) when (ex is ManagementException or COMException or InvalidOperationException or UnauthorizedAccessException or PlatformNotSupportedException)
+            {
+                logger.LogError(ex, "Error stopping drive watcher");
+            }
+            finally
+            {
+                watcher.Dispose();
             }
         }
     }
@@ -244,38 +472,67 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
     /// <inheritdoc />
     public void StopWatching()
     {
-        ManagementEventWatcher? watcherToDispose;
+        IDisposable? watcherToDispose;
+        Timer? pollingTimerToDispose;
+        Timer? debounceTimerToDispose;
 
         lock (_watcherLock)
         {
-            if (_isWatching == 0 || _driveWatcher is null)
+            if (_isWatching == 0)
             {
                 return;
             }
 
-            watcherToDispose = _driveWatcher;
-            _driveWatcher = null;
             _isWatching = 0;
-            watcherToDispose.EventArrived -= OnDriveChanged;
+            watcherToDispose = _wmiWatcherHandle;
+            _wmiWatcherHandle = null;
+
+            pollingTimerToDispose = _pollingTimer;
+            _pollingTimer = null;
+
+            debounceTimerToDispose = _debounceTimer;
+            _debounceTimer = null;
         }
 
         try
         {
-            watcherToDispose.Stop();
-        }
-        catch (Exception ex) when (ex is ManagementException or COMException or InvalidOperationException or UnauthorizedAccessException)
-        {
-            _logger.LogError(ex, "Error stopping drive watcher");
+            pollingTimerToDispose?.Dispose();
+            debounceTimerToDispose?.Dispose();
+            watcherToDispose?.Dispose();
         }
         finally
         {
             WaitForPendingDriveNotifications();
-            watcherToDispose.Dispose();
             _logger.LogInformation("Drive watcher stopped");
         }
     }
 
-    private void OnDriveChanged(object sender, EventArrivedEventArgs e)
+    private void OnRawDriveChangeNotification()
+    {
+        if (Volatile.Read(ref _isWatching) == 0 || Volatile.Read(ref _isDisposed) != 0)
+        {
+            return;
+        }
+
+        _logger.LogDebug("Drive change detected");
+        ScheduleDebouncedDrivesChanged();
+    }
+
+    private void ScheduleDebouncedDrivesChanged()
+    {
+        lock (_watcherLock)
+        {
+            if (_isWatching == 0 || _isDisposed != 0)
+            {
+                return;
+            }
+
+            _debounceTimer ??= new Timer(OnDebounceTimerElapsed, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _ = _debounceTimer.Change(_debounceDelay, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void OnDebounceTimerElapsed(object? _)
     {
         if (Volatile.Read(ref _isWatching) == 0 || Volatile.Read(ref _isDisposed) != 0)
         {
@@ -294,7 +551,6 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
                 return;
             }
 
-            _logger.LogInformation("Drive change detected");
             DrivesChanged?.Invoke(this, EventArgs.Empty);
         }
         finally
@@ -304,6 +560,75 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
                 _driveChangeCallbacksCompleted.Set();
             }
         }
+    }
+
+    private void OnPollingTimerTick(object? _)
+    {
+        if (Volatile.Read(ref _isWatching) == 0 || Volatile.Read(ref _isDisposed) != 0)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _isPolling, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            string signature = ComputeDriveTopologySignature();
+            if (!string.Equals(signature, _lastPolledSignature, StringComparison.Ordinal))
+            {
+                _lastPolledSignature = signature;
+                _logger.LogDebug("Drive topology change detected via polling fallback");
+                ScheduleDebouncedDrivesChanged();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException)
+        {
+            _logger.LogDebug(ex, "Polling drive check encountered an error");
+        }
+        finally
+        {
+            _ = Interlocked.Exchange(ref _isPolling, 0);
+        }
+    }
+
+    private string ComputeDriveTopologySignature()
+    {
+        IReadOnlyList<DriveVolumeSnapshot> snapshots = _driveEnumerator();
+        List<string> parts = [];
+
+        foreach (DriveVolumeSnapshot drive in snapshots)
+        {
+            if (!drive.IsReady || drive.DriveType is not (DriveType.Removable or DriveType.Fixed))
+            {
+                continue;
+            }
+
+            if (drive.DriveType == DriveType.Fixed
+                && !string.IsNullOrEmpty(_systemDriveRoot)
+                && string.Equals(NormalizeDriveRoot(drive.Name), _systemDriveRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            parts.Add($"{drive.Name}|{drive.DriveType}|{drive.TotalSize}|{drive.VolumeLabel}");
+        }
+
+        parts.Sort(StringComparer.OrdinalIgnoreCase);
+        return string.Join(";", parts);
+    }
+
+    private static string NormalizeDriveRoot(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = root.Trim().TrimEnd('\\');
+        return trimmed + "\\";
     }
 
     private void WaitForPendingDriveNotifications()
@@ -326,4 +651,3 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
         _driveChangeCallbacksCompleted.Dispose();
     }
 }
-

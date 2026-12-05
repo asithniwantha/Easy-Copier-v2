@@ -20,6 +20,7 @@ public class PathToImageSourceConverter : IValueConverter
                 {
                     return new BitmapImage(uri)
                     {
+                        DecodePixelWidth = 200,
                         DecodePixelHeight = 280,
                         DecodePixelType = DecodePixelType.Logical
                     };

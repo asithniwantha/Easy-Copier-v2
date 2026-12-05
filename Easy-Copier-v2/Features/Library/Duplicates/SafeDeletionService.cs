@@ -22,6 +22,10 @@ public class SafeDeletionService : ISafeDeletionService
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<string> GetPathsWithoutRecycleBin(IEnumerable<string> targetPaths) =>
+        SafeDeletionPathClassifier.GetPathsWithoutRecycleBin(targetPaths);
+
+    /// <inheritdoc />
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "STA background thread boundary converts any unexpected exception into a failed result instead of terminating the thread and leaving the TaskCompletionSource unresolved.")]
     public Task<bool> DeleteToRecycleBinAsync(string targetPath, CancellationToken cancellationToken = default)
     {

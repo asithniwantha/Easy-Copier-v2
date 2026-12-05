@@ -20,8 +20,13 @@ public static class TransferQueueSliceExtensions
         services.AddSingleton<IDriveValidationService, DriveValidationService>();
         services.AddSingleton<IDriveCoordinatorService, DriveCoordinatorService>();
         services.AddSingleton<IVerificationService, VerificationService>();
+        services.AddSingleton<IShellCopyEngine, ShellCopyEngine>();
+        services.AddSingleton<TransferBatchProcessor>();
+        services.AddSingleton<IFolderStatsService, FolderStatsService>();
         services.AddSingleton<IFileTransferService, WindowsShellTransferService>();
         services.AddSingleton<IBatchNotificationService, BatchNotificationService>();
+        services.AddSingleton<ITransferQueuePersistenceService, TransferQueuePersistenceService>();
+        services.AddSingleton<IDriveProfileService, DriveProfileService>();
         services.AddSingleton<ITransferQueueService, TransferQueueService>();
         services.AddSingleton<IConflictPromptService, ConflictPromptService>();
         services.AddSingleton<ITransferActivityMonitor, TransferActivityMonitor>();

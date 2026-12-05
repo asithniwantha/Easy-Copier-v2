@@ -26,9 +26,10 @@ public sealed class SmartAdderHistoryEntryViewModel
     public IReadOnlyList<double> Entries { get; }
 
     /// <summary>
-    /// Gets the formatted timestamp string using current culture settings.
+    /// Gets the formatted timestamp string in local time using current culture settings.
     /// </summary>
-    public string TimestampDisplay => Timestamp.ToString("M/d/yyyy h:mm:ss tt", CultureInfo.CurrentCulture);
+    public string TimestampDisplay => (Timestamp.Kind == DateTimeKind.Utc ? Timestamp.ToLocalTime() : Timestamp)
+        .ToString("M/d/yyyy h:mm:ss tt", CultureInfo.CurrentCulture);
 
     /// <summary>
     /// Gets the formatted total string for display.

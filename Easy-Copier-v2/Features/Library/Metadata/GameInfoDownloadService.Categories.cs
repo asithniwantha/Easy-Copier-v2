@@ -1,6 +1,8 @@
 using System.Security;
 using System.Text.Json;
+using EasyCopier.Features.Library.Scanning;
 using EasyCopier.Features.Shell.Contracts;
+using EasyCopier.Shared.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Metadata;
@@ -43,10 +45,19 @@ public sealed partial class GameInfoDownloadService
         { "jump", GameCategory.Platformer }
     };
 
-    private async Task DownloadCategoriesAsync(string gameName, string gameFolder, bool overwriteExisting, CancellationToken cancellationToken)
+    private async Task DownloadCategoriesAsync(
+        string gameName,
+        string gameFolder,
+        AppSettings settings,
+        bool overwriteExisting,
+        CancellationToken cancellationToken)
     {
-        string catFile = Path.Combine(gameFolder, "categories.txt");
-        if (File.Exists(catFile) && !overwriteExisting)
+        string catFile = GameMetadataStorage.GetCategoriesPath(gameFolder, _customMetadataRootPath);
+        string? existing = GameMetadataStorage.ResolveOrMigrateFile(
+            Path.Combine(gameFolder, GameMetadataStorage.CategoriesFileName),
+            catFile,
+            _logger);
+        if (existing is not null && !overwriteExisting)
         {
             return;
         }
@@ -54,11 +65,13 @@ public sealed partial class GameInfoDownloadService
         try
         {
             List<GameCategory> categories = [];
-            string? appId = await FetchSteamAppIdAsync(gameName, cancellationToken).ConfigureAwait(false);
-
-            if (appId != null)
+            if (settings.UseSteamMetadataSource)
             {
-                categories = await FetchSteamCategoriesAsync(appId, cancellationToken).ConfigureAwait(false);
+                string? appId = await FetchSteamAppIdAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
+                if (appId != null)
+                {
+                    categories = await FetchSteamCategoriesAsync(appId, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             if (categories.Count == 0)
@@ -72,6 +85,12 @@ public sealed partial class GameInfoDownloadService
             }
 
             categories = categories.Distinct().ToList();
+            string? dir = Path.GetDirectoryName(catFile);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                _ = Directory.CreateDirectory(dir);
+            }
+
             await File.WriteAllLinesAsync(catFile, categories.Select(c => c.ToString()), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or ArgumentException or SecurityException
@@ -87,7 +106,7 @@ public sealed partial class GameInfoDownloadService
         Uri url = new($"https://store.steampowered.com/api/appdetails?appids={appId}");
         try
         {
-            HttpResponseMessage response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);

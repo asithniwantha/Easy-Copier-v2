@@ -14,20 +14,28 @@
 
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="Transparent"/>
-                    <SolidColorBrush x:Key="AppAccentBrush" Color="#0078D4"/>
-                    <SolidColorBrush x:Key="AppSuccessBrush" Color="#107C10"/>
-                    <SolidColorBrush x:Key="AppWarningBrush" Color="#FCE100"/>
-                    <SolidColorBrush x:Key="AppErrorBrush" Color="#E81123"/>
-                    <SolidColorBrush x:Key="PriceTextBrush" Color="#FFA500"/>
+                    <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="Transparent" />
+                    <StaticResource x:Key="AppAccentBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                    <StaticResource x:Key="AppSuccessBrush" ResourceKey="SystemFillColorSuccessBrush" />
+                    <StaticResource x:Key="AppWarningBrush" ResourceKey="SystemFillColorCautionBrush" />
+                    <StaticResource x:Key="AppErrorBrush" ResourceKey="SystemFillColorCriticalBrush" />
+                    <StaticResource x:Key="PriceTextBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="Transparent"/>
-                    <SolidColorBrush x:Key="AppAccentBrush" Color="#0078D4"/>
-                    <SolidColorBrush x:Key="AppSuccessBrush" Color="#107C10"/>
-                    <SolidColorBrush x:Key="AppWarningBrush" Color="#8F7A00"/>
-                    <SolidColorBrush x:Key="AppErrorBrush" Color="#A80000"/>
-                    <SolidColorBrush x:Key="PriceTextBrush" Color="#D97706"/>
+                    <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="Transparent" />
+                    <StaticResource x:Key="AppAccentBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                    <StaticResource x:Key="AppSuccessBrush" ResourceKey="SystemFillColorSuccessBrush" />
+                    <StaticResource x:Key="AppWarningBrush" ResourceKey="SystemFillColorCautionBrush" />
+                    <StaticResource x:Key="AppErrorBrush" ResourceKey="SystemFillColorCriticalBrush" />
+                    <StaticResource x:Key="PriceTextBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="AppAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="AppSuccessBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="AppWarningBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="AppErrorBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+                    <SolidColorBrush x:Key="PriceTextBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

@@ -1,6 +1,5 @@
-using System.IO.Hashing;
+using System.Buffers;
 using System.Security;
-using System.Security.Cryptography;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Configuration;
 using Microsoft.Extensions.Logging;
@@ -8,7 +7,7 @@ using Microsoft.Extensions.Logging;
 namespace EasyCopier.Features.TransferQueue;
 
 /// <summary>
-/// Service providing file and folder integrity verification through file presence, size checks, and streaming checksums.
+/// Service providing file and folder integrity verification through file presence, size/count checks, and parallel chunked comparison.
 /// </summary>
 public sealed class VerificationService : IVerificationService
 {
@@ -61,9 +60,108 @@ public sealed class VerificationService : IVerificationService
             _logger.LogInformation("Verification cancelled by user for {Dest}", destinationPath);
             return new VerificationResult(false, "Verification was cancelled by user.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException or CryptographicException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
         {
             _logger.LogError(ex, "Unexpected error during verification between {Source} and {Dest}", sourcePath, destinationPath);
+            return new VerificationResult(false, $"Verification error: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<VerificationResult> VerifyFilesAsync(
+        string sourceRoot,
+        string destinationRoot,
+        IReadOnlyCollection<string> relativePaths,
+        CopyVerificationMode mode,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(relativePaths);
+
+        if (mode == CopyVerificationMode.None || relativePaths.Count == 0)
+        {
+            return new VerificationResult(true);
+        }
+
+        try
+        {
+            List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = await Task.Run(() =>
+            {
+                List<(string SrcPath, string DstPath, string RelPath, long Size)> items = new(relativePaths.Count);
+                foreach (string relPath in relativePaths)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string srcFile = Path.Combine(sourceRoot, relPath);
+                    items.Add((srcFile, Path.Combine(destinationRoot, relPath), relPath, new FileInfo(srcFile).Length));
+                }
+
+                return items;
+            }, cancellationToken);
+
+            return await VerifyWorkListAsync(workList, destinationRoot, mode, checkExtraDestinationFiles: false, progress, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Verification cancelled by user for {Dest}", destinationRoot);
+            return new VerificationResult(false, "Verification was cancelled by user.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+        {
+            _logger.LogError(ex, "Unexpected error during verification between {Source} and {Dest}", sourceRoot, destinationRoot);
+            return new VerificationResult(false, $"Verification error: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<VerificationResult> VerifyFilesAsync(
+        string sourceRoot,
+        string destinationRoot,
+        IReadOnlyCollection<SourceFileEntry> files,
+        CopyVerificationMode mode,
+        bool checkExtraDestinationFiles = false,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
+        if (mode == CopyVerificationMode.None)
+        {
+            return new VerificationResult(true);
+        }
+
+        try
+        {
+            if (!Directory.Exists(destinationRoot))
+            {
+                return new VerificationResult(false, $"Destination directory does not exist: {destinationRoot}");
+            }
+
+            if (files.Count == 0 && !checkExtraDestinationFiles)
+            {
+                progress?.Report(100.0);
+                return new VerificationResult(true);
+            }
+
+            List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = new(files.Count);
+            foreach (SourceFileEntry entry in files)
+            {
+                workList.Add((
+                    Path.Combine(sourceRoot, entry.RelativePath),
+                    Path.Combine(destinationRoot, entry.RelativePath),
+                    entry.RelativePath,
+                    entry.Length));
+            }
+
+            return await VerifyWorkListAsync(workList, destinationRoot, mode, checkExtraDestinationFiles, progress, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Verification cancelled by user for {Dest}", destinationRoot);
+            return new VerificationResult(false, "Verification was cancelled by user.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+        {
+            _logger.LogError(ex, "Unexpected error during verification between {Source} and {Dest}", sourceRoot, destinationRoot);
             return new VerificationResult(false, $"Verification error: {ex.Message}");
         }
     }
@@ -77,7 +175,8 @@ public sealed class VerificationService : IVerificationService
     {
         if (!File.Exists(destinationFile))
         {
-            return new VerificationResult(false, $"Destination file does not exist: {destinationFile}", (string[])[Path.GetFileName(destinationFile)]);
+            string missingName = Path.GetFileName(destinationFile);
+            return new VerificationResult(false, $"Destination file does not exist: {destinationFile}", (string[])[missingName], (string[])[missingName]);
         }
 
         FileInfo srcInfo = new(sourceFile);
@@ -86,7 +185,8 @@ public sealed class VerificationService : IVerificationService
         if (srcInfo.Length != dstInfo.Length)
         {
             string msg = $"File size mismatch: source ({srcInfo.Length:N0} bytes) != destination ({dstInfo.Length:N0} bytes)";
-            return new VerificationResult(false, msg, (string[])[Path.GetFileName(destinationFile)]);
+            string mismatchName = Path.GetFileName(destinationFile);
+            return new VerificationResult(false, msg, (string[])[mismatchName], (string[])[mismatchName]);
         }
 
         if (mode == CopyVerificationMode.QuickSizeAndCount)
@@ -95,16 +195,14 @@ public sealed class VerificationService : IVerificationService
             return new VerificationResult(true);
         }
 
-        bool matches = mode == CopyVerificationMode.FastXxHash64
-            ? await CompareXxHash64Async(sourceFile, destinationFile, srcInfo.Length, progress, cancellationToken)
-            : await CompareSha256Async(sourceFile, destinationFile, srcInfo.Length, progress, cancellationToken);
+        bool matches = await CompareFilesInParallelAsync(sourceFile, destinationFile, srcInfo.Length, progress, cancellationToken);
 
         progress?.Report(100.0);
 
         if (!matches)
         {
-            string modeName = mode == CopyVerificationMode.FastXxHash64 ? "XxHash64" : "SHA-256";
-            return new VerificationResult(false, $"{modeName} checksum mismatch", (string[])[Path.GetFileName(destinationFile)]);
+            string contentName = Path.GetFileName(destinationFile);
+            return new VerificationResult(false, "Byte content mismatch", (string[])[contentName], (string[])[contentName]);
         }
 
         return new VerificationResult(true);
@@ -122,38 +220,53 @@ public sealed class VerificationService : IVerificationService
             return new VerificationResult(false, $"Destination directory does not exist: {destinationDir}");
         }
 
-        string[] sourceFiles = Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories);
-        List<string> mismatchedFiles = [];
-
-        long totalBytes = 0;
-        List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = new(sourceFiles.Length);
-
-        foreach (string srcFile in sourceFiles)
+        List<(string SrcPath, string DstPath, string RelPath, long Size)> workList = await Task.Run(() =>
         {
-            string relPath = Path.GetRelativePath(sourceDir, srcFile);
-            string dstFile = Path.Combine(destinationDir, relPath);
-            long size = new FileInfo(srcFile).Length;
-            totalBytes += size;
-            workList.Add((srcFile, dstFile, relPath, size));
-        }
+            DirectoryInfo srcRoot = new(sourceDir);
+            List<(string SrcPath, string DstPath, string RelPath, long Size)> items = [];
+            foreach (FileInfo file in srcRoot.EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string relPath = Path.GetRelativePath(sourceDir, file.FullName);
+                items.Add((file.FullName, Path.Combine(destinationDir, relPath), relPath, file.Length));
+            }
 
+            return items;
+        }, cancellationToken);
+
+        return await VerifyWorkListAsync(workList, destinationDir, mode, checkExtraDestinationFiles: true, progress, cancellationToken);
+    }
+
+    private async Task<VerificationResult> VerifyWorkListAsync(
+        List<(string SrcPath, string DstPath, string RelPath, long Size)> workList,
+        string destinationDir,
+        CopyVerificationMode mode,
+        bool checkExtraDestinationFiles,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        List<string> mismatchedFiles = [];
+        List<string> failedRelativePaths = [];
+        long totalBytes = workList.Sum(w => w.Size);
         long processedBytes = 0;
 
         foreach ((string srcPath, string dstPath, string relPath, long size) in workList)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (!File.Exists(dstPath))
+            FileInfo dstInfo = new(dstPath);
+            if (!dstInfo.Exists)
             {
                 mismatchedFiles.Add($"{relPath} (missing at destination)");
+                failedRelativePaths.Add(relPath);
                 processedBytes += size;
                 continue;
             }
 
-            FileInfo dstInfo = new(dstPath);
             if (size != dstInfo.Length)
             {
                 mismatchedFiles.Add($"{relPath} (size mismatch: {size:N0} != {dstInfo.Length:N0} bytes)");
+                failedRelativePaths.Add(relPath);
                 processedBytes += size;
                 continue;
             }
@@ -169,14 +282,11 @@ public sealed class VerificationService : IVerificationService
                 continue;
             }
 
-            bool matches = mode == CopyVerificationMode.FastXxHash64
-                ? await CompareXxHash64Async(srcPath, dstPath, size, null, cancellationToken)
-                : await CompareSha256Async(srcPath, dstPath, size, null, cancellationToken);
-
+            bool matches = await CompareFilesInParallelAsync(srcPath, dstPath, size, null, cancellationToken);
             if (!matches)
             {
-                string hashName = mode == CopyVerificationMode.FastXxHash64 ? "XxHash64" : "SHA-256";
-                mismatchedFiles.Add($"{relPath} ({hashName} hash mismatch)");
+                mismatchedFiles.Add($"{relPath} (content mismatch)");
+                failedRelativePaths.Add(relPath);
             }
 
             processedBytes += size;
@@ -184,6 +294,28 @@ public sealed class VerificationService : IVerificationService
             {
                 progress?.Report((double)processedBytes / totalBytes * 100.0);
             }
+        }
+
+        if (checkExtraDestinationFiles)
+        {
+            HashSet<string> expected = new(workList.Select(w => w.RelPath), StringComparer.OrdinalIgnoreCase);
+            List<string> extraFiles = await Task.Run(() =>
+            {
+                List<string> extras = [];
+                foreach (string dstFile in Directory.EnumerateFiles(destinationDir, "*", SearchOption.AllDirectories))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string rel = Path.GetRelativePath(destinationDir, dstFile);
+                    if (!expected.Contains(rel))
+                    {
+                        extras.Add($"{rel} (unexpected extra file at destination)");
+                    }
+                }
+
+                return extras;
+            }, cancellationToken);
+
+            mismatchedFiles.AddRange(extraFiles);
         }
 
         progress?.Report(100.0);
@@ -196,128 +328,89 @@ public sealed class VerificationService : IVerificationService
                 destinationDir,
                 summary,
                 string.Join("; ", mismatchedFiles));
-            return new VerificationResult(false, summary, mismatchedFiles);
+            return new VerificationResult(false, summary, mismatchedFiles, failedRelativePaths);
         }
 
         _logger.LogInformation(
             "Successfully verified {Count} file(s) ({Bytes:N0} bytes) in {Dest}",
-            sourceFiles.Length,
+            workList.Count,
             totalBytes,
             destinationDir);
         return new VerificationResult(true);
     }
 
-    private static Task<bool> CompareXxHash64Async(
+    private static async Task<bool> CompareFilesInParallelAsync(
         string srcPath,
         string dstPath,
         long fileSize,
         IProgress<double>? progress,
         CancellationToken cancellationToken)
     {
-        return CompareStreamsAsync(
-            srcPath,
-            dstPath,
-            fileSize,
-            progress,
-            () => IncrementalHashHandle.CreateXxHash64(),
-            cancellationToken);
-    }
-
-    private static Task<bool> CompareSha256Async(
-        string srcPath,
-        string dstPath,
-        long fileSize,
-        IProgress<double>? progress,
-        CancellationToken cancellationToken)
-    {
-        return CompareStreamsAsync(
-            srcPath,
-            dstPath,
-            fileSize,
-            progress,
-            () => IncrementalHashHandle.CreateSha256(),
-            cancellationToken);
-    }
-
-    private static async Task<bool> CompareStreamsAsync(
-        string srcPath,
-        string dstPath,
-        long fileSize,
-        IProgress<double>? progress,
-        Func<IncrementalHashHandle> createHasher,
-        CancellationToken cancellationToken)
-    {
-        using IncrementalHashHandle srcHasher = createHasher();
-        using IncrementalHashHandle dstHasher = createHasher();
-
-        byte[] srcBuf = new byte[ChunkBufferSize];
-        byte[] dstBuf = new byte[ChunkBufferSize];
-
-        using FileStream srcStream = new(srcPath, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkBufferSize, useAsync: true);
-        using FileStream dstStream = new(dstPath, FileMode.Open, FileAccess.Read, FileShare.Read, ChunkBufferSize, useAsync: true);
-
-        long bytesReadTotal = 0;
-
-        while (true)
+        if (fileSize == 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            int srcRead = await srcStream.ReadAsync(srcBuf.AsMemory(0, ChunkBufferSize), cancellationToken);
-            int dstRead = await dstStream.ReadAsync(dstBuf.AsMemory(0, ChunkBufferSize), cancellationToken);
-
-            if (srcRead != dstRead)
-            {
-                return false;
-            }
-
-            if (srcRead == 0)
-            {
-                break;
-            }
-
-            srcHasher.Append(srcBuf, srcRead);
-            dstHasher.Append(dstBuf, dstRead);
-
-            bytesReadTotal += srcRead;
-            if (fileSize > 0 && progress is not null)
-            {
-                progress.Report((double)bytesReadTotal / fileSize * 100.0);
-            }
+            progress?.Report(100.0);
+            return true;
         }
 
-        return CryptographicOperations.FixedTimeEquals(srcHasher.GetHashBytes(), dstHasher.GetHashBytes());
-    }
+        byte[] srcBuf = ArrayPool<byte>.Shared.Rent(ChunkBufferSize);
+        byte[] dstBuf = ArrayPool<byte>.Shared.Rent(ChunkBufferSize);
 
-    private sealed class IncrementalHashHandle : IDisposable
-    {
-        private readonly XxHash64? _xxHash;
-        private readonly IncrementalHash? _sha256;
-
-        private IncrementalHashHandle(XxHash64 xxHash) => _xxHash = xxHash;
-        private IncrementalHashHandle(IncrementalHash sha256) => _sha256 = sha256;
-
-        public static IncrementalHashHandle CreateXxHash64() => new(new XxHash64());
-        public static IncrementalHashHandle CreateSha256() => new(IncrementalHash.CreateHash(HashAlgorithmName.SHA256));
-
-        public void Append(byte[] buffer, int count)
+        try
         {
-            if (_xxHash is not null)
+            await using FileStream srcStream = new(
+                srcPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                ChunkBufferSize,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using FileStream dstStream = new(
+                dstPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                ChunkBufferSize,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            long bytesReadTotal = 0;
+
+            while (true)
             {
-                _xxHash.Append(buffer.AsSpan(0, count));
-            }
-            else
-            {
-                _sha256?.AppendData(buffer, 0, count);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                Task<int> srcReadTask = srcStream.ReadAtLeastAsync(
+                    srcBuf.AsMemory(0, ChunkBufferSize),
+                    ChunkBufferSize,
+                    throwOnEndOfStream: false,
+                    cancellationToken).AsTask();
+                Task<int> dstReadTask = dstStream.ReadAtLeastAsync(
+                    dstBuf.AsMemory(0, ChunkBufferSize),
+                    ChunkBufferSize,
+                    throwOnEndOfStream: false,
+                    cancellationToken).AsTask();
+
+                int[] counts = await Task.WhenAll(srcReadTask, dstReadTask);
+                int srcRead = counts[0];
+                int dstRead = counts[1];
+
+                if (srcRead != dstRead || !srcBuf.AsSpan(0, srcRead).SequenceEqual(dstBuf.AsSpan(0, dstRead)))
+                {
+                    return false;
+                }
+
+                if (srcRead == 0)
+                {
+                    return true;
+                }
+
+                bytesReadTotal += srcRead;
+                progress?.Report(Math.Min(100.0, (double)bytesReadTotal / fileSize * 100.0));
             }
         }
-
-        public byte[] GetHashBytes()
+        finally
         {
-            return _xxHash is not null
-                ? _xxHash.GetCurrentHash()
-                : _sha256!.GetHashAndReset();
+            ArrayPool<byte>.Shared.Return(srcBuf);
+            ArrayPool<byte>.Shared.Return(dstBuf);
         }
-
-        public void Dispose() => _sha256?.Dispose();
     }
 }

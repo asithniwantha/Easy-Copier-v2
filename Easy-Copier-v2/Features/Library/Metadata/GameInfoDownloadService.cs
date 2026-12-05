@@ -1,10 +1,13 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using EasyCopier.Features.Library.Scanning;
 using EasyCopier.Features.Shell.Contracts;
+using EasyCopier.Shared.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Metadata;
@@ -17,19 +20,67 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
     private const int MinValidCoverBytes = 1500;
     private const int MaxImageBytes = 15 * 1024 * 1024;
     private const int MaxImageAttempts = 3;
+    private const int DefaultMaxDownloadParallelism = 3;
+    private const string NegativeCacheFileName = "negative_cache.json";
     private static readonly TimeSpan ImageRequestTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DefaultMinHostInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan DefaultNegativeCacheTtl = TimeSpan.FromDays(7);
+    private static readonly JsonSerializerOptions NegativeCacheJsonOptions = new() { WriteIndented = false };
+
+    private sealed class HostThrottleState : IDisposable
+    {
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+
+        public DateTimeOffset NextAllowedUtc { get; set; } = DateTimeOffset.MinValue;
+
+        public void Dispose() => Gate.Dispose();
+    }
 
     private readonly ILogger<GameInfoDownloadService> _logger;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsClient;
+    private readonly string? _customMetadataRootPath;
+    private readonly ISettingsService? _settingsService;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _minHostInterval;
+    private readonly TimeSpan _negativeCacheTtl;
+    private readonly int _maxDownloadParallelism;
+    private readonly ConcurrentDictionary<string, HostThrottleState> _hostThrottles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _negativeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _negativeCacheLock = new();
+    private int _negativeCacheLoaded;
+    private int _isDisposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GameInfoDownloadService"/> class.
     /// </summary>
-    public GameInfoDownloadService(ILogger<GameInfoDownloadService> logger, HttpClient? httpClient = null)
+    [ActivatorUtilitiesConstructor]
+    public GameInfoDownloadService(ILogger<GameInfoDownloadService> logger, ISettingsService settingsService)
+        : this(logger, httpClient: null, customMetadataRootPath: null, settingsService: settingsService)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GameInfoDownloadService"/> class with optional test dependencies and throttling configuration.
+    /// </summary>
+    public GameInfoDownloadService(
+        ILogger<GameInfoDownloadService> logger,
+        HttpClient? httpClient = null,
+        string? customMetadataRootPath = null,
+        ISettingsService? settingsService = null,
+        TimeProvider? timeProvider = null,
+        TimeSpan? minHostInterval = null,
+        TimeSpan? negativeCacheTtl = null,
+        int maxParallelism = DefaultMaxDownloadParallelism)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _customMetadataRootPath = customMetadataRootPath;
+        _settingsService = settingsService;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _minHostInterval = minHostInterval ?? DefaultMinHostInterval;
+        _negativeCacheTtl = negativeCacheTtl ?? DefaultNegativeCacheTtl;
+        _maxDownloadParallelism = Math.Clamp(maxParallelism, 1, 6);
         if (httpClient != null)
         {
             _httpClient = httpClient;
@@ -66,6 +117,8 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sourceFolders);
+
+        AppSettings settings = await LoadEffectiveSettingsAsync().ConfigureAwait(false);
 
         foreach (string sourceFolder in sourceFolders)
         {
@@ -112,19 +165,28 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                     }
                 }
 
-                int idx = 1;
-                foreach (string gameFolder in foldersToProcess)
+                int completedCount = 0;
+                int totalCount = foldersToProcess.Count;
+                ParallelOptions options = new()
                 {
-                    if (cancellationToken.IsCancellationRequested)
+                    MaxDegreeOfParallelism = _maxDownloadParallelism,
+                    CancellationToken = cancellationToken
+                };
+
+                try
+                {
+                    await Parallel.ForEachAsync(foldersToProcess, options, async (gameFolder, ct) =>
                     {
-                        break;
-                    }
+                        string gameName = Path.GetFileName(gameFolder);
+                        int current = Interlocked.Increment(ref completedCount);
+                        progress?.Report($"[{current}/{totalCount}] Processing: {gameName}");
 
-                    string gameName = Path.GetFileName(gameFolder);
-                    progress?.Report($"[{idx}/{foldersToProcess.Count}] Processing: {gameName}");
-
-                    await ProcessGameAsync(gameName, gameFolder, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
-                    idx++;
+                        await ProcessGameAsync(gameName, gameFolder, settings, overwriteExistingCovers, ct).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException or HttpRequestException or JsonException
@@ -149,37 +211,92 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
             return false;
         }
 
+        AppSettings settings = await LoadEffectiveSettingsAsync().ConfigureAwait(false);
         string gameName = Path.GetFileName(gameFolder);
-        return await DownloadCoverAsync(gameName, gameFolder, overwrite, cancellationToken).ConfigureAwait(false);
+        return await DownloadCoverAsync(gameName, gameFolder, settings, overwrite, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task ProcessGameAsync(string gameName, string gameFolder, bool overwriteExistingCovers, CancellationToken cancellationToken)
+    private async Task<AppSettings> LoadEffectiveSettingsAsync()
     {
-        await DownloadRequirementsAsync(gameName, gameFolder, cancellationToken).ConfigureAwait(false);
-        await DownloadCoverAsync(gameName, gameFolder, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
-        await DownloadCategoriesAsync(gameName, gameFolder, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task DownloadRequirementsAsync(string gameName, string gameFolder, CancellationToken cancellationToken)
-    {
-        string reqFile = Path.Combine(gameFolder, "system_requirements.txt");
-        if (File.Exists(reqFile))
+        if (_settingsService is null)
         {
-            string content = await File.ReadAllTextAsync(reqFile, cancellationToken).ConfigureAwait(false);
+            return new AppSettings();
+        }
+
+        try
+        {
+            return await _settingsService.LoadSettingsAsync().ConfigureAwait(false) ?? new AppSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            _logger.LogDebug(ex, "Falling back to default metadata source settings.");
+            return new AppSettings();
+        }
+    }
+
+    private async Task ProcessGameAsync(
+        string gameName,
+        string gameFolder,
+        AppSettings settings,
+        bool overwriteExistingCovers,
+        CancellationToken cancellationToken)
+    {
+        await DownloadRequirementsAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
+        await DownloadCoverAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
+        await DownloadCategoriesAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task DownloadRequirementsAsync(
+        string gameName,
+        string gameFolder,
+        AppSettings settings,
+        bool forceRefresh,
+        CancellationToken cancellationToken)
+    {
+        if (!settings.UseSteamMetadataSource)
+        {
+            return;
+        }
+
+        string reqFile = GameMetadataStorage.GetRequirementsPath(gameFolder, _customMetadataRootPath);
+        string? existingReq = GameMetadataStorage.ResolveOrMigrateFile(
+            Path.Combine(gameFolder, GameMetadataStorage.RequirementsFileName),
+            reqFile,
+            _logger);
+
+        if (existingReq is not null)
+        {
+            string content = await File.ReadAllTextAsync(existingReq, cancellationToken).ConfigureAwait(false);
             if (content.Contains("Steam Web API", StringComparison.Ordinal))
             {
                 return;
             }
         }
 
+        string negativeKey = BuildNegativeCacheKey("requirements", gameFolder);
+        if (!forceRefresh && IsNegativelyCached(negativeKey))
+        {
+            return;
+        }
+
         try
         {
-            Dictionary<string, Dictionary<string, string>>? reqs = await FetchSteamRequirementsAsync(gameName, cancellationToken).ConfigureAwait(false);
+            Dictionary<string, Dictionary<string, string>>? reqs = await FetchSteamRequirementsAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
             if (reqs != null)
             {
                 string formatted = FormatRequirements(gameName, reqs);
+                string? dir = Path.GetDirectoryName(reqFile);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    _ = Directory.CreateDirectory(dir);
+                }
+
                 await File.WriteAllTextAsync(reqFile, formatted, cancellationToken).ConfigureAwait(false);
-                await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+                ClearNegativeResult(negativeKey);
+            }
+            else if (!cancellationToken.IsCancellationRequested)
+            {
+                RecordNegativeResult(negativeKey);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or UriFormatException
@@ -189,20 +306,30 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         }
     }
 
-    private async Task<bool> DownloadCoverAsync(string gameName, string gameFolder, bool overwriteExisting, CancellationToken cancellationToken)
+    private async Task<bool> DownloadCoverAsync(
+        string gameName,
+        string gameFolder,
+        AppSettings settings,
+        bool overwriteExisting,
+        CancellationToken cancellationToken)
     {
-        string coverPath = Path.Combine(gameFolder, "cover.jpg");
+        string coverPath = GameMetadataStorage.GetCoverPath(gameFolder, _customMetadataRootPath);
+        string? existingCover = GameMetadataStorage.ResolveOrMigrateFile(
+            Path.Combine(gameFolder, GameMetadataStorage.CoverFileName),
+            coverPath,
+            _logger);
+
         bool hasValidCover = false;
-        if (File.Exists(coverPath))
+        if (existingCover is not null && File.Exists(existingCover))
         {
-            hasValidCover = new FileInfo(coverPath).Length >= MinValidCoverBytes;
+            hasValidCover = new FileInfo(existingCover).Length >= MinValidCoverBytes;
             if (hasValidCover && !overwriteExisting)
             {
                 return true;
             }
 
             // A valid cover is only replaced once a new image has been downloaded successfully.
-            if (!hasValidCover)
+            if (!hasValidCover && string.Equals(existingCover, coverPath, StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
@@ -213,6 +340,12 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                     _logger.LogDebug(ex, "Failed to delete corrupted cover at {Path}", coverPath);
                 }
             }
+        }
+
+        string negativeKey = BuildNegativeCacheKey("cover", gameFolder);
+        if (!overwriteExisting && !hasValidCover && IsNegativelyCached(negativeKey))
+        {
+            return false;
         }
 
         try
@@ -233,24 +366,32 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                     break;
                 }
 
-                string? appId = await FetchSteamAppIdAsync(candidate, cancellationToken, scoreTitle).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(appId) && await TryFetchSteamCoverAsync(appId, coverPath, cancellationToken).ConfigureAwait(false))
+                if (settings.UseSteamMetadataSource)
                 {
-                    await Task.Delay(150, cancellationToken).ConfigureAwait(false);
-                    return true;
+                    string? appId = await FetchSteamAppIdAsync(candidate, settings, cancellationToken, scoreTitle).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(appId) && await TryFetchSteamCoverAsync(appId, coverPath, cancellationToken).ConfigureAwait(false))
+                    {
+                        ClearNegativeResult(negativeKey);
+                        return true;
+                    }
                 }
 
-                if (await TryFetchCheapSharkCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchGogCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchPcgwCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchWikipediaCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchOpenCriticCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchLutrisCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)
-                    || await TryFetchGsrCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
+                if ((settings.UseCheapSharkMetadataSource && await TryFetchCheapSharkCoverAsync(candidate, scoreTitle, coverPath, settings, cancellationToken).ConfigureAwait(false))
+                    || (settings.UseGogMetadataSource && await TryFetchGogCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
+                    || (settings.UsePcGamingWikiMetadataSource && await TryFetchPcgwCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
+                    || (settings.UseWikipediaMetadataSource && await TryFetchWikipediaCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
+                    || (settings.UseOpenCriticMetadataSource && await TryFetchOpenCriticCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
+                    || (settings.UseLutrisMetadataSource && await TryFetchLutrisCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
+                    || (settings.UseGameSystemRequirementsMetadataSource && await TryFetchGsrCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false)))
                 {
-                    await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+                    ClearNegativeResult(negativeKey);
                     return true;
                 }
+            }
+
+            if (!hasValidCover && !cancellationToken.IsCancellationRequested)
+            {
+                RecordNegativeResult(negativeKey);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or UriFormatException
@@ -334,9 +475,10 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                 using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeoutCts.CancelAfter(ImageRequestTimeout);
 
-                using HttpResponseMessage response = await _httpClient
-                    .GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
-                    .ConfigureAwait(false);
+                using HttpResponseMessage response = await SendThrottledGetAsync(
+                    uri,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    timeoutCts.Token).ConfigureAwait(false);
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -409,9 +551,200 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
     private static bool IsTransientStatus(HttpStatusCode statusCode) =>
         statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)statusCode >= 500;
 
+    private async Task<HttpResponseMessage> SendThrottledGetAsync(
+        Uri uri,
+        HttpCompletionOption completionOption,
+        CancellationToken cancellationToken)
+    {
+        HostThrottleState state = _hostThrottles.GetOrAdd(uri.Host, static _ => new HostThrottleState());
+        await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            DateTimeOffset now = _timeProvider.GetUtcNow();
+            if (state.NextAllowedUtc > now)
+            {
+                await Task.Delay(state.NextAllowedUtc - now, _timeProvider, cancellationToken).ConfigureAwait(false);
+                now = _timeProvider.GetUtcNow();
+            }
+
+            if (_minHostInterval > TimeSpan.Zero)
+            {
+                state.NextAllowedUtc = now + _minHostInterval;
+            }
+
+            HttpResponseMessage response = await _httpClient
+                .GetAsync(uri, completionOption, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.TooManyRequests
+                && response.Headers.RetryAfter?.Delta is TimeSpan serverDelay)
+            {
+                TimeSpan clamped = serverDelay < MaxRetryDelay ? serverDelay : MaxRetryDelay;
+                DateTimeOffset backoffUntil = _timeProvider.GetUtcNow() + clamped;
+                if (backoffUntil > state.NextAllowedUtc)
+                {
+                    state.NextAllowedUtc = backoffUntil;
+                }
+            }
+
+            return response;
+        }
+        finally
+        {
+            _ = state.Gate.Release();
+        }
+    }
+
+    private static string BuildNegativeCacheKey(string kind, string gameFolder) =>
+        $"{kind}|{GameMetadataStorage.GetFolderHash(gameFolder)}";
+
+    private string GetNegativeCacheFilePath()
+    {
+        string root = string.IsNullOrWhiteSpace(_customMetadataRootPath)
+            ? GameMetadataStorage.DefaultRootPath
+            : _customMetadataRootPath;
+        _ = Directory.CreateDirectory(root);
+        return Path.Combine(root, NegativeCacheFileName);
+    }
+
+    private void EnsureNegativeCacheLoaded()
+    {
+        if (Volatile.Read(ref _negativeCacheLoaded) != 0)
+        {
+            return;
+        }
+
+        lock (_negativeCacheLock)
+        {
+            if (_negativeCacheLoaded != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                string path = GetNegativeCacheFilePath();
+                if (File.Exists(path))
+                {
+                    string json = File.ReadAllText(path);
+                    Dictionary<string, DateTimeOffset>? persisted = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(json);
+                    if (persisted is not null)
+                    {
+                        DateTimeOffset now = _timeProvider.GetUtcNow();
+                        foreach (KeyValuePair<string, DateTimeOffset> entry in persisted)
+                        {
+                            if (entry.Value > now)
+                            {
+                                _ = _negativeCache.TryAdd(entry.Key, entry.Value);
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or SecurityException)
+            {
+                _logger.LogDebug(ex, "Could not load metadata negative cache; starting fresh.");
+            }
+            finally
+            {
+                Volatile.Write(ref _negativeCacheLoaded, 1);
+            }
+        }
+    }
+
+    private bool IsNegativelyCached(string key)
+    {
+        EnsureNegativeCacheLoaded();
+        if (_negativeCache.TryGetValue(key, out DateTimeOffset expiresAtUtc))
+        {
+            if (_timeProvider.GetUtcNow() < expiresAtUtc)
+            {
+                return true;
+            }
+
+            _ = _negativeCache.TryRemove(key, out _);
+        }
+
+        return false;
+    }
+
+    private void RecordNegativeResult(string key)
+    {
+        if (_negativeCacheTtl <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        EnsureNegativeCacheLoaded();
+        _negativeCache[key] = _timeProvider.GetUtcNow() + _negativeCacheTtl;
+        PersistNegativeCache();
+    }
+
+    private void ClearNegativeResult(string key)
+    {
+        EnsureNegativeCacheLoaded();
+        if (_negativeCache.TryRemove(key, out _))
+        {
+            PersistNegativeCache();
+        }
+    }
+
+    private void PersistNegativeCache()
+    {
+        lock (_negativeCacheLock)
+        {
+            string tempPath = string.Empty;
+            try
+            {
+                string path = GetNegativeCacheFilePath();
+                tempPath = path + ".tmp";
+                DateTimeOffset now = _timeProvider.GetUtcNow();
+                Dictionary<string, DateTimeOffset> active = [];
+                foreach (KeyValuePair<string, DateTimeOffset> entry in _negativeCache)
+                {
+                    if (entry.Value > now)
+                    {
+                        active[entry.Key] = entry.Value;
+                    }
+                }
+
+                string json = JsonSerializer.Serialize(active, NegativeCacheJsonOptions);
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, path, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or SecurityException)
+            {
+                _logger.LogDebug(ex, "Could not persist metadata negative cache.");
+                if (!string.IsNullOrEmpty(tempPath) && File.Exists(tempPath))
+                {
+                    try
+                    {
+                        File.Delete(tempPath);
+                    }
+                    catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+                    {
+                        // Best-effort cleanup of temp file.
+                    }
+                }
+            }
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _isDisposed, 1) != 0)
+        {
+            return;
+        }
+
+        foreach (HostThrottleState state in _hostThrottles.Values)
+        {
+            state.Dispose();
+        }
+
+        _hostThrottles.Clear();
+
         if (_ownsClient)
         {
             _httpClient?.Dispose();

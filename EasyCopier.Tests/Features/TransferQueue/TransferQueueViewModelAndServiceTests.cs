@@ -126,7 +126,7 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
         RemovableDrive drive = new("E:", "USB", "exFAT", 10_000_000_000L, 5_000_000_000L, 10.0);
         discoveryMock.Setup(d => d.GetRemovableDrivesAsync()).ReturnsAsync([drive]);
 
-        DriveCoordinatorService coordinator = new(discoveryMock.Object, new DriveValidationService(NullLogger<DriveValidationService>.Instance));
+        using DriveCoordinatorService coordinator = new(discoveryMock.Object, new DriveValidationService(NullLogger<DriveValidationService>.Instance));
 
         Mock<ITransferQueueService> queueMock = new();
         System.Collections.ObjectModel.ObservableCollection<TransferQueueItem> queueCollection = [];
@@ -143,8 +143,8 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
             })
             .Returns((IReadOnlyList<TransferItem> items, RemovableDrive d, string p) => new TransferQueueItem(items, d, p, 100));
 
-        Mock<IFileTransferService> transferMock = new();
-        transferMock.Setup(t => t.GetFolderStatsAsync(It.IsAny<string>())).ReturnsAsync((1024L, 2));
+        Mock<IFolderStatsService> folderStatsMock = new();
+        folderStatsMock.Setup(t => t.GetFolderStatsAsync(It.IsAny<string>())).ReturnsAsync((1024L, 2));
 
         Mock<IConflictPromptService> conflictMock = new();
         conflictMock
@@ -156,11 +156,12 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
         using TransferQueueViewModel vm = new(
             coordinator,
             queueMock.Object,
-            transferMock.Object,
+            folderStatsMock.Object,
             new Mock<IFolderPickerService>().Object,
             new FileSystemService(),
             conflictMock.Object,
             new Mock<IProcessService>().Object,
+            new Mock<IDialogService>().Object,
             CreateSyncDispatcher(),
             messenger,
             NullLogger<TransferQueueViewModel>.Instance);
@@ -176,5 +177,258 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
         Assert.Single(enqueuedItems!);
         Assert.Equal(CopyAction.Replace, enqueuedItems![0].Action);
         Assert.Null(vm.CustomDestinationPath);
+    }
+
+    [Fact]
+    public void TransferQueueService_CachesSettingsAcrossEnqueuesAndRefreshesOnSettingsChanged()
+    {
+        Mock<IFileTransferService> transferMock = new();
+        transferMock
+            .Setup(t => t.TransferGamesAsync(It.IsAny<TransferRequest>(), It.IsAny<IProgress<TransferProgress>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TransferOutcome(true, "Copied", 1, 1024, DateTime.Now));
+
+        int loadCount = 0;
+        AppSettings currentSettings = new() { PriceTier1 = 100 };
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(() =>
+        {
+            Interlocked.Increment(ref loadCount);
+            return currentSettings;
+        });
+
+        StrongReferenceMessenger messenger = new();
+        using TransferQueueService service = new(
+            transferMock.Object,
+            NullLogger<TransferQueueService>.Instance,
+            CreateSyncDispatcher(),
+            settingsMock.Object,
+            Mock.Of<IBatchNotificationService>(),
+            messenger);
+
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+        IReadOnlyList<TransferItem> items = TransferQueueTestFactory.CreateItems();
+
+        TransferQueueItem first = service.Enqueue(items, drive, @"E:\");
+        TransferQueueItem second = service.Enqueue(items, drive, @"E:\");
+
+        Assert.Equal(100, first.TotalPrice);
+        Assert.Equal(100, second.TotalPrice);
+        Assert.Equal(1, loadCount);
+
+        currentSettings = new AppSettings { PriceTier1 = 250 };
+        messenger.Send(new SettingsChangedMessage(SourcePathsUpdated: false, PriceTiersUpdated: true));
+
+        TransferQueueItem third = service.Enqueue(items, drive, @"E:\");
+        Assert.Equal(250, third.TotalPrice);
+        Assert.Equal(2, loadCount);
+    }
+
+    [Fact]
+    public async Task ReceiveEnqueueMessages_SerializesConcurrentRequestsAndRecoversFromFailures()
+    {
+        string game1Dir = Path.Combine(_tempRoot, "Src", "GameOne");
+        string game2Dir = Path.Combine(_tempRoot, "Src", "GameTwo");
+        string destDriveRoot = Path.Combine(_tempRoot, "DestDriveSerial");
+        Directory.CreateDirectory(game1Dir);
+        Directory.CreateDirectory(game2Dir);
+        Directory.CreateDirectory(Path.Combine(destDriveRoot, "GameOne"));
+
+        RemovableDrive drive = new("E:", "USB", "exFAT", 10_000_000_000L, 5_000_000_000L, 10.0);
+        Mock<IDriveDiscoveryService> discoveryMock = new();
+        discoveryMock.Setup(d => d.GetRemovableDrivesAsync()).ReturnsAsync([drive]);
+
+        int validationCalls = 0;
+        TaskCompletionSource firstValidationEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource secondValidationEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseFirstPrompt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Mock<IDriveValidationService> validationMock = new();
+        validationMock
+            .Setup(v => v.ValidateTransferAsync(It.IsAny<IEnumerable<GameEntry>>(), It.IsAny<RemovableDrive>(), It.IsAny<string>()))
+            .Returns((IEnumerable<GameEntry> games, RemovableDrive _, string _) =>
+            {
+                int call = Interlocked.Increment(ref validationCalls);
+                if (call == 1)
+                {
+                    firstValidationEntered.TrySetResult();
+                    return Task.FromResult<IReadOnlyList<EasyCopier.Shared.Models.ValidationResult>>(
+                        [new(true, EasyCopier.Shared.Models.ValidationSeverity.Info, "OK")]);
+                }
+
+                if (call == 2)
+                {
+                    // Simulate an unexpected failure on the second message; worker must observe/log and continue to the third.
+                    throw new NotSupportedException("Simulated unexpected validation failure");
+                }
+
+                secondValidationEntered.TrySetResult();
+                return Task.FromResult<IReadOnlyList<EasyCopier.Shared.Models.ValidationResult>>(
+                    [new(true, EasyCopier.Shared.Models.ValidationSeverity.Info, "OK")]);
+            });
+
+        using DriveCoordinatorService coordinator = new(discoveryMock.Object, validationMock.Object);
+
+        int activeConflictPrompts = 0;
+        int maxConcurrentPrompts = 0;
+        TaskCompletionSource promptEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Mock<IConflictPromptService> conflictMock = new();
+        conflictMock
+            .Setup(c => c.PromptConflictAsync(It.IsAny<string>(), It.IsAny<long>(), It.IsAny<int>(), It.IsAny<long>(), It.IsAny<int>()))
+            .Returns(async () =>
+            {
+                int current = Interlocked.Increment(ref activeConflictPrompts);
+                maxConcurrentPrompts = Math.Max(maxConcurrentPrompts, current);
+                promptEntered.TrySetResult();
+                await releaseFirstPrompt.Task;
+                _ = Interlocked.Decrement(ref activeConflictPrompts);
+                return (CopyAction.Replace, true);
+            });
+
+        List<string> enqueuedNames = [];
+        TaskCompletionSource thirdEnqueued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Mock<ITransferQueueService> queueMock = new();
+        System.Collections.ObjectModel.ObservableCollection<TransferQueueItem> queueCollection = [];
+        queueMock.SetupGet(q => q.QueueItems).Returns(queueCollection);
+        queueMock
+            .Setup(q => q.Enqueue(It.IsAny<IReadOnlyList<TransferItem>>(), It.IsAny<RemovableDrive>(), It.IsAny<string>()))
+            .Callback<IReadOnlyList<TransferItem>, RemovableDrive, string>((items, _, _) =>
+            {
+                enqueuedNames.AddRange(items.Select(i => i.Game.Name));
+                if (enqueuedNames.Contains("GameThree", StringComparer.Ordinal))
+                {
+                    thirdEnqueued.TrySetResult();
+                }
+            })
+            .Returns((IReadOnlyList<TransferItem> items, RemovableDrive d, string p) => new TransferQueueItem(items, d, p, 100));
+
+        Mock<IFolderStatsService> folderStatsMock = new();
+        folderStatsMock.Setup(f => f.GetFolderStatsAsync(It.IsAny<string>())).ReturnsAsync((512L, 1));
+
+        StrongReferenceMessenger messenger = new();
+
+        using TransferQueueViewModel vm = new(
+            coordinator,
+            queueMock.Object,
+            folderStatsMock.Object,
+            Mock.Of<IFolderPickerService>(),
+            new FileSystemService(),
+            conflictMock.Object,
+            Mock.Of<IProcessService>(),
+            Mock.Of<IDialogService>(),
+            CreateSyncDispatcher(),
+            messenger,
+            NullLogger<TransferQueueViewModel>.Instance);
+
+        await vm.InitializeAsync();
+        vm.CustomDestinationPath = destDriveRoot;
+
+        // Send 3 messages rapidly while #1 pauses inside the conflict prompt.
+        messenger.Send(new EnqueueTransferRequestMessage([new TransferSourceItem("GameOne", game1Dir, 512, 100, false)], "E:"));
+        await promptEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        messenger.Send(new EnqueueTransferRequestMessage([new TransferSourceItem("GameTwo", game2Dir, 512, 100, false)], "E:"));
+        messenger.Send(new EnqueueTransferRequestMessage([new TransferSourceItem("GameThree", game2Dir, 512, 100, false)], "E:"));
+
+        // Give background work a brief window; #2 and #3 must NOT have started validation while #1 is still prompting.
+        await Task.Delay(75);
+        Assert.Equal(1, Volatile.Read(ref validationCalls));
+
+        releaseFirstPrompt.SetResult();
+
+        await thirdEnqueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, maxConcurrentPrompts);
+        Assert.Equal(["GameOne", "GameThree"], enqueuedNames);
+    }
+
+    [Fact]
+    public async Task FolderStatsService_ComputesFileAndDirectoryStats()
+    {
+        string folder = Path.Combine(_tempRoot, "StatsFolder");
+        string sub = Path.Combine(folder, "Sub");
+        Directory.CreateDirectory(sub);
+        string f1 = Path.Combine(folder, "a.bin");
+        string f2 = Path.Combine(sub, "b.bin");
+        await File.WriteAllBytesAsync(f1, new byte[120]);
+        await File.WriteAllBytesAsync(f2, new byte[380]);
+
+        FolderStatsService service = new(NullLogger<FolderStatsService>.Instance);
+
+        (long dirSize, int dirCount) = await service.GetFolderStatsAsync(folder);
+        Assert.Equal(500, dirSize);
+        Assert.Equal(2, dirCount);
+
+        (long fileSize, int fileCount) = await service.GetFolderStatsAsync(f1);
+        Assert.Equal(120, fileSize);
+        Assert.Equal(1, fileCount);
+    }
+
+    [Fact]
+    public async Task TransferQueueViewModel_DriveEmptyState_AggregateSummaries_AndCancelConfirmationWork()
+    {
+        System.Collections.ObjectModel.ObservableCollection<TransferQueueItem> queue = [];
+        Mock<ITransferQueueService> queueMock = new();
+        queueMock.SetupGet(q => q.QueueItems).Returns(queue);
+        queueMock.Setup(q => q.CancelItem(It.IsAny<TransferQueueItem>()))
+            .Callback<TransferQueueItem>(i => i.Cancel());
+
+        Mock<IDialogService> dialogMock = new();
+        dialogMock.Setup(d => d.ShowConfirmationDialogAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()))
+            .ReturnsAsync(false);
+
+        using TransferQueueViewModel vm = new(
+            Mock.Of<IDriveCoordinatorService>(),
+            queueMock.Object,
+            Mock.Of<IFolderStatsService>(),
+            Mock.Of<IFolderPickerService>(),
+            Mock.Of<IFileSystemService>(),
+            Mock.Of<IConflictPromptService>(),
+            Mock.Of<IProcessService>(),
+            dialogMock.Object,
+            CreateSyncDispatcher(),
+            new StrongReferenceMessenger(),
+            NullLogger<TransferQueueViewModel>.Instance);
+
+        Assert.True(vm.HasNoDrives);
+        Assert.False(vm.HasAvailableDrives);
+
+        RemovableDrive lowDrive = new("E:", "USB", "exFAT", 100_000_000_000L, 10_000_000_000L, 90.0);
+        vm.AvailableDrives.Add(lowDrive);
+        vm.SelectedDrive = lowDrive;
+
+        Assert.False(vm.HasNoDrives);
+        Assert.True(vm.HasAvailableDrives);
+        Assert.True(vm.IsSelectedDriveLowSpace);
+        Assert.Equal("90% used", vm.DriveUsedPercentLabel);
+
+        GameEntry game = new("Cyberpunk", @"D:\Games\CP2077", 50_000_000_000L, null, DateTime.UtcNow, false);
+        using TransferQueueItem item = new([new TransferItem(game)], lowDrive, @"E:\", 400);
+        Assert.True(item.TryBeginRun());
+        item.ProgressPercentage = 20.0;
+        item.CurrentSpeedMBps = 50.0;
+
+        queue.Add(item);
+
+        Assert.True(vm.HasActiveDriveSummaries);
+        DriveTransferSummary summary = Assert.Single(vm.ActiveDriveSummaries);
+        Assert.Equal("E:", summary.DriveLetter);
+        Assert.Equal(20.0, summary.OverallProgressPercentage);
+        Assert.Contains("20%", summary.SummaryText, StringComparison.Ordinal);
+
+        Assert.False(item.ShowSpeedGraph);
+        vm.ToggleSpeedGraphCommand.Execute(item);
+        Assert.True(item.ShowSpeedGraph);
+
+        await vm.CancelQueueItemCommand.ExecuteAsync(item);
+        dialogMock.Verify(d => d.ShowConfirmationDialogAsync(
+            "Cancel transfer?",
+            It.IsAny<string>(),
+            "Cancel transfer",
+            "Keep copying"), Times.Once);
+        Assert.Equal(TransferQueueItemStatus.InProgress, item.Status);
     }
 }

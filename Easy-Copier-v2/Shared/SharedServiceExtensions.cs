@@ -27,7 +27,11 @@ public static class SharedServiceExtensions
         _ = Directory.CreateDirectory(logFolder);
 
         Log.Logger = new LoggerConfiguration()
+#if DEBUG
             .MinimumLevel.Debug()
+#else
+            .MinimumLevel.Information()
+#endif
             .WriteTo.Debug(formatProvider: CultureInfo.InvariantCulture)
             .WriteTo.File(
                 Path.Combine(logFolder, "log-.txt"),
@@ -39,6 +43,11 @@ public static class SharedServiceExtensions
         _ = services.AddLogging(builder =>
         {
             _ = builder.ClearProviders();
+#if DEBUG
+            _ = builder.SetMinimumLevel(LogLevel.Debug);
+#else
+            _ = builder.SetMinimumLevel(LogLevel.Information);
+#endif
             _ = builder.AddSerilog(dispose: true);
         });
 

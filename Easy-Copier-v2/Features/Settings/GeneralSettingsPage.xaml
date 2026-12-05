@@ -10,10 +10,24 @@
 
     <ScrollViewer Padding="24">
         <StackPanel Spacing="16">
-            <TextBlock Text="General Settings" Style="{StaticResource SectionHeaderStyle}" />
+            <Grid>
+                <TextBlock x:Uid="GeneralSettingsHeader" Text="General Settings" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" />
+                <Button HorizontalAlignment="Right"
+                        MinHeight="32"
+                        Command="{x:Bind ViewModel.RestorePageDefaultsCommand}"
+                        CommandParameter="General"
+                        ToolTipService.ToolTip="Reset General settings to defaults"
+                        AutomationProperties.Name="Restore General settings defaults">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE777;" FontSize="13"/>
+                        <TextBlock x:Uid="RestoreDefaultsLabel" Text="Restore defaults"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
 
             <!-- Startup & Windows Integration Expander -->
-            <controls:SettingsExpander Header="Startup &amp; Windows Integration"
+            <controls:SettingsExpander x:Uid="GeneralStartupExpander"
+                                       Header="Startup &amp; Windows Integration"
                                        Description="Configure how Easy Copier interacts with Windows on launch"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>
@@ -36,7 +50,8 @@
             </controls:SettingsExpander>
 
             <!-- Updates & Maintenance Expander -->
-            <controls:SettingsExpander Header="Updates &amp; Maintenance"
+            <controls:SettingsExpander x:Uid="GeneralUpdatesExpander"
+                                       Header="Updates &amp; Maintenance"
                                        Description="Manage updates and database maintenance tools"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>
@@ -65,7 +80,8 @@
             </controls:SettingsExpander>
 
             <!-- Notifications Expander -->
-            <controls:SettingsExpander Header="Notifications &amp; Feedback"
+            <controls:SettingsExpander x:Uid="GeneralNotificationsExpander"
+                                       Header="Notifications &amp; Feedback"
                                        Description="Manage audio and visual alerts for transfer operations"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>
@@ -84,7 +100,8 @@
             </controls:SettingsExpander>
 
             <!-- Data Verification & Integrity Expander -->
-            <controls:SettingsExpander Header="Data Verification &amp; Integrity"
+            <controls:SettingsExpander x:Uid="GeneralVerificationExpander"
+                                       Header="Data Verification &amp; Integrity"
                                        Description="Configure post-copy file size and cryptographic checksum validation"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>

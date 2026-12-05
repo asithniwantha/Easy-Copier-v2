@@ -24,6 +24,11 @@ public interface ICopyHistoryService
     Task AddRecordAsync(CopyHistoryRecord record);
 
     /// <summary>
+    /// Inserts multiple copy operation history records atomically within a single database transaction.
+    /// </summary>
+    Task AddRecordsAsync(IEnumerable<CopyHistoryRecord> records);
+
+    /// <summary>
     /// Retrieves all copy history records that occurred within a specific week range.
     /// </summary>
     Task<List<CopyHistoryRecord>> GetRecordsByWeekAsync(DateTime startOfWeek, DateTime endOfWeek);
@@ -49,7 +54,7 @@ public interface ICopyHistoryService
     Task<(int TotalItems, int SuccessfulItems, long TotalBytes, int TotalAmount)> GetStatsAsync(DateTime startDate, DateTime endDate);
 
     /// <summary>
-    /// Retrieves a paginated slice of copy history records matching the specified filters, ordered by timestamp descending.
+    /// Retrieves a paginated slice of copy history records matching the specified filters and sort order.
     /// </summary>
     Task<PagedResult<CopyHistoryRecord>> GetPagedRecordsAsync(
         DateTime? startDate = null,
@@ -58,6 +63,8 @@ public interface ICopyHistoryService
         string? searchPattern = null,
         int page = 1,
         int pageSize = 50,
+        HistorySortColumn sortBy = HistorySortColumn.Timestamp,
+        bool sortDescending = true,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -78,5 +85,12 @@ public interface ICopyHistoryService
         DateTime? endDate = null,
         TransferStatus? statusFilter = null,
         string? searchPattern = null,
+        HistorySortColumn sortBy = HistorySortColumn.Timestamp,
+        bool sortDescending = true,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lazily retrieves the copied relative sub-file paths for the specified history record.
+    /// </summary>
+    Task<IReadOnlyList<string>> GetRecordSubFilesAsync(int recordId, CancellationToken cancellationToken = default);
 }

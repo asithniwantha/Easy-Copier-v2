@@ -28,18 +28,32 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
+      - name: Derive version from git tag
+        id: version
+        shell: bash
+        run: |
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v2.0.0")
+          VERSION="${TAG#v}"
+          BASE="${VERSION%%-*}"
+          IFS='.' read -r MAJ MIN PAT REV <<< "$BASE"
+          ASSEMBLY_VERSION="${MAJ:-2}.${MIN:-0}.${PAT:-0}.${REV:-0}"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ASSEMBLY_VERSION=$ASSEMBLY_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build solution (x64) and capture log
         id: build
         shell: bash
         run: |
           set -o pipefail
-          dotnet build "Easy-Copier-v2.slnx" --configuration Release -p:Platform=x64 -tl:false -v m -p:EnforceCodeStyleInBuild=true -p:AnalysisLevel=latest-all 2>&1 | tee build.log
+          dotnet build "Easy-Copier-v2.slnx" --configuration Release -p:Platform=x64 -tl:false -v m -p:EnforceCodeStyleInBuild=true -p:AnalysisLevel=latest-all -p:Version="${{ steps.version.outputs.VERSION }}" -p:AssemblyVersion="${{ steps.version.outputs.ASSEMBLY_VERSION }}" -p:FileVersion="${{ steps.version.outputs.ASSEMBLY_VERSION }}" 2>&1 | tee build.log
 
       - name: Check logs for warnings or errors
         if: always()
@@ -52,4 +66,4 @@ jobs:
           fi
 
       - name: Run unit and slice integration tests
-        run: dotnet test "EasyCopier.Tests/EasyCopier.Tests.csproj" --configuration Release --no-build --verbosity normal
+        run: dotnet test "EasyCopier.Tests/EasyCopier.Tests.csproj" --configuration Release -p:Platform=x64 --no-build --verbosity normal

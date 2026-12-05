@@ -40,6 +40,13 @@ public sealed partial class HistoryPage : Page
         {
             ViewModel.CloseDrawerCommand.Execute(null);
             args.Handled = true;
+            return;
+        }
+
+        if (ViewModel is not null)
+        {
+            ViewModel.RequestClose();
+            args.Handled = true;
         }
     }
 }

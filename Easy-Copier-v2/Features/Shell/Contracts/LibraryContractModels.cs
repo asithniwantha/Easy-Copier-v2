@@ -64,6 +64,9 @@ public record GameEntry(
     /// <summary>Gets a value indicating whether this entry does not have an associated cover image.</summary>
     public bool HasNoCover => !HasCover;
 
+    /// <summary>Gets a default screen-reader summary containing item name and formatted size.</summary>
+    public string AccessibleName => BuildAccessibleName(this);
+
     /// <summary>Gets the fallback icon glyph corresponding to this entry's content category.</summary>
     public string FallbackGlyph => Category switch
     {
@@ -73,6 +76,33 @@ public record GameEntry(
         LibraryCategory.OsImage => "\uE7C5",
         _ => "\uE7FC"
     };
+
+    /// <summary>
+    /// Builds a composed screen-reader automation name for <paramref name="entry"/> including size,
+    /// optional formatted price, and FAT32 >4 GB notice.
+    /// </summary>
+    public static string BuildAccessibleName(GameEntry? entry, string? formattedPrice = null)
+    {
+        if (entry is null)
+        {
+            return string.Empty;
+        }
+
+        string sizeText = FormattingHelpers.FormatBytes(Math.Max(0, entry.TotalBytes));
+        List<string> parts = [entry.Name, sizeText];
+
+        if (!string.IsNullOrWhiteSpace(formattedPrice))
+        {
+            parts.Add(formattedPrice.Trim());
+        }
+
+        if (entry.HasLargeFiles)
+        {
+            parts.Add("contains files larger than 4 GB");
+        }
+
+        return string.Join(", ", parts);
+    }
 }
 
 /// <summary>

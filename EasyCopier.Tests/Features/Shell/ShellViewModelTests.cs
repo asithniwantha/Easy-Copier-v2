@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.Library;
 using EasyCopier.Features.Library.Scanning;
@@ -38,12 +39,13 @@ public sealed class ShellViewModelTests
         return mock.Object;
     }
 
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Test helper transfers created instances into the returned ShellViewModel.")]
     private static (
         ShellViewModel Shell,
         StrongReferenceMessenger Messenger,
         Mock<IWindowService> WindowServiceMock,
         LibrarySelectionCoordinator SelectionCoordinator,
-        TransferQueueViewModel TransferQueueVm) CreateShellSut()
+        TransferQueueViewModel TransferQueueVm) CreateShellSut(IUpdateService? updateService = null, ISettingsService? settingsService = null)
     {
         StrongReferenceMessenger messenger = new();
         IDispatcherService dispatcher = CreateSyncDispatcher();
@@ -59,11 +61,12 @@ public sealed class ShellViewModelTests
         };
         settingsMock.Setup(s => s.LoadSettingsSync()).Returns(defaultSettings);
         settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(defaultSettings);
+        ISettingsService effectiveSettingsService = settingsService ?? settingsMock.Object;
 
-        LibrarySelectionCoordinator selectionCoordinator = new(settingsMock.Object, messenger);
+        LibrarySelectionCoordinator selectionCoordinator = new(effectiveSettingsService, messenger);
 
         LibraryCatalogService catalog = new(
-            settingsMock.Object,
+            effectiveSettingsService,
             Mock.Of<ILibraryScannerService>(),
             Mock.Of<ILibraryCacheService>(),
             Mock.Of<ILibraryFilterService>(),
@@ -77,7 +80,7 @@ public sealed class ShellViewModelTests
 
         OsImagesTabViewModel osImagesTab = new(
             selectionCoordinator,
-            settingsMock.Object,
+            effectiveSettingsService,
             Mock.Of<IIsoBootstrapperService>(),
             dispatcher,
             messenger,
@@ -89,11 +92,12 @@ public sealed class ShellViewModelTests
         TransferQueueViewModel transferQueueVm = new(
             Mock.Of<IDriveCoordinatorService>(),
             queueServiceMock.Object,
-            Mock.Of<IFileTransferService>(),
+            Mock.Of<IFolderStatsService>(),
             Mock.Of<IFolderPickerService>(),
             Mock.Of<IFileSystemService>(),
             Mock.Of<IConflictPromptService>(),
             Mock.Of<IProcessService>(),
+            Mock.Of<IDialogService>(),
             dispatcher,
             messenger,
             NullLogger<TransferQueueViewModel>.Instance);
@@ -109,8 +113,8 @@ public sealed class ShellViewModelTests
         ShellViewModel shell = new(
             NullLogger<ShellViewModel>.Instance,
             windowServiceMock.Object,
-            settingsMock.Object,
-            updateMock.Object,
+            effectiveSettingsService,
+            updateService ?? updateMock.Object,
             dispatcher,
             selectionCoordinator,
             catalog,
@@ -123,6 +127,38 @@ public sealed class ShellViewModelTests
             messenger);
 
         return (shell, messenger, windowServiceMock, selectionCoordinator, transferQueueVm);
+    }
+
+    [Fact]
+    public async Task DownloadUpdateCommand_ShowsFailureAndKeepsUpdateAvailableWhenDownloadFails()
+    {
+        Mock<IUpdateService> update = new();
+        update.Setup(u => u.DownloadUpdateAsync(It.IsAny<IProgress<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UpdateDownloadResult.Failure("Failed to download the update."));
+        (ShellViewModel shell, _, _, _, _) = CreateShellSut(update.Object);
+        using ShellViewModel disposedShell = shell;
+
+        await shell.DownloadUpdateCommand.ExecuteAsync(null);
+
+        Assert.False(shell.IsUpdateReadyToInstall);
+        Assert.True(shell.IsUpdateAvailable);
+        Assert.Equal("Failed to download the update.", shell.UpdateMessage);
+    }
+
+    [Fact]
+    public async Task DownloadUpdateCommand_MarksUpdateReadyOnSuccess()
+    {
+        Mock<IUpdateService> update = new();
+        update.Setup(u => u.DownloadUpdateAsync(It.IsAny<IProgress<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UpdateDownloadResult.Success);
+        (ShellViewModel shell, _, _, _, _) = CreateShellSut(update.Object);
+        using ShellViewModel disposedShell = shell;
+
+        await shell.DownloadUpdateCommand.ExecuteAsync(null);
+
+        Assert.True(shell.IsUpdateReadyToInstall);
+        Assert.False(shell.IsUpdateAvailable);
+        Assert.True(shell.RestartAndApplyUpdateCommand.CanExecute(null));
     }
 
     [Fact]
@@ -219,6 +255,215 @@ public sealed class ShellViewModelTests
 
         shell.Dispose();
         Assert.False(messenger.IsRegistered<TransferBatchCompletedMessage>(shell));
+    }
+
+    [Fact]
+    public void BatchPreflightAndDryRunNotification_UpdateShellProperties()
+    {
+        (ShellViewModel shell, StrongReferenceMessenger messenger, _, LibrarySelectionCoordinator selection, TransferQueueViewModel queueVm) = CreateShellSut();
+        using ShellViewModel disposedShell = shell;
+
+        Assert.False(shell.HasBatchPreflight);
+
+        queueVm.SelectedDrive = new RemovableDrive("E:", "USB", "exFAT", 10_000_000_000L, 2_000_000_000L, 80.0);
+        selection.SetCategorySelection(LibraryCategory.Game, [new GameEntry("TooLarge", @"C:\TooLarge", 3_000_000_000L, null, DateTime.UtcNow, false)]);
+
+        Assert.True(shell.HasBatchPreflight);
+        Assert.Equal(ValidationSeverity.Error, shell.BatchPreflightSeverity);
+        Assert.Contains("Won't fit", shell.BatchPreflightSummaryText, StringComparison.Ordinal);
+
+        messenger.Send(new TransferBatchCompletedMessage(
+            Guid.NewGuid(),
+            "E:",
+            SuccessCount: 1,
+            FailureCount: 0,
+            TotalBytesTransferred: 1_000_000_000L,
+            Duration: TimeSpan.FromMilliseconds(50),
+            IsDryRun: true));
+
+        Assert.Equal("Dry Run Complete (E:)", shell.GlobalNotificationTitle);
+        Assert.Contains("Dry run simulated 1 item(s)", shell.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GameEntry_BuildAccessibleName_ComposesNameSizePriceAndFat32Warning()
+    {
+        GameEntry smallApp = new("7-Zip", @"C:\Apps\7zip", 2_097_152L, null, DateTime.UtcNow, HasLargeFiles: false, LibraryCategory.App);
+        Assert.Equal("7-Zip, 2 MB", smallApp.AccessibleName);
+
+        GameEntry largeGame = new("Cyberpunk 2077", @"D:\Games\CP2077", 5_368_709_120L, null, DateTime.UtcNow, HasLargeFiles: true, LibraryCategory.Game);
+        string full = GameEntry.BuildAccessibleName(largeGame, "Rs. 200");
+        Assert.Equal("Cyberpunk 2077, 5 GB, Rs. 200, contains files larger than 4 GB", full);
+        Assert.Equal(string.Empty, GameEntry.BuildAccessibleName(null));
+    }
+
+    [Fact]
+    public void ToggleActionCenterCommand_TogglesIsActionCenterOpen()
+    {
+        (ShellViewModel sut, _, _, _, _) = CreateShellSut();
+
+        Assert.True(sut.IsActionCenterOpen);
+
+        sut.ToggleActionCenterCommand.Execute(null);
+        Assert.False(sut.IsActionCenterOpen);
+
+        sut.ToggleActionCenterCommand.Execute(null);
+        Assert.True(sut.IsActionCenterOpen);
+    }
+
+    [Fact]
+    public void CurrentTabIndex_UpdatesAllTabVisibilityFlags()
+    {
+        (ShellViewModel sut, _, _, _, _) = CreateShellSut();
+
+        Assert.True(sut.IsGamesTabActive);
+        Assert.False(sut.IsAppsTabActive);
+        Assert.False(sut.IsTvAndFilmsTabActive);
+        Assert.False(sut.IsOsImagesTabActive);
+
+        sut.CurrentTabIndex = (int)LibraryTabIndex.Apps;
+        Assert.False(sut.IsGamesTabActive);
+        Assert.True(sut.IsAppsTabActive);
+        Assert.False(sut.IsTvAndFilmsTabActive);
+        Assert.False(sut.IsOsImagesTabActive);
+
+        sut.CurrentTabIndex = (int)LibraryTabIndex.TvAndFilms;
+        Assert.True(sut.IsTvAndFilmsTabActive);
+
+        sut.CurrentTabIndex = (int)LibraryTabIndex.OsImages;
+        Assert.True(sut.IsOsImagesTabActive);
+    }
+
+    [Fact]
+    public void LibraryTabViewModel_ToggleViewModeAndCardDensity_UpdatesFlags()
+    {
+        (ShellViewModel sut, _, _, _, _) = CreateShellSut();
+        GamesTabViewModel gamesTab = sut.GamesTabViewModel;
+
+        Assert.False(gamesTab.IsListView);
+        Assert.True(gamesTab.IsGridView);
+        Assert.False(gamesTab.IsCompactCards);
+
+        gamesTab.ToggleCardDensityCommand.Execute(null);
+        Assert.True(gamesTab.IsCompactCards);
+
+        gamesTab.ToggleViewModeCommand.Execute(null);
+        Assert.True(gamesTab.IsListView);
+        Assert.False(gamesTab.IsGridView);
+    }
+
+    [Fact]
+    public void SelectionSummary_AddToQueueTooltipAndFitState_EnforcesFitCheck()
+    {
+        (ShellViewModel sut, _, _, LibrarySelectionCoordinator selection, TransferQueueViewModel queueVm) = CreateShellSut();
+        using ShellViewModel disposedShell = sut;
+
+        Assert.Equal("Select one or more items from the library first.", sut.AddToQueueTooltip);
+        Assert.False(sut.ShowFitBadge);
+
+        GameEntry oversized = new("Massive Game", @"D:\Games\Massive", 20_000_000_000L, null, DateTime.UtcNow, false);
+        selection.SetCategorySelection(LibraryCategory.Game, [oversized]);
+        Assert.Equal("Insert or select a target USB drive first.", sut.AddToQueueTooltip);
+        Assert.False(sut.CopySelectedGamesCommand.CanExecute(null));
+
+        queueVm.SelectedDrive = new RemovableDrive("E:", "SMALL", "exFAT", 32_000_000_000L, 4_000_000_000L, 87.5);
+        Assert.True(sut.ShowFitBadge);
+        Assert.False(sut.DoesBatchFit);
+        Assert.Equal("Won't fit", sut.FitBadgeText);
+        Assert.False(sut.CopySelectedGamesCommand.CanExecute(null));
+        Assert.Contains("Won't fit", sut.AddToQueueTooltip, StringComparison.Ordinal);
+
+        queueVm.SelectedDrive = new RemovableDrive("F:", "LARGE", "exFAT", 128_000_000_000L, 64_000_000_000L, 50.0);
+        Assert.True(sut.DoesBatchFit);
+        Assert.Equal("Fits", sut.FitBadgeText);
+        Assert.True(sut.CopySelectedGamesCommand.CanExecute(null));
+        Assert.Equal("Add selected items to copy queue (Ctrl+Enter)", sut.AddToQueueTooltip);
+    }
+
+    [Fact]
+    public async Task NotificationBars_UpdateDismissalProgressAndBatchActions_BehaveCleanly()
+    {
+        Mock<IUpdateService> updateMock = new();
+        updateMock.SetupGet(u => u.ReleaseNotesUri).Returns(new Uri("https://github.com/asithniwantha/Easy-Copier-v2/releases/tag/v2.1.0"));
+        updateMock.Setup(u => u.DownloadUpdateAsync(It.IsAny<IProgress<int>>(), It.IsAny<CancellationToken>()))
+            .Returns((IProgress<int>? p, CancellationToken _) =>
+            {
+                p?.Report(55);
+                return Task.FromResult(UpdateDownloadResult.Success);
+            });
+
+        (ShellViewModel sut, StrongReferenceMessenger messenger, _, _, _) = CreateShellSut(updateMock.Object);
+        using ShellViewModel disposedShell = sut;
+
+        sut.IsUpdateAvailable = true;
+        Assert.True(sut.ShowUpdateAvailableNotification);
+        Assert.EndsWith("v2.1.0", sut.UpdateReleaseNotesUri.ToString(), StringComparison.Ordinal);
+
+        sut.DismissUpdateNotificationCommand.Execute(null);
+        Assert.False(sut.ShowUpdateAvailableNotification);
+
+        await sut.DownloadUpdateCommand.ExecuteAsync(null);
+        Assert.True(sut.ShowUpdateReadyNotification);
+        Assert.Equal(100, sut.UpdateDownloadProgress);
+        Assert.False(sut.IsUpdateDownloading);
+
+        messenger.Send(new TransferBatchCompletedMessage(
+            Guid.NewGuid(),
+            "E:",
+            SuccessCount: 1,
+            FailureCount: 1,
+            TotalBytesTransferred: 1_000_000_000L,
+            Duration: TimeSpan.FromSeconds(5),
+            IsDryRun: false,
+            SkippedCount: 2));
+
+        Assert.True(sut.CanDisplayGlobalNotification);
+        Assert.True(sut.NotificationCanOpenDrive);
+        Assert.True(sut.NotificationCanViewHistory);
+        Assert.True(sut.NotificationCanRetryFailed);
+        Assert.Contains("1 copied, 1 failed, 2 skipped", sut.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PricingToggleAndCurrencyChange_UpdateShellFormattedPrice()
+    {
+        AppSettings activeSettings = new() { EnablePricing = true, CurrencySymbol = "$", PriceTier1 = 50 };
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(() => activeSettings);
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(() => activeSettings);
+
+        (ShellViewModel sut, StrongReferenceMessenger messenger, _, LibrarySelectionCoordinator selection, _) =
+            CreateShellSut(settingsService: settingsMock.Object);
+        using ShellViewModel disposedShell = sut;
+
+        selection.SetCategorySelection(LibraryCategory.Game, [new GameEntry("Hades", @"C:\Games\Hades", 2_000_000_000L, null, DateTime.UtcNow, false)]);
+        Assert.True(sut.IsPricingEnabled);
+        Assert.Equal("$50", sut.FormattedSelectedGamesTotalPrice);
+
+        activeSettings = new() { EnablePricing = false, CurrencySymbol = "$", PriceTier1 = 50 };
+        messenger.Send(new SettingsChangedMessage(SourcePathsUpdated: false, PriceTiersUpdated: true));
+
+        Assert.False(sut.IsPricingEnabled);
+        Assert.Equal(string.Empty, sut.FormattedSelectedGamesTotalPrice);
+    }
+
+    [Fact]
+    public void RequestAddSourceFolderMessage_And_CanStartUpdateDownload_WorkAsExpected()
+    {
+        (ShellViewModel sut, StrongReferenceMessenger messenger, Mock<IWindowService> windowMock, _, _) = CreateShellSut();
+        using ShellViewModel disposedShell = sut;
+
+        Assert.True(sut.CanStartUpdateDownload);
+        sut.IsUpdateDownloading = true;
+        Assert.False(sut.CanStartUpdateDownload);
+        sut.IsUpdateDownloading = false;
+        Assert.True(sut.CanStartUpdateDownload);
+
+        messenger.Send(new RequestAddSourceFolderMessage("App"));
+        windowMock.Verify(w => w.ShowWindow(AppWindowKind.Settings, SettingsOpenAction.AddAppFolder, null), Times.Once);
+
+        messenger.Send(new RequestAddSourceFolderMessage("OsImage"));
+        windowMock.Verify(w => w.ShowWindow(AppWindowKind.Settings, SettingsOpenAction.AddOsImageFolder, null), Times.Once);
     }
 }
 

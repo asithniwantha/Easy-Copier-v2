@@ -25,7 +25,8 @@ public readonly record struct TransferCompletedItemDescriptor(
     string SubFilesJson,
     TimeSpan Duration,
     string StatusText = "Completed",
-    DateTime Timestamp = default);
+    DateTime Timestamp = default,
+    IReadOnlyList<string>? FailedRelativePaths = null);
 
 /// <summary>
 /// Cross-slice message requesting the TransferQueue slice to enqueue one or more items for copying.
@@ -45,4 +46,6 @@ public sealed record TransferBatchCompletedMessage(
     long TotalBytesTransferred,
     TimeSpan Duration,
     string TargetDriveLabel = "",
-    IReadOnlyList<TransferCompletedItemDescriptor>? ItemResults = null);
+    IReadOnlyList<TransferCompletedItemDescriptor>? ItemResults = null,
+    bool IsDryRun = false,
+    int SkippedCount = 0);

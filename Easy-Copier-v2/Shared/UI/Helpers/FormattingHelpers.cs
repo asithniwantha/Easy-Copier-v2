@@ -1,3 +1,4 @@
+using System.Globalization;
 using EasyCopier.Shared.Configuration;
 
 namespace EasyCopier.Shared.UI.Helpers;
@@ -27,17 +28,26 @@ public static class FormattingHelpers
     }
 
     /// <summary>
-    /// Calculates the price tier based on size in gigabytes and configured pricing tiers.
+    /// Calculates the price based on size in gigabytes, per-GB rate, and configured pricing tiers.
     /// </summary>
     /// <param name="bytes">The size of the game or file in bytes.</param>
-    /// <param name="settings">The application settings containing pricing tier values.</param>
-    /// <returns>The calculated price tier value.</returns>
+    /// <param name="settings">The application settings containing pricing configuration.</param>
+    /// <returns>The calculated price amount, or <c>0</c> when pricing is disabled.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="settings"/> is <c>null</c>.</exception>
     public static int CalculatePrice(long bytes, AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+        if (!settings.EnablePricing)
+        {
+            return 0;
+        }
+
+        double gb = Math.Max(0L, bytes) / (1024.0 * 1024.0 * 1024.0);
+        if (settings.PricePerGb > 0)
+        {
+            return bytes <= 0 ? 0 : (int)Math.Ceiling(gb * settings.PricePerGb);
+        }
 
         return gb switch
         {
@@ -49,17 +59,57 @@ public static class FormattingHelpers
     }
 
     /// <summary>
-    /// Formats an empty state message for a library tab, reflecting whether a search query is active.
+    /// Formats a price amount with the configured currency symbol, or returns empty string when pricing is disabled.
+    /// </summary>
+    /// <param name="amount">The integer price amount to format.</param>
+    /// <param name="settings">Optional application settings specifying currency symbol and visibility.</param>
+    /// <returns>A formatted currency string (e.g. "Rs. 200", "$200"), or empty when disabled.</returns>
+    public static string FormatPrice(int amount, AppSettings? settings = null)
+    {
+        if (settings is not null && !settings.EnablePricing)
+        {
+            return string.Empty;
+        }
+
+        string symbol = string.IsNullOrWhiteSpace(settings?.CurrencySymbol)
+            ? "Rs."
+            : settings.CurrencySymbol.Trim();
+
+        bool compactSymbol = symbol.Length == 1 && !char.IsLetter(symbol[0]);
+        return compactSymbol
+            ? string.Create(CultureInfo.InvariantCulture, $"{symbol}{amount}")
+            : string.Create(CultureInfo.InvariantCulture, $"{symbol} {amount}");
+    }
+
+    /// <summary>
+    /// Formats an empty state message for a library tab, explaining whether folders are missing, a filter/search matched nothing, or folders are empty.
     /// </summary>
     /// <param name="entityPlural">The plural display name of the entity (e.g. "games", "apps", "films/TV series", "OS images").</param>
     /// <param name="folderType">The singular display name of the folder type (e.g. "game", "app", "film/TV", "OS image").</param>
     /// <param name="searchText">The active search query string.</param>
+    /// <param name="hasConfiguredFolders">Whether at least one source folder is configured for this library category.</param>
+    /// <param name="hasCategoryFilter">Whether a non-default category filter is active.</param>
     /// <returns>A formatted message describing the empty or filtered state.</returns>
-    public static string FormatEmptyLibraryMessage(string entityPlural, string folderType, string? searchText)
+    public static string FormatEmptyLibraryMessage(
+        string entityPlural,
+        string folderType,
+        string? searchText,
+        bool hasConfiguredFolders = true,
+        bool hasCategoryFilter = false)
     {
-        return string.IsNullOrWhiteSpace(searchText)
-            ? $"No {entityPlural} found. Add a {folderType} folder in Settings and scan your library."
-            : $"No {entityPlural} match \"{searchText}\".";
+        if (!string.IsNullOrWhiteSpace(searchText))
+        {
+            return $"No {entityPlural} match \"{searchText}\".";
+        }
+
+        if (hasCategoryFilter)
+        {
+            return $"No {entityPlural} match the selected category filter.";
+        }
+
+        return hasConfiguredFolders
+            ? $"No {entityPlural} found in your configured {folderType} folders."
+            : $"No {folderType} folders configured. Add a {folderType} folder to scan your library.";
     }
 }
 

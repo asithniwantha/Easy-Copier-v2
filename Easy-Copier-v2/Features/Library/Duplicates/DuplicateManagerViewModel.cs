@@ -27,9 +27,17 @@ public sealed partial class DuplicateItemEntryViewModel : ObservableObject
     public LibraryCategory Category { get; }
     public long TotalBytes { get; }
     public DateTime DateCreated { get; }
+    public bool IsPermanentDeletion { get; }
 
     public string FormattedSize => FormattingHelpers.FormatBytes(TotalBytes);
     public string FormattedDate => DateCreated.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>Gets the action label for this entry ("Keep", "Recycle", or "Permanent delete").</summary>
+    public string DispositionLabel => !IsMarkedForDeletion
+        ? "Keep"
+        : IsPermanentDeletion
+            ? "Permanent delete"
+            : "Recycle";
 
     public string CategoryGlyph => Category switch
     {
@@ -46,7 +54,7 @@ public sealed partial class DuplicateItemEntryViewModel : ObservableObject
     /// <summary>
     /// Initializes a new instance of the <see cref="DuplicateItemEntryViewModel"/> class.
     /// </summary>
-    public DuplicateItemEntryViewModel(DuplicateItemEntry entry, Action onSelectionChanged)
+    public DuplicateItemEntryViewModel(DuplicateItemEntry entry, Action onSelectionChanged, bool isPermanentDeletion = false)
     {
         ArgumentNullException.ThrowIfNull(entry);
         _onSelectionChanged = onSelectionChanged ?? throw new ArgumentNullException(nameof(onSelectionChanged));
@@ -56,9 +64,14 @@ public sealed partial class DuplicateItemEntryViewModel : ObservableObject
         Category = entry.Category;
         TotalBytes = entry.TotalBytes;
         DateCreated = entry.DateCreated;
+        IsPermanentDeletion = isPermanentDeletion;
     }
 
-    partial void OnIsMarkedForDeletionChanged(bool value) => _onSelectionChanged();
+    partial void OnIsMarkedForDeletionChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DispositionLabel));
+        _onSelectionChanged();
+    }
 }
 
 /// <summary>
@@ -73,6 +86,27 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
     public string FormattedTotalBytes => FormattingHelpers.FormatBytes(TotalBytes);
     public int CopiesCount => Entries.Count;
     public string CopiesCountText => $"{CopiesCount} copies";
+    public int MarkedDeleteCount => Entries.Count(e => e.IsMarkedForDeletion);
+    public int KeptCount => Math.Max(0, Entries.Count - MarkedDeleteCount);
+    public long GroupRecoverableBytes => Entries.Where(e => e.IsMarkedForDeletion).Sum(e => e.TotalBytes);
+    public bool IsDeletingAllCopiesWarning => MarkedDeleteCount >= Entries.Count && Entries.Count > 0;
+
+    /// <summary>Gets a per-group keep/delete preview summary for the header badge.</summary>
+    public string GroupSelectionSummary => MarkedDeleteCount == 0
+        ? $"Keeping all {Entries.Count} copies"
+        : IsDeletingAllCopiesWarning
+            ? $"All {Entries.Count} copies selected (0 kept)"
+            : $"Keep {KeptCount} \u2022 Delete {MarkedDeleteCount} ({FormattingHelpers.FormatBytes(GroupRecoverableBytes)})";
+
+    /// <summary>Notifies bindings that selection-derived metrics in this group changed.</summary>
+    public void NotifySelectionChanged()
+    {
+        OnPropertyChanged(nameof(MarkedDeleteCount));
+        OnPropertyChanged(nameof(KeptCount));
+        OnPropertyChanged(nameof(GroupRecoverableBytes));
+        OnPropertyChanged(nameof(IsDeletingAllCopiesWarning));
+        OnPropertyChanged(nameof(GroupSelectionSummary));
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DuplicateGroupViewModel"/> class.
@@ -158,8 +192,25 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
     [NotifyPropertyChangedFor(nameof(FormattedRecoverableBytes))]
     public partial long TotalRecoverableBytes { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPermanentDeletions))]
+    public partial int PermanentDeletionCount { get; set; }
+
+    [ObservableProperty]
+    public partial int AffectedGroupsCount { get; set; }
+
+    [ObservableProperty]
+    public partial string DeletionPreviewSummary { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string PermanentDeletionWarningText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string PrimaryDeleteButtonText { get; set; } = "Recycle Selected";
+
     public string FormattedRecoverableBytes => FormattingHelpers.FormatBytes(TotalRecoverableBytes);
     public bool HasSelection => MarkedForDeletionCount > 0;
+    public bool HasPermanentDeletions => PermanentDeletionCount > 0;
     public bool CanDelete => !IsDeleting && !IsScanning && HasSelection;
     public bool HasDuplicates => DuplicateGroups.Count > 0;
     public bool HasNoDuplicates => !IsScanning && DuplicateGroups.Count == 0;
@@ -221,12 +272,19 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 .GetDuplicateGroupsAsync(settings, progress, token)
                 .ConfigureAwait(false);
 
+            IReadOnlyList<string> permanentPaths = _safeDeletionService.GetPathsWithoutRecycleBin(
+                duplicateGroups.SelectMany(g => g.Entries).Select(e => e.FolderPath)) ?? [];
+            HashSet<string> permanentPathSet = new(permanentPaths, StringComparer.OrdinalIgnoreCase);
+
             _ = _dispatcherService.TryEnqueue(() =>
             {
                 foreach (DuplicateGroup group in duplicateGroups)
                 {
                     List<DuplicateItemEntryViewModel> entries = group.Entries
-                        .Select(e => new DuplicateItemEntryViewModel(e, RecalculateSelectionMetrics))
+                        .Select(e => new DuplicateItemEntryViewModel(
+                            e,
+                            RecalculateSelectionMetrics,
+                            permanentPathSet.Contains(e.FolderPath)))
                         .ToList();
 
                     DuplicateGroups.Add(new DuplicateGroupViewModel(group.ItemName, entries));
@@ -313,16 +371,25 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
         }
 
         string formattedBytes = FormattingHelpers.FormatBytes(itemsToDelete.Sum(i => i.TotalBytes));
-        string message = string.Format(
-            CultureInfo.InvariantCulture,
-            "Are you sure you want to move {0} duplicate item(s) ({1}) to the Windows Recycle Bin?\n\nYou can restore them from the Recycle Bin if needed.",
-            itemsToDelete.Count,
-            formattedBytes);
+        IReadOnlyList<string> permanentPaths = _safeDeletionService.GetPathsWithoutRecycleBin(
+            itemsToDelete.Select(i => i.FolderPath)) ?? [];
+        List<DuplicateGroupViewModel> affectedGroups = DuplicateGroups.Where(g => g.MarkedDeleteCount > 0).ToList();
+        int keptCopiesCount = affectedGroups.Sum(g => g.KeptCount);
+        int allDeletedGroupsCount = affectedGroups.Count(g => g.IsDeletingAllCopiesWarning);
+
+        (string dialogTitle, string message, string primaryButtonText, string deletingStatus, string completedFormat) =
+            BuildDeletionMessaging(
+                itemsToDelete.Count,
+                formattedBytes,
+                permanentPaths.Count,
+                affectedGroups.Count,
+                keptCopiesCount,
+                allDeletedGroupsCount);
 
         bool confirmed = await _dialogService.ShowConfirmationDialogAsync(
-            "Confirm Recycle Bin Cleanup",
+            dialogTitle,
             message,
-            primaryButtonText: "Recycle Items",
+            primaryButtonText: primaryButtonText,
             closeButtonText: "Cancel").ConfigureAwait(false);
 
         if (!confirmed)
@@ -332,7 +399,7 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
 
         IsDeleting = true;
         DeletionProgress = 0;
-        StatusMessage = "Moving selected duplicates to the Windows Recycle Bin...";
+        StatusMessage = deletingStatus;
 
         try
         {
@@ -381,7 +448,7 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
 
                 StatusMessage = string.Format(
                     CultureInfo.InvariantCulture,
-                    "Recycled {0} item(s) successfully ({1} recovered).",
+                    completedFormat,
                     result.SucceededCount,
                     FormattingHelpers.FormatBytes(result.RecoveredBytes));
             });
@@ -401,18 +468,140 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
         }
     }
 
+    private static (string DialogTitle, string Message, string PrimaryButtonText, string DeletingStatus, string CompletedFormat) BuildDeletionMessaging(
+        int totalCount,
+        string formattedBytes,
+        int permanentCount,
+        int affectedGroupsCount,
+        int keptCopiesCount,
+        int allDeletedGroupsCount)
+    {
+        string allDeletedNote = allDeletedGroupsCount > 0
+            ? string.Format(
+                CultureInfo.InvariantCulture,
+                "\nCaution: all copies are selected in {0} duplicate group(s) (0 kept).",
+                allDeletedGroupsCount)
+            : string.Empty;
+
+        string scopeLine = string.Format(
+            CultureInfo.InvariantCulture,
+            "Scope: {0} group(s) affected, {1} copy/copies will remain kept.",
+            affectedGroupsCount,
+            keptCopiesCount);
+
+        if (permanentCount <= 0)
+        {
+            return (
+                "Confirm Recycle Bin Cleanup",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Are you sure you want to move {0} duplicate item(s) ({1}) to the Windows Recycle Bin?\n\n{2}{3}\n\nYou can restore them from the Recycle Bin if needed.",
+                    totalCount,
+                    formattedBytes,
+                    scopeLine,
+                    allDeletedNote),
+                "Recycle Items",
+                "Moving selected duplicates to the Windows Recycle Bin...",
+                "Recycled {0} item(s) successfully ({1} recovered).");
+        }
+
+        if (permanentCount >= totalCount)
+        {
+            return (
+                "Confirm Permanent Deletion",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Warning: {0} selected item(s) ({1}) are on a removable or network drive without a Windows Recycle Bin and will be permanently deleted.\n\n{2}{3}\n\nThis action cannot be undone. Are you sure you want to delete them permanently?",
+                    totalCount,
+                    formattedBytes,
+                    scopeLine,
+                    allDeletedNote),
+                "Delete Permanently",
+                "Deleting selected duplicates permanently...",
+                "Deleted {0} item(s) permanently ({1} recovered).");
+        }
+
+        int recycleCount = totalCount - permanentCount;
+        return (
+            "Confirm Cleanup (Some Permanent)",
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "Are you sure you want to delete {0} duplicate item(s) ({1})?\n\nWarning: {2} item(s) are on a removable or network drive without a Windows Recycle Bin and will be permanently deleted (cannot be undone). The remaining {3} item(s) will be moved to the Windows Recycle Bin.\n\n{4}{5}",
+                totalCount,
+                formattedBytes,
+                permanentCount,
+                recycleCount,
+                scopeLine,
+                allDeletedNote),
+            "Delete Items",
+            "Cleaning up selected duplicates...",
+            "Cleaned up {0} item(s) successfully ({1} recovered).");
+    }
+
     private void RecalculateSelectionMetrics()
     {
+        foreach (DuplicateGroupViewModel group in DuplicateGroups)
+        {
+            group.NotifySelectionChanged();
+        }
+
         List<DuplicateItemEntryViewModel> marked = DuplicateGroups
             .SelectMany(g => g.Entries)
             .Where(e => e.IsMarkedForDeletion)
             .ToList();
 
+        List<DuplicateGroupViewModel> affectedGroups = DuplicateGroups
+            .Where(g => g.MarkedDeleteCount > 0)
+            .ToList();
+
         MarkedForDeletionCount = marked.Count;
         TotalRecoverableBytes = marked.Sum(e => e.TotalBytes);
+        PermanentDeletionCount = marked.Count(e => e.IsPermanentDeletion);
+        AffectedGroupsCount = affectedGroups.Count;
+
+        if (MarkedForDeletionCount == 0)
+        {
+            DeletionPreviewSummary = string.Empty;
+            PermanentDeletionWarningText = string.Empty;
+            PrimaryDeleteButtonText = "Recycle Selected";
+        }
+        else
+        {
+            int keptCount = affectedGroups.Sum(g => g.KeptCount);
+            int zeroKeptGroups = affectedGroups.Count(g => g.IsDeletingAllCopiesWarning);
+            string zeroKeptNote = zeroKeptGroups > 0
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    " Caution: 0 copies kept in {0} group(s).",
+                    zeroKeptGroups)
+                : string.Empty;
+
+            DeletionPreviewSummary = string.Format(
+                CultureInfo.InvariantCulture,
+                "Will remove {0} item(s) across {1} group(s), keep {2} copy/copies, and recover {3}.{4}",
+                MarkedForDeletionCount,
+                AffectedGroupsCount,
+                keptCount,
+                FormattedRecoverableBytes,
+                zeroKeptNote);
+
+            PermanentDeletionWarningText = PermanentDeletionCount > 0
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} selected item(s) are on removable or network storage without a Windows Recycle Bin and will be permanently deleted.",
+                    PermanentDeletionCount)
+                : string.Empty;
+
+            PrimaryDeleteButtonText = PermanentDeletionCount >= MarkedForDeletionCount
+                ? string.Format(CultureInfo.InvariantCulture, "Delete {0} Permanently", MarkedForDeletionCount)
+                : PermanentDeletionCount > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "Delete {0} Selected", MarkedForDeletionCount)
+                    : string.Format(CultureInfo.InvariantCulture, "Recycle {0} Selected", MarkedForDeletionCount);
+        }
 
         OnPropertyChanged(nameof(FormattedRecoverableBytes));
         OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasPermanentDeletions));
         OnPropertyChanged(nameof(CanDelete));
     }
 

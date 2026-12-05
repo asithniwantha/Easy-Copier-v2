@@ -25,12 +25,35 @@
     <CornerRadius x:Key="MediumCornerRadius">6</CornerRadius>
     <CornerRadius x:Key="LargeCornerRadius">8</CornerRadius>
     <CornerRadius x:Key="DefaultCornerRadius">8</CornerRadius>
+    <CornerRadius x:Key="PillCornerRadius">12</CornerRadius>
+
+    <!-- Icon Size Tokens -->
+    <x:Double x:Key="IconSizeXS">12</x:Double>
+    <x:Double x:Key="IconSizeSM">14</x:Double>
+    <x:Double x:Key="IconSizeMD">16</x:Double>
+    <x:Double x:Key="IconSizeLG">20</x:Double>
+    <x:Double x:Key="IconSizeXL">40</x:Double>
 
     <!-- Visual Presentation Dimensions -->
     <x:Double x:Key="GameCardWidth">200</x:Double>
     <x:Double x:Key="GameCardHeight">280</x:Double>
+    <Thickness x:Key="GridViewItemSelectedBorderThemeThickness">2</Thickness>
+    <Thickness x:Key="ListViewItemSelectedBorderThemeThickness">2</Thickness>
 
     <!-- Card and Surface Styles -->
+    <Style x:Key="SurfaceCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="{StaticResource DefaultCornerRadius}"/>
+        <Setter Property="Padding" Value="16"/>
+    </Style>
+
+    <Style x:Key="PillBadgeStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{StaticResource PillCornerRadius}"/>
+        <Setter Property="Padding" Value="10,4"/>
+    </Style>
+
     <Style x:Key="GameCardStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}"/>
         <Setter Property="CornerRadius" Value="{StaticResource DefaultCornerRadius}"/>
@@ -55,7 +78,7 @@
         <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="CornerRadius" Value="{StaticResource DefaultCornerRadius}"/>
         <Setter Property="Padding" Value="12"/>
         <Setter Property="Margin" Value="0,0,8,8"/>
     </Style>
@@ -64,6 +87,19 @@
         <Setter Property="FontSize" Value="20"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Margin" Value="0,0,0,12"/>
+    </Style>
+
+    <Style x:Key="MonospacePathTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Consolas, Courier New, monospace"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="IsTextSelectionEnabled" Value="True"/>
+    </Style>
+
+    <Style x:Key="MonospaceMetricTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Consolas, Courier New, monospace"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
     </Style>
 
     <Style x:Key="ActionPanelStyle" TargetType="Border">
@@ -77,6 +113,12 @@
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Padding" Value="8,4"/>
+    </Style>
+
+    <Style x:Key="IconButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+        <Setter Property="MinWidth" Value="32"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="6"/>
     </Style>
 
 </ResourceDictionary>

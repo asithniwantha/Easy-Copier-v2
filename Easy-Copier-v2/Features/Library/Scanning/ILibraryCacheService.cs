@@ -25,9 +25,17 @@ public interface ILibraryCacheService
     Task InvalidateCacheAsync();
 
     /// <summary>
-    /// Validates whether the cached snapshot matches current application settings source folders and directory fingerprints.
+    /// Performs a fast startup validation using configured source paths and top-level directory fingerprints.
     /// </summary>
     Task<CacheValidationOutcome> ValidateCacheAsync(
+        LibraryCacheSnapshot cache,
+        AppSettings currentSettings,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lazily performs deep recursive validation across cached directories to detect nested modifications.
+    /// </summary>
+    Task<CacheValidationOutcome> ValidateCacheDeepAsync(
         LibraryCacheSnapshot cache,
         AppSettings currentSettings,
         CancellationToken cancellationToken = default);
@@ -40,8 +48,13 @@ public interface ILibraryCacheService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Computes item fingerprints and creates/saves a library cache snapshot from scanned items and active settings.
+    /// Computes item fingerprints and creates/saves a library cache snapshot from scanned items and active settings,
+    /// reusing valid cached fingerprints from <paramref name="existingFingerprints"/> for unchanged items when available.
     /// </summary>
-    Task<string?> CreateAndSaveSnapshotAsync(IEnumerable<GameEntry> allEntries, AppSettings settings);
+    Task<string?> CreateAndSaveSnapshotAsync(
+        IEnumerable<GameEntry> allEntries,
+        AppSettings settings,
+        IReadOnlyDictionary<string, ItemFingerprint>? existingFingerprints = null,
+        IReadOnlyCollection<string>? dirtyPaths = null);
 }
 

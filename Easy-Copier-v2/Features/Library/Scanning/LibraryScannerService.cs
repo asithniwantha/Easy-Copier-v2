@@ -32,13 +32,16 @@ public class LibraryScannerService : ILibraryScannerService
     {
         ArgumentNullException.ThrowIfNull(settings);
 
+        int? maxParallelism = settings.ScanParallelism > 0 ? settings.ScanParallelism : null;
+
         Task<IReadOnlyList<GameEntry>> gamesTask = settings.GameSourceFolders?.Count > 0
             ? _gameScannerService.ScanLibraryAsync(
                 settings.GameSourceFolders,
                 LibraryCategory.Game,
                 progress,
-                cancellationToken: cancellationToken,
-                onEntryScanned: onEntryScanned)
+                onEntryScanned: onEntryScanned,
+                maxDegreeOfParallelism: maxParallelism,
+                cancellationToken: cancellationToken)
             : EmptyScan;
 
         Task<IReadOnlyList<GameEntry>> appsTask = settings.AppSourceFolders?.Count > 0
@@ -47,8 +50,9 @@ public class LibraryScannerService : ILibraryScannerService
                 LibraryCategory.App,
                 progress,
                 appFileExtensions: settings.AppFileExtensions,
-                cancellationToken: cancellationToken,
-                onEntryScanned: onEntryScanned)
+                onEntryScanned: onEntryScanned,
+                maxDegreeOfParallelism: maxParallelism,
+                cancellationToken: cancellationToken)
             : EmptyScan;
 
         Task<IReadOnlyList<GameEntry>> tvAndFilmsTask = settings.TvAndFilmSourceFolders?.Count > 0
@@ -57,14 +61,37 @@ public class LibraryScannerService : ILibraryScannerService
                 LibraryCategory.TvAndFilm,
                 progress,
                 settings.VideoFileExtensions,
-                cancellationToken: cancellationToken,
-                onEntryScanned: onEntryScanned)
+                onEntryScanned: onEntryScanned,
+                maxDegreeOfParallelism: maxParallelism,
+                cancellationToken: cancellationToken)
             : EmptyScan;
 
         // Categories are independent, so scan them concurrently instead of one after another.
         IReadOnlyList<GameEntry>[] results = await Task.WhenAll(gamesTask, appsTask, tvAndFilmsTask).ConfigureAwait(false);
 
         return (results[0], results[1], results[2]);
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<GameEntry>> ScanItemsAsync(
+        IEnumerable<string> itemPaths,
+        LibraryCategory category,
+        AppSettings settings,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(itemPaths);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        int? maxParallelism = settings.ScanParallelism > 0 ? settings.ScanParallelism : null;
+        return _gameScannerService.ScanItemsAsync(
+            itemPaths,
+            category,
+            progress,
+            videoExtensions: settings.VideoFileExtensions,
+            appFileExtensions: settings.AppFileExtensions,
+            maxDegreeOfParallelism: maxParallelism,
+            cancellationToken: cancellationToken);
     }
 
     /// <inheritdoc />
@@ -79,10 +106,12 @@ public class LibraryScannerService : ILibraryScannerService
         List<GameEntry> allOsImages = [];
         if (settings.OsImageSourceFolders?.Count > 0)
         {
+            int? maxParallelism = settings.ScanParallelism > 0 ? settings.ScanParallelism : null;
             IReadOnlyList<GameEntry> osImages = await _gameScannerService.ScanLibraryAsync(
                 settings.OsImageSourceFolders,
                 LibraryCategory.OsImage,
                 progress,
+                maxDegreeOfParallelism: maxParallelism,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             allOsImages.AddRange(osImages);
         }

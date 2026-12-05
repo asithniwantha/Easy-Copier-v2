@@ -99,5 +99,41 @@ public sealed class SmartAdderHistoryServiceTests : IDisposable
         Assert.Single(records);
         Assert.Equal(42, records[0].TotalSum);
     }
+
+    [Fact]
+    public async Task InitializeAsync_MigratesLegacyOffsetTimestampsToUtc_AndDisplayConvertsToLocal()
+    {
+        using (SqliteCommand createLegacy = _anchorConnection.CreateCommand())
+        {
+            createLegacy.CommandText = """
+                CREATE TABLE SmartAdderHistory (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    Timestamp TEXT NOT NULL,
+                    EntriesJson TEXT NOT NULL,
+                    Total REAL NOT NULL
+                );
+                INSERT INTO SmartAdderHistory (Timestamp, EntriesJson, Total)
+                VALUES ('2026-05-01T14:30:00.0000000+05:30', '[10]', 10);
+                """;
+            _ = await createLegacy.ExecuteNonQueryAsync();
+        }
+
+        await _service.InitializeAsync();
+
+        using (SqliteCommand rawCmd = _anchorConnection.CreateCommand())
+        {
+            rawCmd.CommandText = "SELECT Timestamp FROM SmartAdderHistory LIMIT 1;";
+            string? stored = (await rawCmd.ExecuteScalarAsync())?.ToString();
+            Assert.Equal("2026-05-01T09:00:00.0000000Z", stored);
+        }
+
+        List<SmartAdderHistoryRecord> records = await _service.GetRecentRecordsAsync(10);
+        SmartAdderHistoryRecord rec = Assert.Single(records);
+        Assert.Equal(DateTimeKind.Utc, rec.Timestamp.Kind);
+
+        var entryVm = new SmartAdderHistoryEntryViewModel(rec);
+        string expectedLocalDisplay = rec.Timestamp.ToLocalTime().ToString("M/d/yyyy h:mm:ss tt", System.Globalization.CultureInfo.CurrentCulture);
+        Assert.Equal(expectedLocalDisplay, entryVm.TimestampDisplay);
+    }
 }
 

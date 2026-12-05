@@ -24,9 +24,16 @@ public sealed class SettingsChangedMessagingTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_tempRoot))
+        try
         {
-            Directory.Delete(_tempRoot, recursive: true);
+            if (Directory.Exists(_tempRoot))
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore transient file locks during temp folder cleanup.
         }
     }
 
@@ -57,7 +64,7 @@ public sealed class SettingsChangedMessagingTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(isoFolder, "debian-13.iso"), new byte[1024]);
 
         string settingsPath = Path.Combine(_tempRoot, "appsettings.json");
-        SettingsService settingsService = new(NullLogger<SettingsService>.Instance, settingsPath);
+        using SettingsService settingsService = new(NullLogger<SettingsService>.Instance, settingsPath);
         await settingsService.SaveSettingsAsync(new AppSettings
         {
             PriceTier1 = 100

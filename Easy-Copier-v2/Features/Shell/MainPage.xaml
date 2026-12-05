@@ -14,8 +14,23 @@
     xmlns:transferQueue="using:EasyCopier.Features.TransferQueue"
     mc:Ignorable="d">
 
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="FocusSearchAccelerator_Invoked" />
+        <KeyboardAccelerator Key="R" Modifiers="Control" Invoked="ScanLibraryAccelerator_Invoked" />
+        <KeyboardAccelerator Key="F5" Invoked="ScanLibraryAccelerator_Invoked" />
+        <KeyboardAccelerator Key="Enter" Modifiers="Control" Invoked="AddToQueueAccelerator_Invoked" />
+        <KeyboardAccelerator Key="A" Modifiers="Control,Shift" Invoked="DeselectAllAccelerator_Invoked" />
+        <KeyboardAccelerator Key="H" Modifiers="Control" Invoked="OpenHistoryAccelerator_Invoked" />
+        <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="ToggleSmartAdderAccelerator_Invoked" />
+        <KeyboardAccelerator Key="Number1" Modifiers="Control" Invoked="SwitchTab1Accelerator_Invoked" />
+        <KeyboardAccelerator Key="Number2" Modifiers="Control" Invoked="SwitchTab2Accelerator_Invoked" />
+        <KeyboardAccelerator Key="Number3" Modifiers="Control" Invoked="SwitchTab3Accelerator_Invoked" />
+        <KeyboardAccelerator Key="Number4" Modifiers="Control" Invoked="SwitchTab4Accelerator_Invoked" />
+    </Page.KeyboardAccelerators>
+
     <Page.Resources>
         <transferQueue:QueueStatusToBrushConverter x:Key="QueueStatusToBrushConverter" />
+        <transferQueue:DriveUsageToBrushConverter x:Key="DriveUsageToBrushConverter" />
     </Page.Resources>
 
     <Grid x:Name="RootGrid">
@@ -24,107 +39,248 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Consolidated Single-Slot Notification Area (Priority: Update Ready > Update Available > Global In-App) -->
-        <Grid Grid.Row="0">
-            <InfoBar IsOpen="{x:Bind ViewModel.IsUpdateReadyToInstall, Mode=OneWay}"
+        <!-- Stacked Notification Area -->
+        <StackPanel Grid.Row="0" Spacing="6" Margin="16,8,16,0">
+            <InfoBar x:Uid="UpdateReadyBar"
+                     IsOpen="{x:Bind ViewModel.ShowUpdateReadyNotification, Mode=OneWay}"
                      Severity="Success"
                      Title="Update Ready"
                      Message="{x:Bind ViewModel.UpdateMessage, Mode=OneWay}"
-                     IsClosable="False"
-                     Margin="16,8,16,0">
-                <InfoBar.ActionButton>
-                    <Button Content="Restart &amp; Apply" Command="{x:Bind ViewModel.RestartAndApplyUpdateCommand}" />
-                </InfoBar.ActionButton>
+                     AutomationProperties.LiveSetting="Polite"
+                     IsClosable="True"
+                     CloseButtonClick="UpdateNotification_CloseButtonClick">
+                <InfoBar.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                        <Button x:Uid="UpdateRestartApplyButton"
+                                Content="Restart &amp; Apply"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Command="{x:Bind ViewModel.RestartAndApplyUpdateCommand}" />
+                        <Button x:Uid="UpdateLaterButton"
+                                Content="Later"
+                                Command="{x:Bind ViewModel.DismissUpdateNotificationCommand}" />
+                        <HyperlinkButton x:Uid="UpdateReleaseNotesLink"
+                                         Content="Release notes"
+                                         NavigateUri="{x:Bind ViewModel.UpdateReleaseNotesUri, Mode=OneWay}" />
+                    </StackPanel>
+                </InfoBar.Content>
             </InfoBar>
 
-            <InfoBar IsOpen="{x:Bind ViewModel.ShowUpdateAvailableNotification, Mode=OneWay}"
+            <InfoBar x:Uid="UpdateAvailableBar"
+                     IsOpen="{x:Bind ViewModel.ShowUpdateAvailableNotification, Mode=OneWay}"
                      Severity="Success"
                      Title="Update Available"
                      Message="{x:Bind ViewModel.UpdateMessage, Mode=OneWay}"
-                     IsClosable="False"
-                     Margin="16,8,16,0">
-                <InfoBar.ActionButton>
-                    <Button Content="Download" Command="{x:Bind ViewModel.DownloadUpdateCommand}" />
-                </InfoBar.ActionButton>
+                     AutomationProperties.LiveSetting="Polite"
+                     IsClosable="True"
+                     CloseButtonClick="UpdateNotification_CloseButtonClick">
+                <InfoBar.Content>
+                    <StackPanel Spacing="8" Margin="0,0,0,8">
+                        <ProgressBar Minimum="0" Maximum="100"
+                                     Value="{x:Bind ViewModel.UpdateDownloadProgress, Mode=OneWay}"
+                                     Visibility="{x:Bind ViewModel.IsUpdateDownloading, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                     AutomationProperties.Name="Update download progress" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Uid="UpdateDownloadButton"
+                                    Content="Download"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Command="{x:Bind ViewModel.DownloadUpdateCommand}"
+                                    IsEnabled="{x:Bind ViewModel.CanStartUpdateDownload, Mode=OneWay}" />
+                            <Button x:Uid="UpdateLaterButton"
+                                    Content="Later"
+                                    Command="{x:Bind ViewModel.DismissUpdateNotificationCommand}" />
+                            <HyperlinkButton x:Uid="UpdateReleaseNotesLink"
+                                             Content="Release notes"
+                                             NavigateUri="{x:Bind ViewModel.UpdateReleaseNotesUri, Mode=OneWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                </InfoBar.Content>
             </InfoBar>
 
             <InfoBar IsOpen="{x:Bind ViewModel.CanDisplayGlobalNotification, Mode=OneWay}"
                      Title="{x:Bind ViewModel.GlobalNotificationTitle, Mode=OneWay}"
                      Message="{x:Bind ViewModel.GlobalNotificationMessage, Mode=OneWay}"
                      Severity="{x:Bind ViewModel.GlobalNotificationSeverity, Mode=OneWay, Converter={StaticResource SeverityConverter}}"
+                     AutomationProperties.LiveSetting="Polite"
                      IsClosable="True"
-                     CloseButtonClick="GlobalNotification_CloseButtonClick"
-                     Margin="16,8,16,0" />
-        </Grid>
+                     CloseButtonClick="GlobalNotification_CloseButtonClick">
+                <InfoBar.Content>
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,8"
+                                Visibility="{x:Bind ViewModel.NotificationCanOpenDrive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Button Content="Open drive"
+                                Command="{x:Bind ViewModel.OpenNotificationDriveCommand}"
+                                Visibility="{x:Bind ViewModel.NotificationCanOpenDrive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Button Content="View history"
+                                Command="{x:Bind ViewModel.OpenHistoryCommand}"
+                                Visibility="{x:Bind ViewModel.NotificationCanViewHistory, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <Button Content="Retry failed"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Command="{x:Bind ViewModel.RetryNotificationFailedCommand}"
+                                Visibility="{x:Bind ViewModel.NotificationCanRetryFailed, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </StackPanel>
+                </InfoBar.Content>
+            </InfoBar>
+        </StackPanel>
 
         <Grid Grid.Row="1">
             <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup>
+                <VisualStateGroup x:Name="LayoutVisualStateGroup"
+                                  CurrentStateChanged="LayoutVisualStateGroup_CurrentStateChanged">
                     <VisualState x:Name="WideLayout">
                         <VisualState.StateTriggers>
                             <AdaptiveTrigger MinWindowWidth="1200" />
                         </VisualState.StateTriggers>
                         <VisualState.Setters>
-                            <Setter Target="ActionCenterBorder.Width" Value="400" />
+                            <Setter Target="ActionCenterSplitView.DisplayMode" Value="Inline" />
+                            <Setter Target="ActionCenterSplitView.OpenPaneLength" Value="400" />
                         </VisualState.Setters>
                     </VisualState>
-                    <VisualState x:Name="NarrowLayout">
+                    <VisualState x:Name="MediumLayout">
+                        <VisualState.StateTriggers>
+                            <AdaptiveTrigger MinWindowWidth="1000" />
+                        </VisualState.StateTriggers>
+                        <VisualState.Setters>
+                            <Setter Target="ActionCenterSplitView.DisplayMode" Value="Inline" />
+                            <Setter Target="ActionCenterSplitView.OpenPaneLength" Value="340" />
+                        </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="CompactLayout">
                         <VisualState.StateTriggers>
                             <AdaptiveTrigger MinWindowWidth="0" />
                         </VisualState.StateTriggers>
                         <VisualState.Setters>
-                            <Setter Target="ActionCenterBorder.Width" Value="340" />
+                            <Setter Target="ActionCenterSplitView.DisplayMode" Value="Overlay" />
+                            <Setter Target="ActionCenterSplitView.OpenPaneLength" Value="340" />
                         </VisualState.Setters>
                     </VisualState>
                 </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
 
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="480" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-            <Grid Grid.Column="0" Padding="16,16,8,16">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+            <!-- Top Shell Header: Library Actions (left) + App Commands & Action Center Toggle (right) -->
+            <Grid Grid.Row="0" Padding="16,12,16,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Row="0" Text="Library" Style="{StaticResource SectionHeaderStyle}" Margin="0,10,0,0" />
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock x:Uid="MainLibraryTitle" Text="Library" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" />
 
-                <CommandBar Grid.Row="1" DefaultLabelPosition="Right"
-                            Background="Transparent" HorizontalAlignment="Left"
-                            Margin="0,0,0,8">
-                    <AppBarButton Icon="Add" Label="Add Folder" Command="{x:Bind ViewModel.AddSourceFolderCommand}" />
-                    <AppBarButton Icon="Refresh" Label="Scan Library" Command="{x:Bind ViewModel.ScanLibraryCommand}" />
-                    <AppBarButton Icon="ClearSelection" Label="Deselect All" Command="{x:Bind ViewModel.ClearSelectionCommand}" />
-                    <AppBarSeparator />
-                    <AppBarButton Icon="Clock" Label="History" Command="{x:Bind ViewModel.OpenHistoryCommand}" />
-                    <AppBarButton Icon="Setting" Label="Settings" Command="{x:Bind ViewModel.OpenSettingsCommand}" />
-                    <AppBarButton Icon="Help" Label="About" Command="{x:Bind ViewModel.OpenAboutCommand}" />
-                </CommandBar>
+                    <CommandBar DefaultLabelPosition="Right"
+                                Background="Transparent"
+                                OverflowButtonVisibility="Collapsed"
+                                VerticalAlignment="Center">
+                        <AppBarButton x:Uid="MainAddFolderButton" Icon="Add" Label="Add Folder" Command="{x:Bind ViewModel.AddSourceFolderCommand}"
+                                      ToolTipService.ToolTip="Add a source folder to the active library" />
+                        <AppBarButton x:Uid="MainScanLibraryButton" Icon="Refresh" Label="Scan Library" Command="{x:Bind ViewModel.ScanLibraryCommand}"
+                                      ToolTipService.ToolTip="Scan library folders (Ctrl+R or F5)" />
+                        <AppBarButton x:Uid="MainDeselectAllButton" Icon="ClearSelection" Label="Deselect All" Command="{x:Bind ViewModel.ClearSelectionCommand}"
+                                      ToolTipService.ToolTip="Deselect all selected items (Ctrl+Shift+A)" />
+                    </CommandBar>
+                </StackPanel>
 
-                <Pivot x:Name="LibraryPivot" Grid.Row="2" SelectedIndex="{x:Bind ViewModel.CurrentTabIndex, Mode=TwoWay}">
-                    <PivotItem Header="Games">
-                        <libraryTabs:GamesTabView ViewModel="{x:Bind ViewModel.GamesTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <CommandBar DefaultLabelPosition="Right"
+                                Background="Transparent"
+                                VerticalAlignment="Center">
+                        <AppBarButton x:Uid="MainHistoryButton" Icon="Clock" Label="History" Command="{x:Bind ViewModel.OpenHistoryCommand}"
+                                      ToolTipService.ToolTip="Open transfer history (Ctrl+H)" />
+                        <AppBarButton x:Uid="MainSettingsButton" Icon="Setting" Label="Settings" Command="{x:Bind ViewModel.OpenSettingsCommand}"
+                                      ToolTipService.ToolTip="Open settings (Ctrl+,)" />
+                        <CommandBar.SecondaryCommands>
+                            <AppBarButton x:Uid="MainAboutButton" Icon="Help" Label="About" Command="{x:Bind ViewModel.OpenAboutCommand}"
+                                          ToolTipService.ToolTip="About Easy Copier" />
+                        </CommandBar.SecondaryCommands>
+                    </CommandBar>
 
-                    <PivotItem Header="Apps">
-                        <libraryTabs:AppsTabView ViewModel="{x:Bind ViewModel.AppsTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
-
-                    <PivotItem Header="Films &amp; TV">
-                        <libraryTabs:TvAndFilmsTabView ViewModel="{x:Bind ViewModel.TvAndFilmsTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
-
-                    <PivotItem Header="OS Images">
-                        <osImages:OsImagesTabView ViewModel="{x:Bind ViewModel.OsImagesTabViewModel, Mode=OneWay}" />
-                    </PivotItem>
-                </Pivot>
+                    <ToggleButton x:Name="ActionCenterToggleButton"
+                                  IsChecked="{x:Bind ViewModel.IsActionCenterOpen, Mode=TwoWay}"
+                                  MinHeight="36"
+                                  Padding="10,4"
+                                  VerticalAlignment="Center"
+                                  AutomationProperties.Name="Toggle Action Center panel"
+                                  ToolTipService.ToolTip="Show or hide Action Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A9;" FontSize="14" />
+                            <TextBlock x:Uid="MainActionCenterToggleText" Text="Action Center" VerticalAlignment="Center" />
+                            <InfoBadge Value="{x:Bind ViewModel.TransferQueueViewModel.QueueCount, Mode=OneWay}"
+                                       Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasQueueItems, Mode=OneWay}"
+                                       AutomationProperties.Name="Queued transfer count" />
+                        </StackPanel>
+                    </ToggleButton>
+                </StackPanel>
             </Grid>
 
-            <Border x:Name="ActionCenterBorder" Grid.Column="1" Style="{StaticResource ActionPanelStyle}" Width="380" MinWidth="320" MaxWidth="440">
+            <SplitView x:Name="ActionCenterSplitView"
+                       Grid.Row="1"
+                       PanePlacement="Right"
+                       DisplayMode="Inline"
+                       OpenPaneLength="400"
+                       IsPaneOpen="{x:Bind ViewModel.IsActionCenterOpen, Mode=TwoWay}"
+                       PaneBackground="Transparent">
+                <SplitView.Content>
+                    <Grid Padding="16,4,12,16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <SelectorBar x:Name="LibrarySelectorBar"
+                                     Grid.Row="0"
+                                     HorizontalAlignment="Left"
+                                     SelectionChanged="LibrarySelectorBar_SelectionChanged"
+                                     Margin="0,0,0,8">
+                            <SelectorBarItem x:Name="GamesSelectorItem" x:Uid="GamesSelectorItem" Text="Games" Tag="0" IsSelected="True">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE7FC;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="AppsSelectorItem" x:Uid="AppsSelectorItem" Text="Apps" Tag="1">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE74C;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="TvAndFilmsSelectorItem" x:Uid="TvAndFilmsSelectorItem" Text="Films &amp; TV" Tag="2">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE714;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="OsImagesSelectorItem" x:Uid="OsImagesSelectorItem" Text="OS Images" Tag="3">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE7F4;" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                        </SelectorBar>
+
+                        <Grid Grid.Row="1">
+                            <libraryTabs:GamesTabView x:Name="GamesTab"
+                                                      ViewModel="{x:Bind ViewModel.GamesTabViewModel, Mode=OneWay}"
+                                                      Visibility="{x:Bind ViewModel.IsGamesTabActive, Mode=OneWay}" />
+                            <libraryTabs:AppsTabView x:Name="AppsTab"
+                                                     ViewModel="{x:Bind ViewModel.AppsTabViewModel, Mode=OneWay}"
+                                                     Visibility="{x:Bind ViewModel.IsAppsTabActive, Mode=OneWay}" />
+                            <libraryTabs:TvAndFilmsTabView x:Name="TvAndFilmsTab"
+                                                           ViewModel="{x:Bind ViewModel.TvAndFilmsTabViewModel, Mode=OneWay}"
+                                                           Visibility="{x:Bind ViewModel.IsTvAndFilmsTabActive, Mode=OneWay}" />
+                            <osImages:OsImagesTabView x:Name="OsImagesTab"
+                                                      ViewModel="{x:Bind ViewModel.OsImagesTabViewModel, Mode=OneWay}"
+                                                      Visibility="{x:Bind ViewModel.IsOsImagesTabActive, Mode=OneWay}" />
+                        </Grid>
+
+                        <smartAdder:SmartAdderControl Grid.RowSpan="2"
+                                                      ViewModel="{x:Bind ViewModel.SmartAdderViewModel}"
+                                                      HorizontalAlignment="Right"
+                                                      VerticalAlignment="Top"
+                                                      Margin="0,0,4,0" />
+                    </Grid>
+                </SplitView.Content>
+
+                <SplitView.Pane>
+                    <Border x:Name="ActionCenterBorder" Style="{StaticResource ActionPanelStyle}" HorizontalAlignment="Stretch">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -135,11 +291,49 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="Action Center" Style="{StaticResource SectionHeaderStyle}" />
+                    <TextBlock Grid.Row="0" x:Uid="ActionCenterHeader" Text="Action Center" Style="{StaticResource SectionHeaderStyle}" />
 
                     <StackPanel Grid.Row="1" Spacing="8" Margin="0,0,0,16">
-                        <TextBlock Text="Target Drive" FontWeight="SemiBold" />
-                        <Grid>
+                        <TextBlock x:Uid="TargetDriveHeader" Text="Target Drive" FontWeight="SemiBold" />
+                        <!-- Inline Guided Empty State when No USB Drives Are Connected -->
+                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasNoDrives, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <FontIcon Grid.Column="0"
+                                          Glyph="&#xE88E;"
+                                          FontSize="20"
+                                          VerticalAlignment="Center"
+                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Uid="NoDriveTitle" Text="Insert a USB drive" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Uid="NoDriveSubtitle" Text="Connect a removable drive to start copying"
+                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="2"
+                                        Command="{x:Bind ViewModel.TransferQueueViewModel.RefreshDrivesCommand}"
+                                        MinHeight="32"
+                                        Padding="10,4"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="Refresh removable drives">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                        <TextBlock x:Uid="NoDriveRefreshText" Text="Refresh" FontSize="12" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <Grid Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasAvailableDrives, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -148,10 +342,12 @@
                             </Grid.ColumnDefinitions>
 
                             <ComboBox Grid.Column="0"
+                                      x:Uid="DriveComboBox"
                                       ItemsSource="{x:Bind ViewModel.TransferQueueViewModel.AvailableDrives, Mode=OneWay}"
                                       SelectedItem="{x:Bind ViewModel.TransferQueueViewModel.SelectedDrive, Mode=TwoWay}"
                                       HorizontalAlignment="Stretch"
-                                      PlaceholderText="No removable drives found">
+                                      AutomationProperties.Name="Target removable drive"
+                                      PlaceholderText="Select a removable drive">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="transferModels:RemovableDrive">
                                         <Grid Margin="0,4,0,4">
@@ -165,12 +361,12 @@
                                                     <Run Text="{x:Bind DriveLetter}" />
                                                     <Run Text="{x:Bind DriveLabel}" />
                                                 </TextBlock>
-                                                <TextBlock Opacity="0.7" FontSize="12">
+                                                <TextBlock Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
                                                     <Run Text="{x:Bind Brand}" />
                                                     <Run Text="•" />
                                                     <Run Text="{x:Bind FileSystem}" />
                                                 </TextBlock>
-                                                <TextBlock Opacity="0.7" FontSize="12"
+                                                <TextBlock Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                            Text="{x:Bind FreeBytes, Converter={StaticResource BytesToSizeConverter}}" />
                                             </StackPanel>
 
@@ -187,42 +383,82 @@
                             </ComboBox>
 
                             <Button Grid.Column="1" Margin="4,0,0,0"
-                                    Padding="8"
+                                    MinWidth="32" MinHeight="32" Padding="8"
                                     VerticalAlignment="Stretch"
                                     IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.OpenDriveInExplorerCommand}"
+                                    AutomationProperties.Name="Open drive in File Explorer"
                                     ToolTipService.ToolTip="Open drive in File Explorer">
                                 <FontIcon Glyph="&#xE838;" FontSize="14" />
                             </Button>
                             <Button Grid.Column="2" Margin="4,0,0,0"
-                                    Padding="8"
-                                    VerticalAlignment="Stretch"
-                                    IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
-                                    Command="{x:Bind ViewModel.TransferQueueViewModel.FormatDriveCommand}"
-                                    ToolTipService.ToolTip="Format drive">
-                                <FontIcon Glyph="&#xE75C;" FontSize="14" />
-                            </Button>
-                            <Button Grid.Column="3" Margin="4,0,0,0"
-                                    Padding="8"
+                                    MinWidth="32" MinHeight="32" Padding="8"
                                     VerticalAlignment="Stretch"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.RefreshDrivesCommand}"
+                                    AutomationProperties.Name="Refresh drives"
                                     ToolTipService.ToolTip="Refresh drives">
                                 <FontIcon Glyph="&#xE72C;" FontSize="14" />
                             </Button>
+                            <Button Grid.Column="3" Margin="4,0,0,0"
+                                    MinWidth="32" MinHeight="32" Padding="8"
+                                    VerticalAlignment="Stretch"
+                                    IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
+                                    AutomationProperties.Name="More drive actions"
+                                    ToolTipService.ToolTip="More drive actions">
+                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="Format drive..."
+                                                        Command="{x:Bind ViewModel.TransferQueueViewModel.FormatDriveCommand}"
+                                                        AutomationProperties.Name="Format selected drive">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE75C;" Foreground="{ThemeResource AppErrorBrush}" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
                         </Grid>
 
-                        <Grid Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}">
+                        <Grid Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}" RowSpacing="4">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <ProgressBar Grid.Row="0"
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Style="{ThemeResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Text="{x:Bind ViewModel.TransferQueueViewModel.DriveSpaceSummary, Mode=OneWay}"
+                                           VerticalAlignment="Center" />
+                                <Border Grid.Column="1"
+                                        Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                        CornerRadius="4" Padding="6,1" Margin="6,0"
+                                        Visibility="{x:Bind ViewModel.TransferQueueViewModel.IsSelectedDriveLowSpace, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <TextBlock Text="Low space"
+                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                               FontWeight="SemiBold"
+                                               Foreground="{ThemeResource AppWarningBrush}" />
+                                </Border>
+                                <TextBlock Grid.Column="2"
+                                           Style="{ThemeResource CaptionTextBlockStyle}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           Text="{x:Bind ViewModel.TransferQueueViewModel.DriveUsedPercentLabel, Mode=OneWay}"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                            <ProgressBar Grid.Row="1"
                                          Value="{x:Bind ViewModel.TransferQueueViewModel.SelectedDrive.UsedPercentage, Mode=OneWay}"
-                                         Maximum="100" MinHeight="8" CornerRadius="4" Margin="0,4,0,4" />
-                            <TextBlock Grid.Row="1" FontSize="12" Opacity="0.7"
-                                       Text="{x:Bind ViewModel.TransferQueueViewModel.DriveSpaceSummary, Mode=OneWay}" />
-                            <TextBlock Grid.Row="2" FontSize="12" Opacity="0.7"
+                                         Foreground="{x:Bind ViewModel.TransferQueueViewModel.SelectedDrive.UsedPercentage, Mode=OneWay, Converter={StaticResource DriveUsageToBrushConverter}}"
+                                         AutomationProperties.Name="Drive used space"
+                                         Maximum="100" MinHeight="8" CornerRadius="4" />
+                            <TextBlock Grid.Row="2" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        Text="{x:Bind ViewModel.TransferQueueViewModel.DriveDetailsSummary, Mode=OneWay}" />
                         </Grid>
 
@@ -233,18 +469,53 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0"
                                        Text="{x:Bind ViewModel.TransferQueueViewModel.CustomDestinationPath, Mode=OneWay}"
-                                       FontSize="12"
+                                       Style="{ThemeResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
                                        TextWrapping="Wrap"
                                        VerticalAlignment="Center"
                                        ToolTipService.ToolTip="Custom Destination Path" />
                             <Button Grid.Column="1"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.ClearCustomDestinationCommand}"
-                                    Background="Transparent" BorderThickness="0" Padding="4" Margin="4,0,0,0"
+                                    Background="Transparent" BorderThickness="0" MinWidth="32" MinHeight="32" Padding="6" Margin="4,0,0,0"
+                                    AutomationProperties.Name="Clear custom destination"
                                     ToolTipService.ToolTip="Clear custom destination">
-                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                                <FontIcon Glyph="&#xE711;" FontSize="14" />
                             </Button>
                         </Grid>
+
+                        <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Command="{x:Bind ViewModel.TransferQueueViewModel.CycleDriveProfileConflictActionCommand}"
+                                        Content="{x:Bind ViewModel.TransferQueueViewModel.SelectedProfileConflictLabel, Mode=OneWay}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        MinHeight="32" FontSize="12" Padding="8,4"
+                                        AutomationProperties.Name="Cycle per-drive conflict policy"
+                                        ToolTipService.ToolTip="Click to change the default conflict action for this drive's saved profile" />
+                                <Button Command="{x:Bind ViewModel.TransferQueueViewModel.SaveCurrentDriveProfileCommand}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        MinHeight="32" FontSize="12" Padding="8,4"
+                                        AutomationProperties.Name="Save drive profile"
+                                        ToolTipService.ToolTip="Save current subfolder and conflict policy for this drive">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE74E;" FontSize="12" />
+                                        <TextBlock Text="Save profile" FontSize="12" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind ViewModel.TransferQueueViewModel.ClearDriveProfileCommand}"
+                                        Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasActiveDriveProfile, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        Style="{StaticResource SubtleButtonStyle}"
+                                        MinWidth="32" MinHeight="32" Padding="6"
+                                        AutomationProperties.Name="Clear drive profile"
+                                        ToolTipService.ToolTip="Remove saved profile for this drive">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock Text="{x:Bind ViewModel.TransferQueueViewModel.ActiveDriveProfileSummary, Mode=OneWay}"
+                                       Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasActiveDriveProfile, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
 
                         <Border Height="1" Margin="0,8,0,0"
                                 Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
@@ -252,6 +523,7 @@
 
                     <Grid Grid.Row="2">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
@@ -273,33 +545,59 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE896;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                <TextBlock Text="Transfer Queue" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="10" Padding="7,1"
+                                <TextBlock x:Uid="TransferQueueHeader" Text="Transfer Queue" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="{StaticResource PillCornerRadius}" Padding="7,1"
                                         Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasQueueItems, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <TextBlock Text="{x:Bind ViewModel.TransferQueueViewModel.QueueCount, Mode=OneWay}" FontSize="11" FontWeight="SemiBold"
+                                    <TextBlock Text="{x:Bind ViewModel.TransferQueueViewModel.QueueCount, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"
+                                               AutomationProperties.LiveSetting="Polite"
+                                               AutomationProperties.Name="Transfer queue item count"
                                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                 </Border>
                             </StackPanel>
                             <Button Grid.Column="1"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.ClearFinishedQueueItemsCommand}"
-                                    Style="{StaticResource SubtleButtonStyle}" Padding="8,4"
+                                    Style="{StaticResource SubtleButtonStyle}" MinHeight="32" Padding="8,4"
+                                    AutomationProperties.Name="Clear finished queue items"
                                     ToolTipService.ToolTip="Clear completed and failed items">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="12" />
-                                    <TextBlock Text="Clear finished" FontSize="12" />
+                                    <FontIcon Glyph="&#xE74D;" FontSize="14" />
+                                    <TextBlock x:Uid="ClearFinishedText" Text="Clear finished" FontSize="12" />
                                 </StackPanel>
                             </Button>
                         </Grid>
 
-                        <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Opacity="0.75"
+                        <!-- Per-Drive Aggregate Active Progress Bars -->
+                        <ItemsControl Grid.Row="2"
+                                      ItemsSource="{x:Bind ViewModel.TransferQueueViewModel.ActiveDriveSummaries, Mode=OneWay}"
+                                      Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasActiveDriveSummaries, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                      Margin="0,0,0,4">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="transferModels:DriveTransferSummary">
+                                    <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="6" Padding="8,6" Margin="0,0,0,4">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{x:Bind SummaryText, Mode=OneWay}"
+                                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                                       FontWeight="SemiBold" />
+                                            <ProgressBar Minimum="0" Maximum="100"
+                                                         Value="{x:Bind OverallProgressPercentage, Mode=OneWay}"
+                                                         MinHeight="6" CornerRadius="3"
+                                                         AutomationProperties.Name="Overall drive transfer progress" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <StackPanel Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
                                     Visibility="{x:Bind ViewModel.TransferQueueViewModel.IsQueueEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                             <FontIcon Glyph="&#xE896;" FontSize="40" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock Text="Your queue is empty" Style="{ThemeResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="Select items and click Add to Copy Queue" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                            <TextBlock x:Uid="EmptyQueueTitle" Text="Your queue is empty" Style="{ThemeResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
+                            <TextBlock x:Uid="EmptyQueueSubtitle" Text="Select items and click Add to Copy Queue" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                        TextAlignment="Center" MaxWidth="220" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
 
-                        <ScrollViewer Grid.Row="2">
+                        <ScrollViewer Grid.Row="3">
                             <ItemsControl ItemsSource="{x:Bind ViewModel.TransferQueueViewModel.TransferQueue, Mode=OneWay}">
                                 <ItemsControl.ItemContainerTransitions>
                                     <TransitionCollection>
@@ -336,41 +634,57 @@
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="6,0,0,0" VerticalAlignment="Center">
                                                             <Button Style="{StaticResource SubtleButtonStyle}"
-                                                                    Padding="4"
-                                                                    ToolTipService.ToolTip="Retry transfer"
+                                                                    MinWidth="32" MinHeight="32" Padding="6"
+                                                                    AutomationProperties.Name="Retry failed files only"
+                                                                    ToolTipService.ToolTip="Retry failed files only"
+                                                                    Visibility="{x:Bind CanRetryFailedFilesOnly, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.RetryFailedFilesQueueItemCommand}"
+                                                                    CommandParameter="{x:Bind}">
+                                                                <FontIcon Glyph="&#xE898;" FontSize="14" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                                            </Button>
+                                                            <Button Style="{StaticResource SubtleButtonStyle}"
+                                                                    MinWidth="32" MinHeight="32" Padding="6"
+                                                                    AutomationProperties.Name="Retry transfer"
+                                                                    ToolTipService.ToolTip="Retry all items"
                                                                     Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                     Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.RetryQueueItemCommand}"
                                                                     CommandParameter="{x:Bind}">
-                                                                <FontIcon Glyph="&#xE72C;" FontSize="11" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                                <FontIcon Glyph="&#xE72C;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                                             </Button>
                                                             <Button Style="{StaticResource SubtleButtonStyle}"
-                                                                    Padding="4"
+                                                                    MinWidth="32" MinHeight="32" Padding="6"
+                                                                    AutomationProperties.Name="Cancel transfer"
                                                                     ToolTipService.ToolTip="Cancel transfer"
                                                                     Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                     Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.CancelQueueItemCommand}"
                                                                     CommandParameter="{x:Bind}">
-                                                                <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                                                <FontIcon Glyph="&#xE711;" FontSize="14" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                                                             </Button>
                                                         </StackPanel>
                                                     </Grid>
 
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,1">
-                                                            <TextBlock Text="{x:Bind TargetDrive.DriveLetter}" FontSize="11" />
+                                                        <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}" CornerRadius="4" Padding="6,2"
+                                                                Visibility="{x:Bind IsDryRun, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            <TextBlock Text="DRY RUN" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                                                         </Border>
-                                                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,1">
-                                                            <TextBlock Text="{x:Bind TotalBytes, Converter={StaticResource BytesToSizeConverter}}" FontSize="11" />
+                                                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2">
+                                                            <TextBlock Text="{x:Bind TargetDrive.DriveLetter}" FontSize="12" />
                                                         </Border>
-                                                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,1">
-                                                            <TextBlock FontSize="11">
-                                                                <Run Text="Rs." />
-                                                                <Run Text="{x:Bind TotalPrice}" />
-                                                            </TextBlock>
+                                                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2">
+                                                            <TextBlock Text="{x:Bind TotalBytes, Converter={StaticResource BytesToSizeConverter}}" FontSize="12" />
+                                                        </Border>
+                                                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2"
+                                                                Visibility="{x:Bind ShowPrice, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            <TextBlock Text="{x:Bind FormattedTotalPrice}" FontSize="12" />
                                                         </Border>
                                                     </StackPanel>
 
                                                     <TextBlock Text="{x:Bind StatusMessage, Mode=OneWay}"
-                                                               FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                                                               AutomationProperties.LiveSetting="Polite"
+                                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextWrapping="Wrap" />
 
                                                     <Grid Visibility="{x:Bind IsActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                                         <Grid.ColumnDefinitions>
@@ -378,19 +692,53 @@
                                                             <ColumnDefinition Width="Auto" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <ProgressBar Grid.Column="0" Minimum="0" Maximum="100" Value="{x:Bind ProgressPercentage, Mode=OneWay}" VerticalAlignment="Center" Margin="0,0,8,0" CornerRadius="3" MinHeight="6" />
-                                                        <TextBlock Grid.Column="1" Text="{x:Bind SpeedText, Mode=OneWay}" FontSize="11" Opacity="0.6" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="2" Text="{x:Bind RemainingTimeText, Mode=OneWay}" FontSize="11" Opacity="0.6" VerticalAlignment="Center" />
+                                                        <ProgressBar Grid.Column="0" Minimum="0" Maximum="100" Value="{x:Bind ProgressPercentage, Mode=OneWay}"
+                                                                     AutomationProperties.Name="Item transfer progress"
+                                                                     VerticalAlignment="Center" Margin="0,0,8,0" CornerRadius="3" MinHeight="6" />
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind SpeedText, Mode=OneWay}" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2" Text="{x:Bind RemainingTimeText, Mode=OneWay}" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     </Grid>
 
-                                                    <StackPanel Spacing="2"
+                                                    <StackPanel Spacing="4"
                                                                 Visibility="{x:Bind IsInProgress, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                                                        <Grid>
-                                                            <TextBlock Text="Transfer speed" FontSize="11" Opacity="0.6" />
-                                                            <TextBlock Text="{x:Bind CurrentSpeedLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                                        </Grid>
-                                                        <transferQueue:SpeedGraphControl Height="56" Samples="{x:Bind SpeedSamples, Mode=OneWay}" />
+                                                        <Button Style="{StaticResource SubtleButtonStyle}"
+                                                                HorizontalAlignment="Stretch"
+                                                                HorizontalContentAlignment="Stretch"
+                                                                Padding="6,4" MinHeight="32"
+                                                                Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.ToggleSpeedGraphCommand}"
+                                                                CommandParameter="{x:Bind}"
+                                                                AutomationProperties.Name="Toggle transfer speed graph">
+                                                            <Grid>
+                                                                <TextBlock Text="Speed graph"
+                                                                           Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{x:Bind CurrentSpeedLabel, Mode=OneWay}"
+                                                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                               FontWeight="SemiBold" />
+                                                                    <FontIcon Glyph="&#xE70D;" FontSize="10"
+                                                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Button>
+                                                        <transferQueue:SpeedGraphControl Height="56"
+                                                                                         Samples="{x:Bind SpeedSamples, Mode=OneWay}"
+                                                                                         Visibility="{x:Bind ShowSpeedGraph, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                                                     </StackPanel>
+
+                                                    <Button Style="{StaticResource SubtleButtonStyle}"
+                                                            MinHeight="32" Padding="8,4"
+                                                            HorizontalAlignment="Left"
+                                                            Visibility="{x:Bind IsCancelled, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                            Command="{Binding ElementName=RootPage, Path=ViewModel.TransferQueueViewModel.RetryQueueItemCommand}"
+                                                            CommandParameter="{x:Bind}"
+                                                            AutomationProperties.Name="Retry cancelled transfer">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon Glyph="&#xE7A7;" FontSize="12" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                            <TextBlock Text="Cancelled — Retry" Style="{ThemeResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                                        </StackPanel>
+                                                    </Button>
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
@@ -401,80 +749,136 @@
                     </Grid>
 
                     <Grid Grid.Row="3" Margin="0,8,0,8">
-                        <!-- Empty State -->
-                        <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="8" Padding="14,12"
-                                Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
-                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE73A;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="No items selected" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Text="Select items from the library to copy" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <StackPanel Spacing="6">
+                            <!-- Empty State -->
+                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="8" Padding="14,12"
+                                    Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE73A;" FontSize="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Uid="NoSelectionTitle" Text="No items selected" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock x:Uid="NoSelectionSubtitle" Text="Select items from the library to copy" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Highlighted Card State -->
-                        <Grid Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <Border Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.12" CornerRadius="8" />
-                            <Border BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border Grid.Column="0" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14"
-                                            MinWidth="28" Height="28" Padding="8,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind ViewModel.SelectedGamesCount, Mode=OneWay}"
-                                                   Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                                                   FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Selected" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xE7F1;" FontSize="14" VerticalAlignment="Center" />
-                                            <TextBlock Text="{x:Bind ViewModel.SelectedGamesTotalBytes, Mode=OneWay, Converter={StaticResource BytesToSizeConverter}}"
-                                                       FontFamily="Consolas" FontWeight="Bold" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                        <TextBlock Text="Total" FontSize="11" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock FontFamily="Consolas" FontWeight="Bold" FontSize="16"
-                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}">
-                                            <Run Text="Rs." />
-                                            <Run Text="{x:Bind ViewModel.SelectedGamesTotalPrice, Mode=OneWay}" />
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Grid>
                             </Border>
+
+                            <!-- Highlighted Card State -->
+                            <Grid Visibility="{x:Bind ViewModel.HasSelectedGames, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.12" CornerRadius="8" />
+                                <Border BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="14"
+                                                MinWidth="28" Height="28" Padding="8,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind ViewModel.SelectedGamesCount, Mode=OneWay}"
+                                                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                                       FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock Text="Selected" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                <StackPanel Visibility="{x:Bind ViewModel.ShowFitBadge, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <Border Background="{ThemeResource SystemFillColorSuccessBackgroundBrush}"
+                                                            CornerRadius="4" Padding="6,1"
+                                                            Visibility="{x:Bind ViewModel.DoesBatchFit, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="{ThemeResource AppSuccessBrush}" />
+                                                            <TextBlock Text="{x:Bind ViewModel.FitBadgeText, Mode=OneWay}"
+                                                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{ThemeResource AppSuccessBrush}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                                            CornerRadius="4" Padding="6,1"
+                                                            Visibility="{x:Bind ViewModel.DoesBatchFit, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <FontIcon Glyph="&#xE783;" FontSize="10" Foreground="{ThemeResource AppErrorBrush}" />
+                                                            <TextBlock Text="{x:Bind ViewModel.FitBadgeText, Mode=OneWay}"
+                                                                       Style="{ThemeResource CaptionTextBlockStyle}"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{ThemeResource AppErrorBrush}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="&#xE7F1;" FontSize="14" VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind ViewModel.SelectedGamesTotalBytes, Mode=OneWay, Converter={StaticResource BytesToSizeConverter}}"
+                                                           Style="{StaticResource MonospaceMetricTextStyle}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                                    Visibility="{x:Bind ViewModel.IsPricingEnabled, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <TextBlock Text="Total" Style="{ThemeResource CaptionTextBlockStyle}" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind ViewModel.FormattedSelectedGamesTotalPrice, Mode=OneWay}"
+                                                       Style="{StaticResource MonospaceMetricTextStyle}" FontSize="16"
+                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <InfoBar IsOpen="{x:Bind ViewModel.HasBatchPreflight, Mode=OneWay}"
+                                     IsClosable="False"
+                                     AutomationProperties.LiveSetting="Polite"
+                                     Message="{x:Bind ViewModel.BatchPreflightSummaryText, Mode=OneWay}"
+                                     Severity="{x:Bind ViewModel.BatchPreflightSeverity, Mode=OneWay, Converter={StaticResource SeverityConverter}}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Grid.Row="4" Margin="0,0,0,8" Spacing="6"
+                                Visibility="{x:Bind ViewModel.IsOsImagesTabActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                        <CheckBox x:Uid="DryRunCheckBox"
+                                  Content="Dry run (simulate copy without writing)"
+                                  IsChecked="{x:Bind ViewModel.TransferQueueViewModel.IsDryRunMode, Mode=TwoWay}"
+                                  AutomationProperties.Name="Dry run mode"
+                                  FontSize="12" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Grid Grid.Column="0"
+                                  Margin="0,0,4,0"
+                                  ToolTipService.ToolTip="{x:Bind ViewModel.AddToQueueTooltip, Mode=OneWay}">
+                                <Button Style="{StaticResource AccentButtonStyle}"
+                                        Command="{x:Bind ViewModel.CopySelectedGamesCommand}"
+                                        HorizontalAlignment="Stretch"
+                                        Padding="12,8"
+                                        AutomationProperties.HelpText="{x:Bind ViewModel.AddToQueueTooltip, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                        <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                        <TextBlock x:Uid="AddToQueueButtonText" Text="Add to Copy Queue" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <Button Grid.Column="1" MinWidth="32" MinHeight="32" Padding="8" Margin="0,0,4,0" VerticalAlignment="Stretch"
+                                    Command="{x:Bind ViewModel.RunBatchPreflightCommand}"
+                                    AutomationProperties.Name="Run full transfer preflight check"
+                                    ToolTipService.ToolTip="Run full transfer preflight check (space, conflicts, paths)">
+                                <FontIcon Glyph="&#xE9D9;" FontSize="14" />
+                            </Button>
+
+                            <Button Grid.Column="2" MinWidth="32" MinHeight="32" Padding="8" VerticalAlignment="Stretch"
+                                    Command="{x:Bind ViewModel.TransferQueueViewModel.SelectCustomDestinationCommand}"
+                                    IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
+                                    AutomationProperties.Name="Define destination folder"
+                                    ToolTipService.ToolTip="Define destination folder">
+                                <FontIcon Glyph="&#xE8D5;" FontSize="14" />
+                            </Button>
                         </Grid>
-                    </Grid>
-
-                    <Grid Grid.Row="4" Margin="0,0,0,8" Visibility="{x:Bind ViewModel.IsOsImagesTabActive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <Button Grid.Column="0" Style="{StaticResource AccentButtonStyle}"
-                                Command="{x:Bind ViewModel.CopySelectedGamesCommand}"
-                                HorizontalAlignment="Stretch" Margin="0,0,4,0" Padding="12,8">
-                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                <FontIcon Glyph="&#xE896;" FontSize="14" />
-                                <TextBlock Text="Add to Copy Queue" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
-
-                        <Button Grid.Column="1" Padding="8" VerticalAlignment="Stretch"
-                                Command="{x:Bind ViewModel.TransferQueueViewModel.SelectCustomDestinationCommand}"
-                                IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
-                                ToolTipService.ToolTip="Define destination folder">
-                            <FontIcon Glyph="&#xE8D5;" FontSize="14" />
-                        </Button>
-                    </Grid>
+                    </StackPanel>
 
                     <Button Grid.Row="4" Style="{StaticResource AccentButtonStyle}"
                             Command="{x:Bind ViewModel.OpenInRufusCommand}"
@@ -482,7 +886,7 @@
                             HorizontalAlignment="Stretch" Margin="0,0,0,8" Padding="12,8">
                         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                             <FontIcon Glyph="&#xE7FC;" FontSize="14" />
-                            <TextBlock Text="Open in Rufus" FontWeight="SemiBold" />
+                            <TextBlock x:Uid="OpenInRufusButtonText" Text="Open in Rufus" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
 
@@ -495,16 +899,15 @@
                                      Visibility="{x:Bind ViewModel.TransferQueueViewModel.IsTransferring, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                                      Margin="0,0,0,4" />
                         <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                                   TextWrapping="Wrap" FontSize="12" Opacity="0.8" />
+                                   AutomationProperties.LiveSetting="Polite"
+                                   TextWrapping="Wrap"
+                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Grid>
-                </Grid>
-            </Border>
-
-            <smartAdder:SmartAdderControl Grid.Column="0"
-                                          ViewModel="{x:Bind ViewModel.SmartAdderViewModel}"
-                                          HorizontalAlignment="Right"
-                                          VerticalAlignment="Top"
-                                          Margin="0,0,8,0" />
+                    </Grid>
+                </Border>
+                </SplitView.Pane>
+            </SplitView>
         </Grid>
     </Grid>
 </Page>

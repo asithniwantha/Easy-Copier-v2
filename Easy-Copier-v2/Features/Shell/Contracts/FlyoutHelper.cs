@@ -18,7 +18,17 @@ public static class FlyoutHelper
     public static void HandleOpenFolderClick(object sender) => s_flyoutService?.HandleOpenFolderClick(sender);
 
     /// <summary>Displays the appropriate item details flyout based on the entry's category.</summary>
-    public static async Task ShowDetailsFlyoutAsync(object sender, RightTappedRoutedEventArgs e, GameEntry? entry = null)
+    public static Task ShowDetailsFlyoutAsync(object sender, RightTappedRoutedEventArgs e, GameEntry? entry = null)
+    {
+        Point? position = sender is FrameworkElement target && e != null ? e.GetPosition(target) : null;
+        return ShowDetailsFlyoutCoreAsync(sender, position, entry);
+    }
+
+    /// <summary>Displays the appropriate item details flyout anchored directly to <paramref name="sender"/> for keyboard and button activation.</summary>
+    public static Task ShowDetailsFlyoutAsync(object sender, GameEntry? entry = null) =>
+        ShowDetailsFlyoutCoreAsync(sender, position: null, entry);
+
+    private static async Task ShowDetailsFlyoutCoreAsync(object sender, Point? position, GameEntry? entry)
     {
         entry ??= (sender as FrameworkElement)?.DataContext as GameEntry;
         if (entry == null)
@@ -31,7 +41,6 @@ public static class FlyoutHelper
             fe.DataContext = entry;
         }
 
-        Point? position = sender is FrameworkElement target && e != null ? e.GetPosition(target) : null;
         if (s_flyoutService != null)
         {
             await s_flyoutService.ShowDetailsFlyoutAsync(sender, position, entry);

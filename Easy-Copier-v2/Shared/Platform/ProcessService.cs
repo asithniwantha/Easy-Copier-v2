@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI;
 
 namespace EasyCopier.Shared.Platform;
 
@@ -18,14 +19,17 @@ public partial class ProcessService : IProcessService
     private const uint SHFMT_NOFORMAT = 0xFFFFFFFD;
 
     private readonly ILogger<ProcessService>? _logger;
+    private readonly IAppWindowContext? _appWindowContext;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ProcessService"/> class.
     /// </summary>
     /// <param name="logger">Optional logger instance for recording process execution diagnostics.</param>
-    public ProcessService(ILogger<ProcessService>? logger = null)
+    /// <param name="appWindowContext">Optional window context used to parent native dialogs to the active window.</param>
+    public ProcessService(ILogger<ProcessService>? logger = null, IAppWindowContext? appWindowContext = null)
     {
         _logger = logger;
+        _appWindowContext = appWindowContext;
     }
 
     [LibraryImport("shell32.dll")]
@@ -35,14 +39,15 @@ public partial class ProcessService : IProcessService
     /// <inheritdoc />
     public void OpenInExplorer(string path)
     {
+        ProcessStartInfo? startInfo = ExplorerLaunchHelper.BuildOpenInExplorerStartInfo(path);
+        if (startInfo is null)
+        {
+            return;
+        }
+
         try
         {
-            _ = Process.Start(new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                Arguments = path,
-                UseShellExecute = true
-            });
+            _ = Process.Start(startInfo);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException or PlatformNotSupportedException or IOException)
         {
@@ -84,7 +89,16 @@ public partial class ProcessService : IProcessService
         uint driveIndex = (uint)(char.ToUpperInvariant(letter) - 'A');
         _logger?.LogInformation("Launching Windows native format dialog for drive {DriveLetter} (index {Index})", driveLetter, driveIndex);
 
-        uint result = SHFormatDrive(IntPtr.Zero, driveIndex, SHFMT_ID_DEFAULT, 0);
+        uint result;
+        try
+        {
+            result = SHFormatDrive(GetOwnerWindowHandle(), driveIndex, SHFMT_ID_DEFAULT, 0);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or SEHException or COMException)
+        {
+            _logger?.LogError(ex, "Failed to open the format dialog for drive {DriveLetter}", driveLetter);
+            return;
+        }
 
         switch (result)
         {
@@ -103,6 +117,17 @@ public partial class ProcessService : IProcessService
         }
     }
 
+    private IntPtr GetOwnerWindowHandle()
+    {
+        if (_appWindowContext is null)
+        {
+            return IntPtr.Zero;
+        }
+
+        WindowId windowId = _appWindowContext.ActiveWindowId;
+        return windowId.Value == 0 ? IntPtr.Zero : Win32Interop.GetWindowFromWindowId(windowId);
+    }
+
     /// <inheritdoc />
     public void LaunchExecutable(string fileName, string arguments)
     {
@@ -116,4 +141,3 @@ public partial class ProcessService : IProcessService
         });
     }
 }
-

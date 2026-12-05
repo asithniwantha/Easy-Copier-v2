@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using EasyCopier.Shared.Configuration;
+using EasyCopier.Shared.Messages;
+using EasyCopier.Shared.UI.Helpers;
 
 namespace EasyCopier.Features.TransferQueue.Models;
 
@@ -23,11 +26,19 @@ public sealed partial class TransferQueueItem(
     IReadOnlyList<TransferItem> items,
     RemovableDrive targetDrive,
     string destinationPath,
-    int totalPrice) : ObservableObject, IDisposable
+    int totalPrice,
+    bool isDryRun = false,
+    CopyVerificationMode? verificationModeOverride = null,
+    bool showPrice = true,
+    string currencySymbol = "Rs.") : ObservableObject, IDisposable
 {
     private readonly TransferSpeedHistory _speedHistory = new();
+    private readonly Lock _stateLock = new();
     private long _speedClockOrigin = Stopwatch.GetTimestamp();
-    private CancellationTokenSource? _cancellationTokenSource;
+    private CancellationTokenSource _cancellationTokenSource = new();
+    private IReadOnlyList<TransferItem>? _retryItemsOverride;
+    private IReadOnlyList<TransferItem>? _failedItemsForRetry;
+    private bool _disposed;
 
     /// <summary>Gets the unique identifier for this queue item job.</summary>
     public string Id { get; } = Guid.NewGuid().ToString();
@@ -50,8 +61,34 @@ public sealed partial class TransferQueueItem(
     /// <summary>Gets the total calculated price for this batch transfer.</summary>
     public int TotalPrice { get; } = totalPrice;
 
+    /// <summary>Gets a value indicating whether pricing should be displayed for this batch.</summary>
+    public bool ShowPrice { get; } = showPrice;
+
+    /// <summary>Gets the formatted price text with configured currency symbol.</summary>
+    public string FormattedTotalPrice { get; } = showPrice
+        ? FormattingHelpers.FormatPrice(totalPrice, new AppSettings { EnablePricing = true, CurrencySymbol = currencySymbol })
+        : string.Empty;
+
+    /// <summary>Gets a value indicating whether this queued transfer is a dry-run simulation.</summary>
+    public bool IsDryRun { get; } = isDryRun;
+
+    /// <summary>Gets the optional per-drive verification mode override applied to this queue item.</summary>
+    public CopyVerificationMode? VerificationModeOverride { get; } = verificationModeOverride;
+
     /// <summary>Gets the cancellation token associated with this queue item transfer operation.</summary>
-    public CancellationToken CancellationToken => (_cancellationTokenSource ??= new CancellationTokenSource()).Token;
+    public CancellationToken CancellationToken
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _disposed ? new CancellationToken(canceled: true) : _cancellationTokenSource.Token;
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether cancellation has been requested for the current run.</summary>
+    public bool IsCancellationRequested => CancellationToken.IsCancellationRequested;
 
     /// <summary>
     /// Gets or sets the current execution status of the queue item.
@@ -142,18 +179,224 @@ public sealed partial class TransferQueueItem(
     /// <summary>Gets a value indicating whether this item is currently being transferred.</summary>
     public bool IsInProgress => Status is TransferQueueItemStatus.InProgress;
 
+    /// <summary>Gets or sets a value indicating whether the real-time speed graph is expanded on this queue card.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSpeedGraph))]
+    public partial bool IsSpeedGraphExpanded { get; set; }
+
+    /// <summary>Gets a value indicating whether the speed graph section should be displayed for this card.</summary>
+    public bool ShowSpeedGraph => IsInProgress && IsSpeedGraphExpanded;
+
+    /// <summary>Gets a value indicating whether this queue item ended in a user-cancelled state.</summary>
+    public bool IsCancelled => Status == TransferQueueItemStatus.Cancelled;
+
+    /// <summary>Gets the estimated number of bytes copied so far for confirmation prompts.</summary>
+    public long EstimatedBytesCopied => (long)Math.Round(TotalBytes * (Math.Clamp(ProgressPercentage, 0.0, 100.0) / 100.0));
+
     /// <summary>Gets a value indicating whether this item can be retried (only when failed or cancelled).</summary>
     public bool CanRetry => Status is TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled;
 
-    /// <summary>Cancels this queue item transfer operation if currently queued or in-progress.</summary>
-    public void Cancel()
+    /// <summary>Gets a value indicating whether the previous run recorded specific failed items or sub-files that can be retried selectively.</summary>
+    public bool HasFailedFilesForRetry { get; private set; }
+
+    /// <summary>Gets a value indicating whether selective retry of failed items/files is available.</summary>
+    public bool CanRetryFailedFilesOnly => CanRetry && HasFailedFilesForRetry;
+
+    /// <summary>Gets the reason the run was aborted by the system (for example the drive was removed), or <see langword="null"/>.</summary>
+    public string? AbortReason { get; private set; }
+
+    /// <summary>Gets the items to execute for the next run (either all items or only failed files/items during selective retry).</summary>
+    public IReadOnlyList<TransferItem> ItemsForRun
     {
-        if (Status is TransferQueueItemStatus.Queued or TransferQueueItemStatus.InProgress)
+        get
         {
-            _cancellationTokenSource?.Cancel();
-            Status = TransferQueueItemStatus.Cancelled;
-            StatusMessage = "Transfer cancelled by user";
+            lock (_stateLock)
+            {
+                return _retryItemsOverride ?? Items;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Captures failed items and failed sub-file relative paths from the most recent batch run so the user can retry only failures.
+    /// </summary>
+    public void RecordRunFailures(IReadOnlyList<TransferCompletedItemDescriptor>? results)
+    {
+        List<TransferItem>? retrySubset = null;
+
+        if (results is { Count: > 0 })
+        {
+            IReadOnlyList<TransferItem> currentItems = ItemsForRun;
+            List<TransferItem> failedItems = [];
+            bool hasSpecificSubFiles = false;
+
+            foreach (TransferCompletedItemDescriptor descriptor in results)
+            {
+                if (descriptor.IsSuccess)
+                {
+                    continue;
+                }
+
+                TransferItem? matchingItem = currentItems.FirstOrDefault(i =>
+                    (!string.IsNullOrEmpty(descriptor.SourcePath)
+                     && string.Equals(i.Game.FolderPath, descriptor.SourcePath, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(i.Game.Name, descriptor.ItemName, StringComparison.OrdinalIgnoreCase));
+
+                if (matchingItem is null)
+                {
+                    continue;
+                }
+
+                if (descriptor.FailedRelativePaths is { Count: > 0 } failedPaths)
+                {
+                    hasSpecificSubFiles = true;
+                    failedItems.Add(matchingItem with { OnlyRelativePaths = failedPaths });
+                }
+                else
+                {
+                    failedItems.Add(matchingItem);
+                }
+            }
+
+            if (failedItems.Count > 0 && (hasSpecificSubFiles || failedItems.Count < Items.Count))
+            {
+                retrySubset = failedItems;
+            }
+        }
+
+        lock (_stateLock)
+        {
+            _failedItemsForRetry = retrySubset;
+            HasFailedFilesForRetry = retrySubset is { Count: > 0 };
+        }
+
+        OnPropertyChanged(nameof(HasFailedFilesForRetry));
+        OnPropertyChanged(nameof(CanRetryFailedFilesOnly));
+    }
+
+    /// <summary>
+    /// Requests cancellation. A queued item is cancelled immediately; an in-progress item stays in progress
+    /// (still reserving drive space) until the running transfer stops and the worker records the final status.
+    /// </summary>
+    /// <returns><see langword="true"/> when the item was cancelled before it started running.</returns>
+    public bool Cancel()
+    {
+        bool cancelledBeforeStart = false;
+
+        lock (_stateLock)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (Status == TransferQueueItemStatus.Queued)
+            {
+                _cancellationTokenSource.Cancel();
+                Status = TransferQueueItemStatus.Cancelled;
+                StatusMessage = "Transfer cancelled by user";
+                CompletedAt = DateTime.Now;
+                cancelledBeforeStart = true;
+            }
+            else if (Status == TransferQueueItemStatus.InProgress && !_cancellationTokenSource.IsCancellationRequested)
+            {
+                _cancellationTokenSource.Cancel();
+                StatusMessage = "Cancelling...";
+            }
+        }
+
+        return cancelledBeforeStart;
+    }
+
+    /// <summary>
+    /// Stops the item because of a system condition rather than a user choice. The item ends as <see cref="TransferQueueItemStatus.Failed"/>
+    /// with <paramref name="reason"/>; a running item first has to stop, which the worker then records.
+    /// </summary>
+    /// <returns><see langword="true"/> when the item was failed immediately because it had not started.</returns>
+    public bool Abort(string reason)
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || !IsActive)
+            {
+                return false;
+            }
+
+            AbortReason = reason;
+            _cancellationTokenSource.Cancel();
+
+            if (Status == TransferQueueItemStatus.Queued)
+            {
+                Status = TransferQueueItemStatus.Failed;
+                StatusMessage = reason;
+                CompletedAt = DateTime.Now;
+                return true;
+            }
+
+            StatusMessage = $"{reason} - stopping...";
+            return false;
+        }
+    }
+
+    /// <summary>Atomically moves a queued item to in-progress. Returns <see langword="false"/> for stale or duplicate dequeues.</summary>
+    public bool TryBeginRun()
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || Status != TransferQueueItemStatus.Queued || _cancellationTokenSource.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            Status = TransferQueueItemStatus.InProgress;
+            return true;
+        }
+    }
+
+    /// <summary>Applies an active batch progress update while this item is running, keeping progress monotonic.</summary>
+    public void ApplyProgress(TransferProgress progress)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+
+        lock (_stateLock)
+        {
+            if (_disposed || Status != TransferQueueItemStatus.InProgress)
+            {
+                return;
+            }
+        }
+
+        double clamped = Math.Clamp(progress.Percentage, 0.0, 100.0);
+        if (clamped >= ProgressPercentage)
+        {
+            ProgressPercentage = clamped;
+        }
+
+        SpeedText = progress.SpeedText;
+        RemainingTimeText = progress.RemainingTimeText;
+
+        if (progress.BytesPerSecond is { } bytesPerSecond)
+        {
+            RecordSpeed(bytesPerSecond);
+        }
+    }
+
+    /// <summary>Records the final status of a run that was started with <see cref="TryBeginRun"/>.</summary>
+    public void FinishRun(TransferQueueItemStatus finalStatus, string message)
+    {
+        lock (_stateLock)
+        {
+            Status = finalStatus;
+            StatusMessage = message;
             CompletedAt = DateTime.Now;
+            CurrentSpeedMBps = 0;
+
+            if (finalStatus == TransferQueueItemStatus.Completed)
+            {
+                ProgressPercentage = 100.0;
+                SpeedText = string.Empty;
+                RemainingTimeText = string.Empty;
+            }
         }
     }
 
@@ -181,36 +424,83 @@ public sealed partial class TransferQueueItem(
         SpeedSamples = [];
     }
 
-    /// <summary>Resets the queue item to a fresh queued state with a renewed cancellation token for retry execution.</summary>
-    public void ResetForRetry()
+    /// <summary>
+    /// Resets a failed or cancelled queue item to a fresh queued state with a renewed cancellation token.
+    /// </summary>
+    /// <returns><see langword="false"/> when the item is not in a retryable state (for example it is still running).</returns>
+    public bool TryResetForRetry(bool failedFilesOnly = false)
     {
-        _cancellationTokenSource?.Dispose();
-        _cancellationTokenSource = new CancellationTokenSource();
-        Status = TransferQueueItemStatus.Queued;
-        StatusMessage = "Waiting in queue...";
-        ProgressPercentage = 0;
-        SpeedText = string.Empty;
-        RemainingTimeText = string.Empty;
-        ResetSpeedHistory();
-        CompletedAt = null;
+        CancellationTokenSource previous;
+
+        lock (_stateLock)
+        {
+            if (_disposed || !CanRetry)
+            {
+                return false;
+            }
+
+            if (failedFilesOnly)
+            {
+                if (_failedItemsForRetry is not { Count: > 0 })
+                {
+                    return false;
+                }
+
+                _retryItemsOverride = _failedItemsForRetry;
+            }
+            else
+            {
+                _retryItemsOverride = null;
+            }
+
+            previous = _cancellationTokenSource;
+            _cancellationTokenSource = new CancellationTokenSource();
+            Status = TransferQueueItemStatus.Queued;
+            AbortReason = null;
+            StatusMessage = failedFilesOnly ? "Retrying failed files..." : "Waiting in queue...";
+            ProgressPercentage = 0;
+            SpeedText = string.Empty;
+            RemainingTimeText = string.Empty;
+            ResetSpeedHistory();
+            CompletedAt = null;
+        }
+
+        previous.Dispose();
+        return true;
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        _cancellationTokenSource?.Dispose();
-        _cancellationTokenSource = null;
+        lock (_stateLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+        }
+
+        _cancellationTokenSource.Dispose();
     }
 
     partial void OnCurrentSpeedMBpsChanged(double value) => OnPropertyChanged(nameof(CurrentSpeedLabel));
 
     partial void OnStatusChanged(TransferQueueItemStatus value)
     {
+        if (value != TransferQueueItemStatus.InProgress && IsSpeedGraphExpanded)
+        {
+            IsSpeedGraphExpanded = false;
+        }
+
         OnPropertyChanged(nameof(StatusGlyph));
         OnPropertyChanged(nameof(StatusLabel));
         OnPropertyChanged(nameof(IsActive));
         OnPropertyChanged(nameof(IsInProgress));
+        OnPropertyChanged(nameof(ShowSpeedGraph));
+        OnPropertyChanged(nameof(IsCancelled));
         OnPropertyChanged(nameof(CanRetry));
+        OnPropertyChanged(nameof(CanRetryFailedFilesOnly));
     }
 }
-

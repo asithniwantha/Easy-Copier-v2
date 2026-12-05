@@ -3,7 +3,7 @@ using EasyCopier.Features.TransferQueue.Models;
 namespace EasyCopier.Features.TransferQueue;
 
 /// <summary>
-/// Defines operations for executing file transfer requests and querying directory file size statistics.
+/// Defines operations for executing file transfer requests.
 /// </summary>
 public interface IFileTransferService
 {
@@ -14,10 +14,4 @@ public interface IFileTransferService
         TransferRequest request,
         IProgress<TransferProgress>? progress = null,
         CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Calculates the total byte size and total count of files contained within a specified file or directory path.
-    /// </summary>
-    Task<(long Size, int Count)> GetFolderStatsAsync(string path);
 }
-

@@ -20,7 +20,11 @@ public enum TvAndFilmsSortOption
 public sealed record ItemFingerprint(
     string RelativePath,
     long TotalBytes,
-    DateTime LastWriteTimeUtc);
+    DateTime LastWriteTimeUtc,
+    int TopLevelEntryCount = 0,
+    DateTime TopLevelLastWriteTimeUtc = default,
+    long TopLevelBytes = 0,
+    bool IsDeepValidated = false);
 
 /// <summary>
 /// Represents a serialized snapshot of cached library entries and metadata.
@@ -39,7 +43,7 @@ public sealed record LibraryCacheSnapshot(
     Dictionary<string, ItemFingerprint> ItemFingerprints)
 {
     /// <summary>The current schema version constant for library cache validation.</summary>
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 }
 
 /// <summary>

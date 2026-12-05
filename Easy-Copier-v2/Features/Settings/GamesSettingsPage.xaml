@@ -6,82 +6,99 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:local="using:EasyCopier.Features.Settings"
     mc:Ignorable="d">
 
     <ScrollViewer Padding="24">
         <StackPanel Spacing="16">
-            <TextBlock Text="Games Settings" Style="{StaticResource SectionHeaderStyle}" />
+            <Grid>
+                <TextBlock x:Uid="GamesSettingsHeader" Text="Games Settings" Style="{StaticResource SectionHeaderStyle}" Margin="0" VerticalAlignment="Center" />
+                <Button HorizontalAlignment="Right"
+                        MinHeight="32"
+                        Command="{x:Bind ViewModel.RestorePageDefaultsCommand}"
+                        CommandParameter="Games"
+                        ToolTipService.ToolTip="Reset pricing and metadata source settings to defaults"
+                        AutomationProperties.Name="Restore Games settings defaults">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE777;" FontSize="13"/>
+                        <TextBlock x:Uid="RestoreDefaultsLabel" Text="Restore defaults"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
 
-            <!-- Pricing Tiers SettingsExpander -->
-            <controls:SettingsExpander Header="Pricing Tiers (Rs.)"
-                                       Description="Configure game copy charges by file size thresholds"
+            <!-- Pricing & Currency SettingsExpander -->
+            <controls:SettingsExpander x:Uid="GamesPricingExpander"
+                                       Header="Pricing &amp; Currency"
+                                       Description="Configure currency symbol, per-GB pricing, and size-tier charges"
                                        IsExpanded="True">
                 <controls:SettingsExpander.HeaderIcon>
                     <FontIcon Glyph="&#xE8D8;"/>
                 </controls:SettingsExpander.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.EnablePricing, Mode=TwoWay}"
+                              OnContent="On"
+                              OffContent="Off"
+                              AutomationProperties.Name="Enable copy pricing" />
                 <controls:SettingsExpander.Items>
-                    <controls:SettingsCard Header="Tier 1 (Up to 5 GB)"
-                                           Description="Base price for smaller games under 5 GB"
+                    <controls:SettingsCard Header="Currency Symbol"
+                                           Description="Symbol or prefix shown alongside prices (e.g., Rs., $, EUR)"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier1, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.CurrencySymbol, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="Rs."
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"
+                                 AutomationProperties.Name="Currency symbol" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Per-GB Rate (optional)"
+                                           Description="When above 0, charges per GB instead of fixed size tiers"
+                                           ContentAlignment="Right">
+                        <TextBox Text="{x:Bind ViewModel.PricePerGb, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="0"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"
+                                 AutomationProperties.Name="Per-GB copy price" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Tier 1 (Up to 5 GB)"
+                                           Description="Base price for smaller games under 5 GB (used when Per-GB Rate is 0)"
+                                           ContentAlignment="Right">
+                        <TextBox Text="{x:Bind ViewModel.PriceTier1, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                     <controls:SettingsCard Header="Tier 2 (5.1 GB to 10 GB)"
                                            Description="Price for games between 5.1 GB and 10 GB"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.PriceTier2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                     <controls:SettingsCard Header="Tier 3 (10.1 GB to 15.9 GB)"
                                            Description="Price for mid-sized games between 10.1 GB and 15.9 GB"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier3, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.PriceTier3, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                     <controls:SettingsCard Header="Tier 4 (16 GB and above)"
                                            Description="Price for large games 16 GB and above"
                                            ContentAlignment="Right">
-                        <TextBox Text="{x:Bind ViewModel.PriceTier4, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                        <TextBox Text="{x:Bind ViewModel.PriceTier4, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{x:Bind ViewModel.EnablePricing, Mode=OneWay}"
+                                 Width="100"/>
                     </controls:SettingsCard>
                 </controls:SettingsExpander.Items>
             </controls:SettingsExpander>
 
-            <!-- Game Source Folders SettingsExpander -->
-            <controls:SettingsExpander Header="Game Source Folders"
-                                       Description="Manage directories scanned for game titles"
-                                       ItemsSource="{x:Bind ViewModel.GameSourceFolders, Mode=OneWay}"
-                                       IsExpanded="True">
-                <controls:SettingsExpander.HeaderIcon>
-                    <FontIcon Glyph="&#xE8F4;"/>
-                </controls:SettingsExpander.HeaderIcon>
-                <Button Command="{x:Bind ViewModel.AddNewSourceFolderCommand}" CommandParameter="Game">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
-                        <TextBlock Text="Add Folder"/>
-                    </StackPanel>
-                </Button>
-                <controls:SettingsExpander.ItemTemplate>
-                    <DataTemplate x:DataType="x:String">
-                        <controls:SettingsCard Header="{x:Bind}">
-                            <controls:SettingsCard.HeaderIcon>
-                                <FontIcon Glyph="&#xE8F4;"/>
-                            </controls:SettingsCard.HeaderIcon>
-                            <Button Command="{Binding ElementName=RootPage, Path=ViewModel.RemoveSourceFolderByPathCommand}"
-                                    CommandParameter="{x:Bind}"
-                                    ToolTipService.ToolTip="Remove folder"
-                                    Padding="8,6">
-                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                            </Button>
-                        </controls:SettingsCard>
-                    </DataTemplate>
-                </controls:SettingsExpander.ItemTemplate>
-                <controls:SettingsExpander.ItemsFooter>
-                    <controls:SettingsCard Visibility="{x:Bind ViewModel.HasNoGameSourceFolders, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                                           Header="No game folders added yet"
-                                           Description="Click 'Add Folder' above to add a source directory">
-                        <controls:SettingsCard.HeaderIcon>
-                            <FontIcon Glyph="&#xE7FC;"/>
-                        </controls:SettingsCard.HeaderIcon>
-                    </controls:SettingsCard>
-                </controls:SettingsExpander.ItemsFooter>
-            </controls:SettingsExpander>
+            <!-- Game Source Folders -->
+            <local:SourceFoldersControl Header="Game Source Folders"
+                                        Description="Manage directories scanned for game titles"
+                                        EmptyTitle="No game folders added yet"
+                                        EmptyIconGlyph="&#xE7FC;"
+                                        CategoryParameter="Game"
+                                        AddButtonAutomationName="Add game source folder"
+                                        ItemsSource="{x:Bind ViewModel.GameFolderItems, Mode=OneWay}"
+                                        HasNoFolders="{x:Bind ViewModel.HasNoGameSourceFolders, Mode=OneWay}"
+                                        AddCommand="{x:Bind ViewModel.AddNewSourceFolderCommand}"
+                                        RemoveCommand="{x:Bind ViewModel.RemoveSourceFolderByPathCommand}" />
 
             <!-- Game Cover Art & Metadata SettingsCard -->
             <controls:SettingsCard Header="Cover Art &amp; System Requirements"
@@ -112,6 +129,42 @@
                     </Button>
                 </StackPanel>
             </controls:SettingsCard>
+
+            <!-- Metadata Sources Expander -->
+            <controls:SettingsExpander x:Uid="GamesMetadataExpander"
+                                       Header="Metadata Sources"
+                                       Description="Enable or disable individual online providers for covers, requirements, and categories"
+                                       IsExpanded="False">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE774;"/>
+                </controls:SettingsExpander.HeaderIcon>
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard Header="Steam" Description="Steam Store &amp; Community (covers, requirements, categories)">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseSteamMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable Steam metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="CheapShark" Description="CheapShark catalog lookup and cover fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseCheapSharkMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable CheapShark metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="GOG" Description="GOG catalog vertical and horizontal cover art">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseGogMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable GOG metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="PCGamingWiki" Description="PCGamingWiki cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UsePcGamingWikiMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable PCGamingWiki metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Wikipedia" Description="Wikipedia game page cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseWikipediaMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable Wikipedia metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="OpenCritic" Description="OpenCritic box art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseOpenCriticMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable OpenCritic metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="Lutris" Description="Lutris database cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseLutrisMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable Lutris metadata source"/>
+                    </controls:SettingsCard>
+                    <controls:SettingsCard Header="GameSystemRequirements" Description="GameSystemRequirements cover art fallback">
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.UseGameSystemRequirementsMetadataSource, Mode=TwoWay}" AutomationProperties.Name="Enable GameSystemRequirements metadata source"/>
+                    </controls:SettingsCard>
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
         </StackPanel>
     </ScrollViewer>
 </Page>

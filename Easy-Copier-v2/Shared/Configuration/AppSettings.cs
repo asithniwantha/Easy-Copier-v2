@@ -17,8 +17,8 @@ public class AppSettings
     /// <summary>Gets or sets the list of source directory paths for OS image libraries.</summary>
     public List<string> OsImageSourceFolders { get; set; } = [];
 
-    /// <summary>Gets or sets the file path to the Rufus executable for bootable USB creation.</summary>
-    public string RufusExecutablePath { get; set; } = @"%USERPROFILE%\Downloads\Programs\rufus.exe";
+    /// <summary>Gets or sets the file path to the Rufus executable for bootable USB creation (empty triggers PATH/WinGet auto-discovery).</summary>
+    public string RufusExecutablePath { get; set; } = string.Empty;
 
     /// <summary>Gets or sets comma-separated video file extension filters.</summary>
     public string VideoFileExtensions { get; set; } = ".mp4,.mkv,.avi";
@@ -47,6 +47,15 @@ public class AppSettings
     /// <summary>Gets or sets the timestamp of the last library scan.</summary>
     public DateTime LastScanTime { get; set; } = DateTime.MinValue;
 
+    /// <summary>Gets or sets a value indicating whether item copy pricing is enabled and displayed.</summary>
+    public bool EnablePricing { get; set; } = true;
+
+    /// <summary>Gets or sets the currency symbol or prefix displayed alongside prices (e.g., "Rs.", "$").</summary>
+    public string CurrencySymbol { get; set; } = "Rs.";
+
+    /// <summary>Gets or sets the per-GB copy price when greater than zero; zero uses size bracket tiers.</summary>
+    public double PricePerGb { get; set; }
+
     /// <summary>Gets or sets the base price for tier 1 content (e.g., &lt; 5 GB).</summary>
     public int PriceTier1 { get; set; } = 100;
 
@@ -64,5 +73,71 @@ public class AppSettings
 
     /// <summary>Gets or sets a value indicating whether closing the main window minimizes to the system tray when transfers are active.</summary>
     public bool MinimizeToTrayOnClose { get; set; } = true;
+
+    /// <summary>Gets or sets the maximum concurrent folder scan workers (<c>0</c> selects automatic CPU-scaled parallelism).</summary>
+    public int ScanParallelism { get; set; }
+
+    /// <summary>Gets or sets whether Steam is enabled for game metadata and cover downloads.</summary>
+    public bool UseSteamMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether CheapShark is enabled for game metadata and cover downloads.</summary>
+    public bool UseCheapSharkMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether GOG is enabled for cover downloads.</summary>
+    public bool UseGogMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether PCGamingWiki is enabled for cover downloads.</summary>
+    public bool UsePcGamingWikiMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether Wikipedia is enabled for cover downloads.</summary>
+    public bool UseWikipediaMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether OpenCritic is enabled for cover downloads.</summary>
+    public bool UseOpenCriticMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether Lutris is enabled for cover downloads.</summary>
+    public bool UseLutrisMetadataSource { get; set; } = true;
+
+    /// <summary>Gets or sets whether GameSystemRequirements is enabled for cover downloads.</summary>
+    public bool UseGameSystemRequirementsMetadataSource { get; set; } = true;
+
+    /// <summary>
+    /// Creates a deep copy of this <see cref="AppSettings"/> instance so callers cannot mutate shared cached state.
+    /// </summary>
+    public AppSettings Clone() => new()
+    {
+        GameSourceFolders = [.. GameSourceFolders ?? []],
+        AppSourceFolders = [.. AppSourceFolders ?? []],
+        TvAndFilmSourceFolders = [.. TvAndFilmSourceFolders ?? []],
+        OsImageSourceFolders = [.. OsImageSourceFolders ?? []],
+        RufusExecutablePath = RufusExecutablePath,
+        VideoFileExtensions = VideoFileExtensions,
+        AppFileExtensions = AppFileExtensions,
+        AutoScanOnStartup = AutoScanOnStartup,
+        StartOnLogon = StartOnLogon,
+        AutoDownloadUpdates = AutoDownloadUpdates,
+        PlayNotificationSounds = PlayNotificationSounds,
+        ShowDesktopNotifications = ShowDesktopNotifications,
+        LastSelectedDrive = LastSelectedDrive,
+        LastScanTime = LastScanTime,
+        EnablePricing = EnablePricing,
+        CurrencySymbol = CurrencySymbol,
+        PricePerGb = PricePerGb,
+        PriceTier1 = PriceTier1,
+        PriceTier2 = PriceTier2,
+        PriceTier3 = PriceTier3,
+        PriceTier4 = PriceTier4,
+        VerificationMode = VerificationMode,
+        MinimizeToTrayOnClose = MinimizeToTrayOnClose,
+        ScanParallelism = ScanParallelism,
+        UseSteamMetadataSource = UseSteamMetadataSource,
+        UseCheapSharkMetadataSource = UseCheapSharkMetadataSource,
+        UseGogMetadataSource = UseGogMetadataSource,
+        UsePcGamingWikiMetadataSource = UsePcGamingWikiMetadataSource,
+        UseWikipediaMetadataSource = UseWikipediaMetadataSource,
+        UseOpenCriticMetadataSource = UseOpenCriticMetadataSource,
+        UseLutrisMetadataSource = UseLutrisMetadataSource,
+        UseGameSystemRequirementsMetadataSource = UseGameSystemRequirementsMetadataSource
+    };
 }
 

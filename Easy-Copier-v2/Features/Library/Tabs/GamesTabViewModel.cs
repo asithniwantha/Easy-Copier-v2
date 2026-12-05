@@ -50,6 +50,10 @@ public sealed partial class GamesTabViewModel : LibraryTabViewModelBase, ISearch
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         IsScanning = _catalog.IsScanning;
+        ScannedItemsCount = _catalog.ScannedItemsCount;
+        HasConfiguredFolders = _catalog.HasGameFoldersConfigured;
+        HasItems = _catalog.Games.Count > 0;
+        HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All;
         _catalog.PropertyChanged += OnCatalogPropertyChanged;
     }
 
@@ -61,18 +65,41 @@ public sealed partial class GamesTabViewModel : LibraryTabViewModelBase, ISearch
                 IsScanning = _catalog.IsScanning;
                 OnPropertyChanged(nameof(IsGamesEmpty));
                 break;
+            case nameof(ILibraryCatalogService.ScannedItemsCount):
+                ScannedItemsCount = _catalog.ScannedItemsCount;
+                break;
+            case nameof(ILibraryCatalogService.HasGameFoldersConfigured):
+                HasConfiguredFolders = _catalog.HasGameFoldersConfigured;
+                OnPropertyChanged(nameof(EmptyGamesMessage));
+                break;
             case nameof(ILibraryCatalogService.IsGamesEmpty):
+                HasItems = _catalog.Games.Count > 0;
                 OnPropertyChanged(nameof(IsGamesEmpty));
                 break;
             case nameof(ILibraryCatalogService.EmptyGamesMessage):
                 OnPropertyChanged(nameof(EmptyGamesMessage));
                 break;
             case nameof(ILibraryCatalogService.SelectedCategory):
+                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All;
                 OnPropertyChanged(nameof(SelectedCategory));
                 break;
             case nameof(ILibraryCatalogService.GamesSearchText):
+                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All;
                 OnPropertyChanged(nameof(SearchText));
                 break;
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnExecuteEmptyAction()
+    {
+        if (HasActiveFilter)
+        {
+            _catalog.ClearFiltersForCategory(Category);
+        }
+        else
+        {
+            _catalog.RequestAddFolder(Category);
         }
     }
 
