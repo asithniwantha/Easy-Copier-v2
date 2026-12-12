@@ -28,6 +28,8 @@ public sealed partial class SmartAdderHistoryWindow : Window
         ViewModel = viewModel;
         _owner = owner;
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 360, 720);
 
         _ = ViewModel.InitializeAsync();

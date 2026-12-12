@@ -25,6 +25,8 @@ public sealed partial class DuplicateManagerWindow : Window
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
 
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
 
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 1020, 720);
         Closed += (_, _) =>

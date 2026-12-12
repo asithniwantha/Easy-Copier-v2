@@ -50,6 +50,7 @@ public sealed partial class GameInfoDownloadService
         string gameFolder,
         AppSettings settings,
         bool overwriteExisting,
+        SteamGameLookupContext? steamContext,
         CancellationToken cancellationToken)
     {
         string catFile = GameMetadataStorage.GetCategoriesPath(gameFolder, _customMetadataRootPath);
@@ -65,18 +66,33 @@ public sealed partial class GameInfoDownloadService
         try
         {
             List<GameCategory> categories = [];
+            bool steamNetworkFailed = false;
             if (settings.UseSteamMetadataSource)
             {
-                string? appId = await FetchSteamAppIdAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
+                string? appId = await GetOrResolveSteamAppIdAsync(gameName, settings, steamContext, cancellationToken).ConfigureAwait(false);
                 if (appId != null)
                 {
-                    categories = await FetchSteamCategoriesAsync(appId, cancellationToken).ConfigureAwait(false);
+                    (JsonElement? data, bool networkFailed) = await GetOrFetchSteamAppDetailsAsync(appId, steamContext, cancellationToken).ConfigureAwait(false);
+                    steamNetworkFailed = networkFailed;
+                    if (data.HasValue)
+                    {
+                        categories = ExtractSteamCategoriesFromData(data.Value);
+                    }
+                }
+                else
+                {
+                    steamNetworkFailed = steamContext?.AppIdNetworkFailed ?? false;
                 }
             }
 
             if (categories.Count == 0)
             {
                 categories = FallbackExtractCategories(gameName, gameFolder);
+            }
+
+            if (categories.Count == 0 && steamNetworkFailed)
+            {
+                return;
             }
 
             if (categories.Count == 0)
@@ -94,54 +110,37 @@ public sealed partial class GameInfoDownloadService
             await File.WriteAllLinesAsync(catFile, categories.Select(c => c.ToString()), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or ArgumentException or SecurityException
-            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning(ex, "Failed to download categories for {GameName}", gameName);
         }
     }
 
-    private async Task<List<GameCategory>> FetchSteamCategoriesAsync(string appId, CancellationToken cancellationToken)
+    private static List<GameCategory> ExtractSteamCategoriesFromData(JsonElement data)
     {
         List<GameCategory> categories = [];
-        Uri url = new($"https://store.steampowered.com/api/appdetails?appids={appId}");
-        try
+        if (data.TryGetProperty("genres", out JsonElement genresArray) && genresArray.ValueKind == JsonValueKind.Array)
         {
-            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
+            foreach (JsonElement genre in genresArray.EnumerateArray())
             {
-                string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                using JsonDocument doc = JsonDocument.Parse(content);
-                if (doc.RootElement.TryGetProperty(appId, out JsonElement appData)
-                    && appData.GetProperty("success").GetBoolean())
+                if (genre.TryGetProperty("description", out JsonElement descProp))
                 {
-                    JsonElement data = appData.GetProperty("data");
-                    if (data.TryGetProperty("genres", out JsonElement genresArray))
+                    string? genreDesc = descProp.GetString();
+                    if (genreDesc != null)
                     {
-                        foreach (JsonElement genre in genresArray.EnumerateArray())
+                        GameCategory mapped = MapSteamGenreToCore(genreDesc);
+                        if (mapped != GameCategory.Uncategorized)
                         {
-                            string? genreDesc = genre.GetProperty("description").GetString();
-                            if (genreDesc != null)
-                            {
-                                GameCategory mapped = MapSteamGenreToCore(genreDesc);
-                                if (mapped != GameCategory.Uncategorized)
-                                {
-                                    categories.Add(mapped);
-                                }
-                            }
-                        }
-
-                        if (categories.Count > 1 && categories.Contains(GameCategory.RPG))
-                        {
-                            categories = categories.OrderBy(c => c == GameCategory.RPG ? 0 : 1).ToList();
+                            categories.Add(mapped);
                         }
                     }
                 }
             }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException
-            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            _logger.LogWarning(ex, "Steam Categories fetch failed for appId {AppId}", appId);
+
+            if (categories.Count > 1 && categories.Contains(GameCategory.RPG))
+            {
+                categories = categories.OrderBy(c => c == GameCategory.RPG ? 0 : 1).ToList();
+            }
         }
 
         return categories;

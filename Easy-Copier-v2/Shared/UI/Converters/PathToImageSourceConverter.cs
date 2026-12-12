@@ -16,12 +16,11 @@ public class PathToImageSourceConverter : IValueConverter
         {
             try
             {
-                if (File.Exists(path) && Uri.TryCreate(path, UriKind.Absolute, out Uri? uri))
+                if (Uri.TryCreate(path, UriKind.Absolute, out Uri? uri))
                 {
                     return new BitmapImage(uri)
                     {
                         DecodePixelWidth = 200,
-                        DecodePixelHeight = 280,
                         DecodePixelType = DecodePixelType.Logical
                     };
                 }

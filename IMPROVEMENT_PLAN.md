@@ -153,35 +153,35 @@ Branch: `fix/cycle2-p1-reliability`
 
 Branch: `perf/cycle2-p2-perf`
 
-- [ ] **3.1 Smooth sub-file verification progress inside folders**
+- [x] **3.1 Smooth sub-file verification progress inside folders**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/VerificationService.cs` (L285), `Easy-Copier-v2/Features/TransferQueue/TransferBatchProcessor.cs` (L886–904, L923–933)
   - **Problem / Evidence:** `VerifyWorkListAsync` passes `progress: null` to `CompareFilesInParallelAsync`, so verifying a 50 GB archive inside a folder stalls at 0% for minutes until the file finishes.
   - **Change:** Pass a sub-file `IProgress<double>` scaled by `size / totalBytes` into `CompareFilesInParallelAsync` (throttled to ~150 ms) so large-file verification updates smoothly.
   - **Tests:** Add a test in `DriveValidationAndVerificationTests` verifying intermediate progress callbacks fire during multi-chunk file verification inside a directory.
   - **Done when:** Verification progress advances continuously for large files inside directories.
 
-- [ ] **3.2 Parallel root-file scanning, nested TV `Season *` thumbnails, async `GameDetailsViewModel`, and `OsImagesTabViewModel` scan cancellation + nested `.iso`/`.img` + details actions**
+- [x] **3.2 Parallel root-file scanning, nested TV `Season *` thumbnails, async `GameDetailsViewModel`, and `OsImagesTabViewModel` scan cancellation + nested `.iso`/`.img` + details actions**
   - **Files:** `Easy-Copier-v2/Features/Library/Scanning/GameScannerService.cs` (L160–175, L515), `Easy-Copier-v2/Features/Library/Details/GameDetailsViewModel.cs` (L165–235), `Easy-Copier-v2/Features/OsImageLauncher/OsImagesTabViewModel.cs` (L118–159, L193–200, L262), `Easy-Copier-v2/Features/OsImageLauncher/OsImageDetailsViewModel.cs` (L111–128)
   - **Problem / Evidence:** Root files scan 1-by-1 sequentially (blocking flat movie folders for minutes), TV `Season *` subfolders miss thumbnails, `GameDetailsViewModel.LoadFolderContentsAsync` enumerates synchronously on the UI thread with unbounded `Task.Run`, and `OsImagesTabViewModel` lacks CTS cancellation, misses nested `.iso`/`.img` files, and lacks Rufus/Queue actions in details.
   - **Change:** Parallelize root-file scanning with `Parallel.ForEachAsync` (and decouple thumbnail hydration); allow 1-level nested `Season *` video lookup; make `GameDetailsViewModel.LoadFolderContentsAsync` async with bounded parallelism (`SemaphoreSlim(4)`) and cancellation; add `CancelAndReplaceTokenSource` + nested `.iso`/`.img` discovery in `OsImagesTabViewModel` and `OpenInRufusCommand`/`AddToQueueCommand` in `OsImageDetailsViewModel`.
   - **Tests:** Test parallel root-file scan + `Season 1` thumbnail discovery, `GameDetailsViewModel` cancellation, and overlapping `OsImagesTabViewModel` scan cancellation + nested `.iso`/`.img` discovery.
   - **Done when:** Root files scan in parallel, TV `Season *` folders get thumbnails, `GameDetailsFlyout` never blocks the UI thread, and OS image scans cancel cleanly with nested discovery and details actions.
 
-- [ ] **3.3 Deduplicate Steam API calls in `GameInfoDownloadService` + 15s per-request timeout + `IsExcludedFolder` + batched `negative_cache.json`**
+- [x] **3.3 Deduplicate Steam API calls in `GameInfoDownloadService` + 15s per-request timeout + `IsExcludedFolder` + batched `negative_cache.json`**
   - **Files:** `Easy-Copier-v2/Features/Library/Metadata/GameInfoDownloadService.cs` (L99, L145–166, L237–247, L554–596, L671–731), `GameInfoDownloadService.Categories.cs` (L48–101), `GameInfoDownloadService.Covers.cs` (L257, L327)
   - **Problem / Evidence:** `ProcessGameAsync` resolves `FetchSteamAppIdAsync` up to 3 times and `appdetails` twice per game; `SendThrottledGetAsync` holds per-host semaphores for the full 100s timeout; excluded system folders (`$RECYCLE.BIN`) are scraped; `RecordNegativeResult` rewrites `negative_cache.json` synchronously per miss; `DownloadCategoriesAsync` writes `Uncategorized` on network failure.
   - **Change:** Resolve `steamAppId` and `appdetails` JSON once per game in `ProcessGameAsync` and pass to Requirements/Covers/Categories; apply a 15s per-request timeout; filter `IsExcludedFolder`; batch-flush `negative_cache.json` once per batch; skip writing `Uncategorized` on network failure.
   - **Tests:** Mock `HttpMessageHandler` in `MetadataResilienceTests` asserting ≤1 `SearchApps` + ≤1 `appdetails` call per game, excluded folders skipped, and `negative_cache.json` written once per batch.
   - **Done when:** Steam API calls per game drop by ~65%, per-request timeouts prevent 100s stalls, and `negative_cache.json` flushes once per batch.
 
-- [ ] **3.4 Fix `PathToImageSourceConverter` aspect ratio / UI-thread `File.Exists`, live pricing refresh on cards, and High Contrast `AutoSuggestBoxSearchBehavior` + secondary window `<TitleBar>` chrome**
+- [x] **3.4 Fix `PathToImageSourceConverter` aspect ratio / UI-thread `File.Exists`, live pricing refresh on cards, and High Contrast `AutoSuggestBoxSearchBehavior` + secondary window `<TitleBar>` chrome**
   - **Files:** `Easy-Copier-v2/Shared/UI/Converters/PathToImageSourceConverter.cs` (L19–26), `Easy-Copier-v2/Shared/UI/Converters/GameSizeToPriceConverter.cs` (L25–29), `Easy-Copier-v2/Features/Shell/Contracts/LibraryCardControl.xaml(.cs)`, `Easy-Copier-v2/Features/Shell/Contracts/AutoSuggestBoxSearchBehavior.cs` (L15–16, L81–87), `SettingsWindow.xaml`, `HistoryWindow.xaml`, `AboutWindow.xaml`, `SmartAdderHistoryWindow.xaml`
   - **Problem / Evidence:** Setting both `DecodePixelWidth` and `DecodePixelHeight` squashes 16:9/1:1 covers; `File.Exists` runs on UI thread during scrolling. `GameSizeToPriceConverter` calls service locator twice per card and doesn't live-refresh on `SettingsChangedMessage`. `AutoSuggestBoxSearchBehavior` hardcodes an amber brush in High Contrast, and 4 secondary windows use legacy Win32 title bars.
   - **Change:** Set only `DecodePixelWidth` and remove UI-thread `File.Exists` (relying on Step 1.4's `ImageFailed` fallback for missing/corrupt covers); refresh card pricing via a cached observable pricing snapshot on `SettingsChangedMessage`; use a theme resource in `AutoSuggestBoxSearchBehavior` (skipping override in High Contrast); standardize `<TitleBar>` + Mica chrome across secondary windows.
   - **Manual check:** Verify 16:9 thumbnails unstretched, corrupt cover fallback, live pricing toggle, and Light/Dark/High Contrast parity across all 5 windows.
   - **Done when:** Covers preserve aspect ratio and fall back cleanly, pricing updates live, and all 5 windows respect High Contrast and modern title bar chrome.
 
-- [ ] **3.5 Remove `NReco.VideoConverter` (25.8 MB) + `System.Drawing.Common` + unused MSIX tile PNGs**
+- [x] **3.5 Remove `NReco.VideoConverter` (25.8 MB) + `System.Drawing.Common` + unused MSIX tile PNGs**
   - **Files:** `Easy-Copier-v2/Easy-Copier-v2.csproj` (L13, L37, L41, L44), `Directory.Packages.props` (L17, L21, L24), `Easy-Copier-v2/Features/Library/Scanning/ThumbnailService.cs`, `Easy-Copier-v2/Assets/` (9 Store tile PNGs)
   - **Problem / Evidence:** `NReco.VideoConverter` embeds a 25.83 MB outdated FFmpeg binary used only as a 3rd-tier fallback; `System.Drawing.Common` is used only for GDI+ conversion in `ThumbnailService`; 9 unused MSIX Store tile PNGs are copied into an unpackaged Velopack app.
   - **Change:** Replace `System.Drawing.Common` with WinRT `Windows.Graphics.Imaging.BitmapEncoder`/`SoftwareBitmap`, replace `NReco.VideoConverter` with optional user-PATH `ffmpeg` (or `Windows.Media.Editing.MediaClip` frame extraction), and remove unused MSIX tile PNGs.
@@ -264,6 +264,6 @@ Branch: `chore/cycle2-p4-hygiene`
 | :-- | :-- | :-- |
 | 1 | P0 Data Safety, Queue Correctness & Crash Fixes | ☑ |
 | 2 | P1 Reliability, Interop, Library & UI Bug Fixes | ☑ |
-| 3 | P2 Performance, Scalability & Bundle Slimdown | ☐ |
+| 3 | P2 Performance, Scalability & Bundle Slimdown | ☑ |
 | 4 | P3 High-Value Copy-Shop Product Features & Localization | ☐ |
 | 5 | P4 Cleanup, Rule of Three & Test Hygiene | ☐ |

@@ -408,6 +408,122 @@ public sealed class MetadataResilienceTests : IDisposable
         Assert.True(File.Exists(GameMetadataStorage.GetCategoriesPath(gameDir, MetadataRoot)));
     }
 
+    [Fact]
+    public async Task DownloadGameInfo_DeduplicatesSteamCalls_SkipsExcludedFolders_AndBatchesNegativeCacheWrites()
+    {
+        string gamesRoot = Path.Combine(_testRoot, "DedupeBatch");
+        string validGameDir = Path.Combine(gamesRoot, "Hollow Knight");
+        string missOneDir = Path.Combine(gamesRoot, "ZyxUnknownOne");
+        string missTwoDir = Path.Combine(gamesRoot, "ZyxUnknownTwo");
+        string recycleDir = Path.Combine(gamesRoot, "$RECYCLE.BIN");
+        string sysVolDir = Path.Combine(gamesRoot, "System Volume Information");
+        _ = Directory.CreateDirectory(validGameDir);
+        _ = Directory.CreateDirectory(missOneDir);
+        _ = Directory.CreateDirectory(missTwoDir);
+        _ = Directory.CreateDirectory(recycleDir);
+        _ = Directory.CreateDirectory(sysVolDir);
+
+        int searchAppsCallsForHollow = 0;
+        int appDetailsCallsForHollow = 0;
+        ConcurrentQueue<string> requestedUrls = new();
+
+        AppSettings steamOnly = new()
+        {
+            UseSteamMetadataSource = true,
+            UseCheapSharkMetadataSource = false,
+            UseGogMetadataSource = false,
+            UsePcGamingWikiMetadataSource = false,
+            UseWikipediaMetadataSource = false,
+            UseOpenCriticMetadataSource = false,
+            UseLutrisMetadataSource = false,
+            UseGameSystemRequirementsMetadataSource = false
+        };
+
+        using GameInfoDownloadService service = CreateService((req, ct) =>
+        {
+            _ = ct;
+            string url = req.RequestUri!.AbsoluteUri;
+            requestedUrls.Enqueue(url);
+
+            if (url.Contains("SearchApps/Hollow", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = Interlocked.Increment(ref searchAppsCallsForHollow);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""[{"appid":"367520","name":"Hollow Knight"}]""")
+                });
+            }
+
+            if (url.Contains("appdetails?appids=367520", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = Interlocked.Increment(ref appDetailsCallsForHollow);
+                const string payload = """
+                    {"367520":{"success":true,"data":{"genres":[{"description":"Action"}],"pc_requirements":{"minimum":"<strong>Processor:</strong> Core 2 Duo"}}}}
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) });
+            }
+
+            if (url.Contains("steamcdn-a.akamaihd.net/steam/apps/367520/library_600x900_2x.jpg", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(CreateValidJpeg()) });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }, steamOnly, maxParallelism: 1);
+
+        await service.DownloadGameInfoAsync([gamesRoot], overwriteExistingCovers: false, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(1, searchAppsCallsForHollow);
+        Assert.Equal(1, appDetailsCallsForHollow);
+        Assert.DoesNotContain(requestedUrls, u =>
+            u.Contains("RECYCLE", StringComparison.OrdinalIgnoreCase)
+            || u.Contains("System%20Volume", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(1, service.NegativeCacheWriteCount);
+    }
+
+    [Fact]
+    public async Task DownloadGameInfo_SkipsWritingUncategorizedWhenSteamFailsOverNetwork()
+    {
+        string gamesRoot = Path.Combine(_testRoot, "NetworkFailCats");
+        string gameDir = Path.Combine(gamesRoot, "Hollow Knight");
+        _ = Directory.CreateDirectory(gameDir);
+
+        AppSettings steamOnly = new()
+        {
+            UseSteamMetadataSource = true,
+            UseCheapSharkMetadataSource = false,
+            UseGogMetadataSource = false,
+            UsePcGamingWikiMetadataSource = false,
+            UseWikipediaMetadataSource = false,
+            UseOpenCriticMetadataSource = false,
+            UseLutrisMetadataSource = false,
+            UseGameSystemRequirementsMetadataSource = false
+        };
+
+        using GameInfoDownloadService service = CreateService((req, _) =>
+        {
+            string url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("SearchApps", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""[{"appid":"367520","name":"Hollow Knight"}]""")
+                });
+            }
+
+            if (url.Contains("appdetails", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }, steamOnly);
+
+        await service.DownloadGameInfoAsync([gamesRoot], overwriteExistingCovers: false, cancellationToken: CancellationToken.None);
+
+        Assert.False(File.Exists(GameMetadataStorage.GetCategoriesPath(gameDir, MetadataRoot)));
+    }
+
     private sealed class AsyncStubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

@@ -475,4 +475,60 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
         Assert.Equal("Inception.mkv", info.Name);
         Assert.True(info.IsLarge);
     }
+
+    [Fact]
+    public async Task GameDetailsViewModel_LoadFolderContentsAsync_BoundsConcurrencyAndSupportsCancellation()
+    {
+        string gameRoot = @"C:\Games\LargeGame";
+        string[] subDirs = Enumerable.Range(1, 8).Select(i => Path.Combine(gameRoot, $"Pack{i:00}")).ToArray();
+
+        int activeSizeCalls = 0;
+        int maxObservedConcurrency = 0;
+        TaskCompletionSource firstBatchStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Mock<IFileSystemService> fsMock = new();
+        fsMock.Setup(f => f.DirectoryExists(gameRoot)).Returns(true);
+        fsMock.Setup(f => f.GetDirectories(gameRoot)).Returns(subDirs);
+        fsMock.Setup(f => f.GetFiles(gameRoot)).Returns([Path.Combine(gameRoot, "game.exe")]);
+        fsMock.Setup(f => f.CalculateDirectorySize(It.IsAny<string>())).Returns(() =>
+        {
+            int concurrent = Interlocked.Increment(ref activeSizeCalls);
+            int prev;
+            while (concurrent > (prev = Volatile.Read(ref maxObservedConcurrency)))
+            {
+                _ = Interlocked.CompareExchange(ref maxObservedConcurrency, concurrent, prev);
+            }
+
+            _ = firstBatchStarted.TrySetResult();
+            Thread.Sleep(40);
+            _ = Interlocked.Decrement(ref activeSizeCalls);
+            return 1024L;
+        });
+
+        using GameDetailsViewModel vm = new(CreateSyncDispatcher(), fsMock.Object);
+        await vm.LoadFolderContentsAsync(gameRoot);
+
+        Assert.InRange(maxObservedConcurrency, 1, 4);
+        Assert.Equal(9, vm.FolderContents.Count);
+        Assert.All(vm.FolderContents.Where(i => i.IsFolder), item => Assert.NotEqual("Calculating...", item.SizeFormatted));
+
+        // Verify explicit cancellation interrupts subsequent long-running load cleanly.
+        Mock<IFileSystemService> cancelFsMock = new();
+        cancelFsMock.Setup(f => f.DirectoryExists(gameRoot)).Returns(true);
+        cancelFsMock.Setup(f => f.GetDirectories(gameRoot)).Returns(subDirs);
+        cancelFsMock.Setup(f => f.GetFiles(gameRoot)).Returns([]);
+        cancelFsMock.Setup(f => f.CalculateDirectorySize(It.IsAny<string>())).Returns(() =>
+        {
+            Thread.Sleep(50);
+            return 100L;
+        });
+
+        using GameDetailsViewModel cancelVm = new(CreateSyncDispatcher(), cancelFsMock.Object);
+        using CancellationTokenSource cts = new();
+        Task loadTask = cancelVm.LoadFolderContentsAsync(gameRoot, cts.Token);
+        cancelVm.CancelFolderLoad();
+        await loadTask;
+
+        Assert.False(cancelVm.IsFolderStatusVisible);
+    }
 }

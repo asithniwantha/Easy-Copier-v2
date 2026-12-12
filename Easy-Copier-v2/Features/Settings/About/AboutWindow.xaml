@@ -12,14 +12,26 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid Padding="24">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
-        </Grid.KeyboardAccelerators>
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
+
+        <TitleBar x:Name="AppTitleBar" Title="Easy Copier - About">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.ico"/>
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <Grid Grid.Row="1" Padding="24">
+            <Grid.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
+            </Grid.KeyboardAccelerators>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
         <Border Grid.Row="0"
                 Style="{StaticResource SurfaceCardStyle}"
@@ -78,6 +90,7 @@
         <Button Grid.Row="1" Content="Close" Command="{x:Bind ViewModel.CloseWindowCommand}"
                 HorizontalAlignment="Center" Margin="0,16,0,0"
                 Style="{StaticResource AccentButtonStyle}" Width="120"/>
+        </Grid>
     </Grid>
 </Window>
 

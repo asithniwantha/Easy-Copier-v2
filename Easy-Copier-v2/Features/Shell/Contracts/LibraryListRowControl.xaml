@@ -49,14 +49,18 @@
                   Height="40"
                   Background="{ThemeResource CardStrokeColorDefaultBrush}"
                   CornerRadius="4">
-                <FontIcon Glyph="{x:Bind Entry.FallbackGlyph, Mode=OneWay}"
+                <FontIcon x:Name="FallbackIcon"
+                          Glyph="{x:Bind Entry.FallbackGlyph, Mode=OneWay}"
                           FontSize="18"
                           Opacity="0.45"
                           HorizontalAlignment="Center"
                           VerticalAlignment="Center"
                           Visibility="{x:Bind Entry.HasNoCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
-                <Image Source="{x:Bind Entry.CoverImagePath, Mode=OneWay, Converter={StaticResource PathToImageSourceConverter}}"
+                <Image x:Name="CoverImage"
+                       Source="{x:Bind Entry.CoverImagePath, Mode=OneWay, Converter={StaticResource PathToImageSourceConverter}}"
                        Stretch="UniformToFill"
+                       ImageOpened="CoverImage_ImageOpened"
+                       ImageFailed="CoverImage_ImageFailed"
                        Visibility="{x:Bind Entry.HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
             </Grid>
 
@@ -102,7 +106,7 @@
             <!-- Game Price -->
             <TextBlock Grid.Column="4"
                        MinWidth="68"
-                       Text="{x:Bind Entry.TotalBytes, Mode=OneWay, Converter={StaticResource GameSizeToPriceConverter}}"
+                       Text="{x:Bind FormattedPrice, Mode=OneWay}"
                        FontWeight="SemiBold"
                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                        TextAlignment="Right"

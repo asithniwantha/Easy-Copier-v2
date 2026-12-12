@@ -46,6 +46,8 @@ public sealed partial class SettingsWindow : Window
         _navigationService = navigationService ?? new SettingsNavigationService();
 
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         SettingsRoot.DataContext = ViewModel;
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 1200, 720);
 

@@ -1,7 +1,10 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.Shell.Contracts;
+using EasyCopier.Shared.Configuration;
+using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
 
@@ -12,8 +15,14 @@ namespace EasyCopier.Features.OsImageLauncher;
 /// </summary>
 public sealed partial class OsImageDetailsViewModel : ObservableObject
 {
+    private const long Fat32MaxFileSizeBytes = 4_294_967_295L;
+
     private readonly IFileSystemService _fileSystemService;
     private readonly IProcessService? _processService;
+    private readonly IIsoBootstrapperService? _isoBootstrapperService;
+    private readonly IMessenger? _messenger;
+    private readonly ISettingsService? _settingsService;
+    private GameEntry? _entry;
 
     [ObservableProperty]
     public partial string ImageName { get; set; } = string.Empty;
@@ -48,14 +57,28 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsStatusVisible { get; set; }
 
+    [ObservableProperty]
+    public partial string ActionMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasActionMessage { get; set; }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="OsImageDetailsViewModel"/> class.
     /// </summary>
-    public OsImageDetailsViewModel(IFileSystemService fileSystemService, IProcessService? processService = null)
+    public OsImageDetailsViewModel(
+        IFileSystemService fileSystemService,
+        IProcessService? processService = null,
+        IIsoBootstrapperService? isoBootstrapperService = null,
+        IMessenger? messenger = null,
+        ISettingsService? settingsService = null)
     {
         ArgumentNullException.ThrowIfNull(fileSystemService);
         _fileSystemService = fileSystemService;
         _processService = processService;
+        _isoBootstrapperService = isoBootstrapperService;
+        _messenger = messenger;
+        _settingsService = settingsService;
     }
 
     /// <summary>
@@ -68,6 +91,7 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
         HasFormattedSize = entry.TotalBytes > 0;
         HasLargeFiles = entry.HasLargeFiles;
         Initialize(entry.Name, entry.FolderPath);
+        _entry = entry;
     }
 
     /// <summary>
@@ -75,9 +99,12 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
     /// </summary>
     public void Initialize(string name, string path)
     {
+        _entry = null;
         ImageName = name;
         FilePath = path;
         CopyPathButtonText = "Copy path";
+        ActionMessage = string.Empty;
+        HasActionMessage = false;
 
         (DateTime? created, DateTime? modified, DateTime? accessed) = _fileSystemService.GetPathMetadata(path);
 
@@ -124,5 +151,38 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
         {
             _processService?.OpenInExplorer(FilePath);
         }
+    }
+
+    [RelayCommand]
+    private async Task OpenInRufusAsync()
+    {
+        if (_isoBootstrapperService is null || string.IsNullOrWhiteSpace(FilePath))
+        {
+            return;
+        }
+
+        (_, string message) = await _isoBootstrapperService.LaunchWithIsoAsync(FilePath);
+        ActionMessage = message;
+        HasActionMessage = !string.IsNullOrWhiteSpace(message);
+    }
+
+    [RelayCommand]
+    private void AddToQueue()
+    {
+        if (_messenger is null || string.IsNullOrWhiteSpace(FilePath))
+        {
+            return;
+        }
+
+        long totalBytes = _entry?.TotalBytes ?? _fileSystemService.GetFileLength(FilePath);
+        bool hasLargeFiles = _entry?.HasLargeFiles ?? (totalBytes > Fat32MaxFileSizeBytes);
+        AppSettings settings = _settingsService?.LoadSettingsSync() ?? new AppSettings();
+        int price = FormattingHelpers.CalculatePrice(totalBytes, settings);
+
+        TransferSourceItem sourceItem = new(ImageName, FilePath, totalBytes, price, hasLargeFiles);
+        _ = _messenger.Send(new EnqueueTransferRequestMessage((TransferSourceItem[])[sourceItem]));
+
+        ActionMessage = $"Added \"{ImageName}\" to transfer queue.";
+        HasActionMessage = true;
     }
 }

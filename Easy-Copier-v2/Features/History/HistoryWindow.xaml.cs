@@ -25,6 +25,8 @@ public sealed partial class HistoryWindow : Window
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
 
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
 
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 1000, 700);
         Closed += (_, _) =>

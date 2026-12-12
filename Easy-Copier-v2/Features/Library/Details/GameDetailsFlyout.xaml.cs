@@ -22,6 +22,7 @@ public sealed partial class GameDetailsFlyout : UserControl
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         InitializeComponent();
         PopulateSysReqs(formattedSysReqText);
+        Unloaded += (_, _) => ViewModel.CancelFolderLoad();
         _ = ViewModel.LoadFolderContentsAsync(folderPath);
     }
 

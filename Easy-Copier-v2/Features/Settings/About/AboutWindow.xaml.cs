@@ -28,6 +28,8 @@ public sealed partial class AboutWindow : Window
         ViewModel = viewModel;
         _owner = owner;
         InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 540, 780);
     }
 

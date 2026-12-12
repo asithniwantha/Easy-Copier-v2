@@ -175,7 +175,7 @@
                                VerticalAlignment="Bottom"/>
 
                     <TextBlock Grid.Column="1"
-                               Text="{x:Bind Entry.TotalBytes, Mode=OneWay, Converter={StaticResource GameSizeToPriceConverter}}"
+                               Text="{x:Bind FormattedPrice, Mode=OneWay}"
                                FontWeight="Bold" FontSize="14" VerticalAlignment="Bottom"
                                HorizontalAlignment="Right"
                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
