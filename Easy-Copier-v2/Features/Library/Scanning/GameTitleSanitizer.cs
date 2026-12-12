@@ -12,7 +12,7 @@ public static partial class GameTitleSanitizer
     [GeneratedRegex(@"\[.*?(?:repack|fitgirl|dodi|chovka|kaos|tinyrepack|gog|steam|epic|elamigos|rip|portable|cracked|lossless|multi\d*).*?\]", RegexOptions.IgnoreCase)]
     private static partial Regex RepackAndBracketTagsRegex();
 
-    [GeneratedRegex(@"-(?:codex|empress|cpy|skidrow|reloaded|prophet|plaza|rune|tenoke|flt|razor1911|tinyiso|deviance|darksiders|hoodlum|vace|dino|fairlight|i_know|unleashed|outlaws|alias|goldberg|rld|bat|simplex|chronos|elamigos)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"-\s*(?:codex|empress|cpy|skidrow|reloaded|prophet|plaza|rune|tenoke|flt|razor1911|tinyiso|deviance|darksiders|hoodlum|vace|dino|fairlight|i_know|unleashed|outlaws|alias|goldberg|rld|bat|simplex|chronos|elamigos|dodi|fitgirl|chovka|kaos|tinyrepack)(?:\s+repack)?\b", RegexOptions.IgnoreCase)]
     private static partial Regex SceneGroupSuffixRegex();
 
     [GeneratedRegex(@"(?:\b(?:v|build|update|patch|hotfix)\s*[\d\.]+[a-z]?\b)|(?:\(build\s*\d+\))|(?:\(v[\d\.]+\))", RegexOptions.IgnoreCase)]

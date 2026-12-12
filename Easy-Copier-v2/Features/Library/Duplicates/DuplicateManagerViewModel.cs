@@ -11,6 +11,7 @@ using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Duplicates;
@@ -164,6 +165,8 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
     private readonly IDialogService _dialogService;
     private readonly IDispatcherService _dispatcherService;
     private readonly ILogger<DuplicateManagerViewModel> _logger;
+    private readonly ILibraryCatalogService? _catalogService;
+    private readonly IGameScannerService? _gameScannerService;
     private CancellationTokenSource? _scanCts;
 
     public ObservableCollection<DuplicateGroupViewModel> DuplicateGroups { get; } = [];
@@ -223,13 +226,16 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
     /// <summary>
     /// Initializes a new instance of the <see cref="DuplicateManagerViewModel"/> class.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public DuplicateManagerViewModel(
         ILibraryScannerService libraryScannerService,
         ISafeDeletionService safeDeletionService,
         ISettingsService settingsService,
         IDialogService dialogService,
         IDispatcherService dispatcherService,
-        ILogger<DuplicateManagerViewModel> logger)
+        ILogger<DuplicateManagerViewModel> logger,
+        ILibraryCatalogService? catalogService = null,
+        IGameScannerService? gameScannerService = null)
     {
         _libraryScannerService = libraryScannerService ?? throw new ArgumentNullException(nameof(libraryScannerService));
         _safeDeletionService = safeDeletionService ?? throw new ArgumentNullException(nameof(safeDeletionService));
@@ -237,13 +243,22 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _dispatcherService = dispatcherService ?? throw new ArgumentNullException(nameof(dispatcherService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _catalogService = catalogService;
+        _gameScannerService = gameScannerService;
     }
 
     /// <summary>
     /// Asynchronously initiates a scan across all configured source library directories to locate duplicates.
     /// </summary>
     [RelayCommand]
-    public async Task ScanDuplicatesAsync()
+    public Task ScanDuplicatesAsync() => ScanDuplicatesCoreAsync(useCatalogSnapshot: false);
+
+    /// <summary>
+    /// Loads duplicate groups, optionally reusing an already-loaded <see cref="ILibraryCatalogService"/> snapshot.
+    /// </summary>
+    public Task ScanDuplicatesAsync(bool useCatalogSnapshot) => ScanDuplicatesCoreAsync(useCatalogSnapshot);
+
+    private async Task ScanDuplicatesCoreAsync(bool useCatalogSnapshot)
     {
         if (IsScanning || IsDeleting)
         {
@@ -276,9 +291,35 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 _ = _dispatcherService.TryEnqueue(() => StatusMessage = msg);
             });
 
-            IReadOnlyList<DuplicateGroup> duplicateGroups = await _libraryScannerService
-                .GetDuplicateGroupsAsync(settings, progress, token)
-                .ConfigureAwait(false);
+            IReadOnlyList<DuplicateGroup> duplicateGroups;
+            IReadOnlyList<GameEntry>? coreSnapshot = useCatalogSnapshot ? _catalogService?.GetCachedCoreSnapshot() : null;
+            bool hasOsFolders = settings.OsImageSourceFolders is { Count: > 0 };
+
+            if (coreSnapshot is { Count: > 0 } && (!hasOsFolders || _gameScannerService is not null))
+            {
+                List<GameEntry> combined = [.. coreSnapshot];
+                if (hasOsFolders && _gameScannerService is not null)
+                {
+                    int? maxParallelism = settings.ScanParallelism > 0 ? settings.ScanParallelism : null;
+                    IReadOnlyList<GameEntry> osImages = await _gameScannerService
+                        .ScanLibraryAsync(
+                            settings.OsImageSourceFolders!,
+                            LibraryCategory.OsImage,
+                            progress,
+                            maxDegreeOfParallelism: maxParallelism,
+                            cancellationToken: token)
+                        .ConfigureAwait(false);
+                    combined.AddRange(osImages);
+                }
+
+                duplicateGroups = LibraryScannerService.GroupDuplicates(combined);
+            }
+            else
+            {
+                duplicateGroups = await _libraryScannerService
+                    .GetDuplicateGroupsAsync(settings, progress, token)
+                    .ConfigureAwait(false);
+            }
 
             IReadOnlyList<string> permanentPaths = _safeDeletionService.GetPathsWithoutRecycleBin(
                 duplicateGroups.SelectMany(g => g.Entries).Select(e => e.FolderPath)) ?? [];
@@ -687,8 +728,20 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
     /// <inheritdoc />
     public void Dispose()
     {
-        _scanCts?.Dispose();
-        _scanCts = null;
+        if (_scanCts is not null)
+        {
+            try
+            {
+                _scanCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed.
+            }
+
+            _scanCts.Dispose();
+            _scanCts = null;
+        }
     }
 }
 

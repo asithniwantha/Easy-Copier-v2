@@ -465,5 +465,51 @@ public sealed class ShellViewModelTests
         messenger.Send(new RequestAddSourceFolderMessage("OsImage"));
         windowMock.Verify(w => w.ShowWindow(AppWindowKind.Settings, SettingsOpenAction.AddOsImageFolder, null), Times.Once);
     }
+
+    [Fact]
+    public void NotificationHasActions_And_BatchCompletedTargetDriveAndDryRunHistoryFlags_AreAccurate()
+    {
+        (ShellViewModel sut, StrongReferenceMessenger messenger, _, _, TransferQueueViewModel queueVm) = CreateShellSut();
+        using ShellViewModel disposedShell = sut;
+
+        // SelectedDrive is F:, but completed message targets E: -> banner must carry E:.
+        queueVm.SelectedDrive = new RemovableDrive("F:", "OTHER", "NTFS", 64_000_000_000L, 32_000_000_000L, 50.0);
+
+        messenger.Send(new TransferBatchCompletedMessage(
+            Guid.NewGuid(),
+            "E:",
+            SuccessCount: 1,
+            FailureCount: 0,
+            TotalBytesTransferred: 1_000_000_000L,
+            Duration: TimeSpan.FromSeconds(2),
+            IsDryRun: true));
+
+        Assert.Equal("E:", sut.NotificationDriveLetter);
+        Assert.True(sut.NotificationCanOpenDrive);
+        Assert.False(sut.NotificationCanViewHistory);
+        Assert.False(sut.NotificationCanRetryFailed);
+        Assert.True(sut.NotificationHasActions);
+
+        // Even when NotificationCanOpenDrive is false, ViewHistory or RetryFailed keeps NotificationHasActions true.
+        sut.ShowGlobalNotification("Notice", "History available", isSuccess: true, driveLetter: null, canOpenDrive: false, canViewHistory: true, canRetryFailed: false);
+        Assert.False(sut.NotificationCanOpenDrive);
+        Assert.True(sut.NotificationCanViewHistory);
+        Assert.True(sut.NotificationHasActions);
+
+        sut.ShowGlobalNotification("Info", "Plain message", isSuccess: true);
+        Assert.False(sut.NotificationHasActions);
+    }
+
+    [Fact]
+    public void FlyoutService_HandleOpenFolderClick_AcceptsDirectGameEntry()
+    {
+        Mock<IProcessService> processMock = new();
+        FlyoutService flyoutService = new(processMock.Object, []);
+        GameEntry entry = new("Hades", @"C:\Games\Hades", 1024, null, DateTime.UtcNow, false);
+
+        flyoutService.HandleOpenFolderClick(entry);
+
+        processMock.Verify(p => p.OpenInExplorer(@"C:\Games\Hades"), Times.Once);
+    }
 }
 

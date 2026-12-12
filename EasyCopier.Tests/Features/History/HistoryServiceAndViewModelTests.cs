@@ -658,4 +658,58 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.Contains("4 transfer(s)", period.TooltipText, StringComparison.Ordinal);
         Assert.Contains("1 failed", period.AccessibleSummary, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ReportService_ExportHistoryToPdfAsync_RespectsCurrencySymbolAndEnablePricing()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"EasyCopierPdfTest_{Guid.NewGuid():N}");
+        _ = Directory.CreateDirectory(tempDir);
+        try
+        {
+            CopyHistoryRecord[] records =
+            [
+                new(1, DateTime.UtcNow, "Hades", "E:", "USB", 2_000_000_000L, true, 150, StatusText: "Completed")
+            ];
+
+            string customCurrencyPdf = Path.Combine(tempDir, "usd.pdf");
+            Mock<EasyCopier.Shared.Configuration.ISettingsService> usdSettings = new();
+            usdSettings.Setup(s => s.LoadSettingsSync()).Returns(new EasyCopier.Shared.Configuration.AppSettings
+            {
+                EnablePricing = true,
+                CurrencySymbol = "$"
+            });
+
+            ReportService usdReport = new(NullLogger<ReportService>.Instance, usdSettings.Object);
+            Assert.True(await usdReport.ExportHistoryToPdfAsync(customCurrencyPdf, records, "USD Report"));
+
+            string usdContent = System.Text.Encoding.Latin1.GetString(await File.ReadAllBytesAsync(customCurrencyPdf));
+            Assert.Contains("AMOUNT", usdContent, StringComparison.Ordinal);
+            Assert.Contains("$150", usdContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("Rs ", usdContent, StringComparison.Ordinal);
+
+            string noPricePdf = Path.Combine(tempDir, "noprice.pdf");
+            Mock<EasyCopier.Shared.Configuration.ISettingsService> noPriceSettings = new();
+            noPriceSettings.Setup(s => s.LoadSettingsSync()).Returns(new EasyCopier.Shared.Configuration.AppSettings
+            {
+                EnablePricing = false,
+                CurrencySymbol = "$"
+            });
+
+            ReportService noPriceReport = new(NullLogger<ReportService>.Instance, noPriceSettings.Object);
+            Assert.True(await noPriceReport.ExportHistoryToPdfAsync(noPricePdf, records, "No Price Report"));
+
+            string noPriceContent = System.Text.Encoding.Latin1.GetString(await File.ReadAllBytesAsync(noPricePdf));
+            Assert.DoesNotContain("AMOUNT", noPriceContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("Total:", noPriceContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("$150", noPriceContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("Rs ", noPriceContent, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

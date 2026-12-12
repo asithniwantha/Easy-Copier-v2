@@ -63,5 +63,10 @@ public interface ILibraryCatalogService : INotifyPropertyChanged, IDisposable
     /// Scans all configured game, app, and film/TV source directories and updates the catalog.
     /// </summary>
     Task ScanLibraryAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns a snapshot of the currently loaded core library entries (games, apps, films/TV), or empty when not yet loaded.
+    /// </summary>
+    IReadOnlyList<GameEntry> GetCachedCoreSnapshot() => [];
 }
 

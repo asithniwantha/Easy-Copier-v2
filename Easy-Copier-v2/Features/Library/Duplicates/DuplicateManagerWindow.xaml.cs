@@ -27,11 +27,15 @@ public sealed partial class DuplicateManagerWindow : Window
         InitializeComponent();
 
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 1020, 720);
-        Closed += (_, _) => DuplicateManagerClosed?.Invoke(this, EventArgs.Empty);
+        Closed += (_, _) =>
+        {
+            ViewModel.Dispose();
+            DuplicateManagerClosed?.Invoke(this, EventArgs.Empty);
+        };
 
         if (ViewModel.DuplicateGroups.Count == 0 && !ViewModel.IsScanning)
         {
-            _ = ViewModel.ScanDuplicatesAsync();
+            _ = ViewModel.ScanDuplicatesAsync(useCatalogSnapshot: true);
         }
     }
 

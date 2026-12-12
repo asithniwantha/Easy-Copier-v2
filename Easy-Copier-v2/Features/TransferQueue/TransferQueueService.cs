@@ -30,6 +30,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     private readonly IMessenger _messenger;
     private readonly ITransferQueuePersistenceService? _persistenceService;
     private readonly Channel<QueuedWorkItem> _channel = Channel.CreateUnbounded<QueuedWorkItem>();
+    private readonly Channel<Func<Task>> _persistenceChannel = Channel.CreateUnbounded<Func<Task>>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<string, Channel<QueuedWorkItem>> _driveChannels = new(StringComparer.OrdinalIgnoreCase);
 
     private AppSettings? _cachedSettings;
@@ -77,6 +78,10 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         _messenger.Register<TransferQueueService, SettingsChangedMessage>(this, static (recipient, _) => Volatile.Write(ref recipient._cachedSettings, null));
 
         _ = Task.Run(ProcessQueueAsync);
+        if (_persistenceService is not null)
+        {
+            _ = Task.Run(ProcessPersistenceQueueAsync);
+        }
     }
 
     private void OnDriveConnectionChanged(DriveConnectionChangedMessage message)
@@ -246,8 +251,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             _logger.LogWarning("Cannot retry item {Id}: destination drive {Root} is not accessible", item.Id, root);
             RunOnUiThread(() =>
             {
-                item.Status = TransferQueueItemStatus.Failed;
-                item.StatusMessage = $"Target drive {item.TargetDrive.DriveLetter} is not connected";
+                item.FinishRun(TransferQueueItemStatus.Failed, $"Target drive {item.TargetDrive.DriveLetter} is not connected");
             });
             return;
         }
@@ -387,9 +391,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             RemovePendingItemSafely(item.Id);
         }
 
-        PublishBatchCompleted(item, outcome, cancelled, failureMessage);
-
-        RunOnUiThread(() =>
+        await RunOnUiThreadAsync(() =>
         {
             if (succeeded)
             {
@@ -407,13 +409,16 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
                 item.FinishRun(TransferQueueItemStatus.Failed, abortReason ?? outcome?.Message ?? failureMessage ?? "Transfer failed unexpectedly");
             }
 
+            PublishBatchCompleted(item, outcome, cancelled, failureMessage);
             ItemCompleted?.Invoke(this, item);
 
             if (!item.IsDryRun)
             {
                 _batchNotificationService.EvaluateAndNotifyBatchCompletion(item.TargetDrive.DriveLetter, QueueItems);
             }
-        });
+
+            return true;
+        }).ConfigureAwait(false);
     }
 
     private void PublishBatchCompleted(TransferQueueItem item, TransferOutcome? outcome, bool cancelled, string? failureMessage = null)
@@ -508,6 +513,34 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         return tcs.Task;
     }
 
+    internal Task FlushPersistenceAsync()
+    {
+        if (_persistenceService is null || Volatile.Read(ref _isDisposed) != 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_persistenceChannel.Writer.TryWrite(() =>
+            {
+                _ = tcs.TrySetResult();
+                return Task.CompletedTask;
+            }))
+        {
+            _ = tcs.TrySetResult();
+        }
+
+        return tcs.Task;
+    }
+
+    private async Task ProcessPersistenceQueueAsync()
+    {
+        await foreach (Func<Task> work in _persistenceChannel.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            await work().ConfigureAwait(false);
+        }
+    }
+
     private void PersistPendingItemSafely(TransferQueueItem item)
     {
         if (_persistenceService is null)
@@ -515,7 +548,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             return;
         }
 
-        _ = Task.Run(async () =>
+        _ = _persistenceChannel.Writer.TryWrite(async () =>
         {
             try
             {
@@ -535,7 +568,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             return;
         }
 
-        _ = Task.Run(async () =>
+        _ = _persistenceChannel.Writer.TryWrite(async () =>
         {
             try
             {
@@ -559,6 +592,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         _batchNotificationService.BatchCompleted -= OnNotificationBatchCompleted;
         _messenger.UnregisterAll(this);
         _ = _channel.Writer.TryComplete();
+        _ = _persistenceChannel.Writer.TryComplete();
         foreach (Channel<QueuedWorkItem> driveChannel in _driveChannels.Values)
         {
             _ = driveChannel.Writer.TryComplete();

@@ -39,7 +39,6 @@ public sealed partial class ShellViewModel
 
     private CancellationTokenSource? _notificationCancellationTokenSource;
     private Timer? _updateCheckTimer;
-    private DateTimeOffset _lastBatchBannerTimestamp = DateTimeOffset.MinValue;
     private AppSettings? _cachedSettings;
     private int _isCheckingForUpdates;
     private int _isDisposed;
@@ -85,13 +84,19 @@ public sealed partial class ShellViewModel
     public partial string? NotificationDriveLetter { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NotificationHasActions))]
     public partial bool NotificationCanOpenDrive { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NotificationHasActions))]
     public partial bool NotificationCanViewHistory { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NotificationHasActions))]
     public partial bool NotificationCanRetryFailed { get; set; }
+
+    /// <summary>Gets a value indicating whether the active notification banner has at least one action button.</summary>
+    public bool NotificationHasActions => NotificationCanOpenDrive || NotificationCanViewHistory || NotificationCanRetryFailed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowUpdateAvailableNotification))]
@@ -289,7 +294,6 @@ public sealed partial class ShellViewModel
         SmartAdderViewModel = smartAdderViewModel;
 
         SelectionCoordinator.SelectionChanged += OnSelectionCoordinatorChanged;
-        TransferQueueViewModel.BatchCompleted += OnTransferBatchCompleted;
         TransferQueueViewModel.PropertyChanged += OnTransferQueueViewModelPropertyChanged;
         TransferQueueViewModel.TransferQueue.CollectionChanged += OnTransferQueueCollectionChanged;
         LibraryCatalog.PropertyChanged += OnLibraryCatalogPropertyChanged;
@@ -635,10 +639,7 @@ public sealed partial class ShellViewModel
         bool canViewHistory = !message.IsDryRun;
         bool canRetryFailed = message.FailureCount > 0;
 
-        if ((DateTimeOffset.UtcNow - _lastBatchBannerTimestamp) > TimeSpan.FromSeconds(2))
-        {
-            ShowGlobalNotification(title, summary, isSuccess, message.TargetDriveLetter, canOpenDrive, canViewHistory, canRetryFailed);
-        }
+        ShowGlobalNotification(title, summary, isSuccess, message.TargetDriveLetter, canOpenDrive, canViewHistory, canRetryFailed);
     }
 
     private static string BuildExtraCountsSuffix(int failureCount, int skippedCount)
@@ -777,26 +778,6 @@ public sealed partial class ShellViewModel
         BatchPreflight = TransferQueueViewModel.EvaluateBatchPreflight(SelectionCoordinator.SelectedEntries);
     }
 
-    private void OnTransferBatchCompleted(object? sender, (string Title, string Message, bool IsSuccess) args)
-    {
-        if (IsDisposed)
-        {
-            return;
-        }
-
-        _lastBatchBannerTimestamp = DateTimeOffset.UtcNow;
-        bool hasFailure = !args.IsSuccess;
-        string? activeDrive = TransferQueueViewModel.SelectedDrive?.DriveLetter;
-        ShowGlobalNotification(
-            args.Title,
-            args.Message,
-            args.IsSuccess,
-            driveLetter: activeDrive,
-            canOpenDrive: !string.IsNullOrWhiteSpace(activeDrive),
-            canViewHistory: true,
-            canRetryFailed: hasFailure);
-    }
-
     private void OnTransferQueueViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
@@ -919,7 +900,6 @@ public sealed partial class ShellViewModel
         IsActive = false;
 
         SelectionCoordinator.SelectionChanged -= OnSelectionCoordinatorChanged;
-        TransferQueueViewModel.BatchCompleted -= OnTransferBatchCompleted;
         TransferQueueViewModel.PropertyChanged -= OnTransferQueueViewModelPropertyChanged;
         TransferQueueViewModel.TransferQueue.CollectionChanged -= OnTransferQueueCollectionChanged;
         LibraryCatalog.PropertyChanged -= OnLibraryCatalogPropertyChanged;

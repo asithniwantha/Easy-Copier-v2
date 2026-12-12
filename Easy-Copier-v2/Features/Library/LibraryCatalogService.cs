@@ -83,8 +83,6 @@ public sealed partial class LibraryCatalogService
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyGamesMessage))]
-    [NotifyPropertyChangedFor(nameof(EmptyAppsMessage))]
-    [NotifyPropertyChangedFor(nameof(EmptyTvAndFilmsMessage))]
     public partial GameCategory SelectedCategory { get; set; } = GameCategory.All;
 
     [ObservableProperty]
@@ -128,7 +126,7 @@ public sealed partial class LibraryCatalogService
         "app",
         AppsSearchText,
         HasAppFoldersConfigured,
-        SelectedCategory != GameCategory.All);
+        hasCategoryFilter: false);
 
     /// <inheritdoc />
     public string EmptyTvAndFilmsMessage => FormattingHelpers.FormatEmptyLibraryMessage(
@@ -136,7 +134,7 @@ public sealed partial class LibraryCatalogService
         "film/TV",
         TvAndFilmsSearchText,
         HasTvAndFilmFoldersConfigured,
-        SelectedCategory != GameCategory.All);
+        hasCategoryFilter: false);
 
     /// <inheritdoc />
     public void ClearFiltersForCategory(LibraryCategory category)
@@ -149,11 +147,9 @@ public sealed partial class LibraryCatalogService
                 break;
             case LibraryCategory.App:
                 AppsSearchText = string.Empty;
-                SelectedCategory = GameCategory.All;
                 break;
             case LibraryCategory.TvAndFilm:
                 TvAndFilmsSearchText = string.Empty;
-                SelectedCategory = GameCategory.All;
                 break;
         }
     }
@@ -218,7 +214,6 @@ public sealed partial class LibraryCatalogService
     partial void OnSelectedCategoryChanged(GameCategory value)
     {
         ApplyGamesFilter();
-        ApplyAppsFilter();
     }
 
     partial void OnSelectedTvAndFilmsSortOptionChanged(TvAndFilmsSortOption value)
@@ -239,6 +234,12 @@ public sealed partial class LibraryCatalogService
     {
         IsTvAndFilmsSortAscending = !IsTvAndFilmsSortAscending;
     }
+
+    /// <inheritdoc />
+    public IReadOnlyList<GameEntry> GetCachedCoreSnapshot() =>
+        _allGames.Count + _allApps.Count + _allTvAndFilms.Count > 0
+            ? (GameEntry[])[.. _allGames, .. _allApps, .. _allTvAndFilms]
+            : Array.Empty<GameEntry>();
 
     /// <inheritdoc />
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -286,6 +287,8 @@ public sealed partial class LibraryCatalogService
     /// <inheritdoc />
     public async Task ScanLibraryAsync(CancellationToken cancellationToken = default)
     {
+        CancelAndReplaceTokenSource(ref _validationCancellationTokenSource, null);
+
         using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CancelAndReplaceTokenSource(ref _scanCancellationTokenSource, linkedCts);
 
@@ -324,6 +327,7 @@ public sealed partial class LibraryCatalogService
 
             ScanStream stream = new();
 
+            _libraryScannerService.InvalidateStatsCache(null);
             (IReadOnlyList<GameEntry> games, IReadOnlyList<GameEntry> apps, IReadOnlyList<GameEntry> tvAndFilms) =
                 await _libraryScannerService.ScanCoreLibrariesAsync(
                     settings,
@@ -354,11 +358,12 @@ public sealed partial class LibraryCatalogService
                     : $"Found {_allGames.Count} game(s), {_allApps.Count} app(s), {_allTvAndFilms.Count} film/TV(s)";
             });
 
-            settings.LastScanTime = DateTime.Now;
-            await _settingsService.SaveSettingsAsync(settings).ConfigureAwait(false);
+            AppSettings latestSettings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+            latestSettings.LastScanTime = DateTime.Now;
+            await _settingsService.SaveSettingsAsync(latestSettings).ConfigureAwait(false);
 
             List<GameEntry> allEntries = [.. games, .. apps, .. tvAndFilms];
-            string? snapshotWarning = await _libraryCacheService.CreateAndSaveSnapshotAsync(allEntries, settings).ConfigureAwait(false);
+            string? snapshotWarning = await _libraryCacheService.CreateAndSaveSnapshotAsync(allEntries, latestSettings).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(snapshotWarning))
             {
                 _ = _dispatcherService.TryEnqueue(() => StatusMessage = snapshotWarning);
@@ -544,6 +549,8 @@ public sealed partial class LibraryCatalogService
 
             Progress<string> progress = CreateThrottledProgress();
 
+            _libraryScannerService.InvalidateStatsCache(normalizedChanged);
+
             Task<IReadOnlyList<GameEntry>> gamesTask = gamePaths.Count > 0
                 ? _libraryScannerService.ScanItemsAsync(gamePaths, LibraryCategory.Game, settings, progress, cancellationToken)
                 : Task.FromResult<IReadOnlyList<GameEntry>>([]);
@@ -575,12 +582,13 @@ public sealed partial class LibraryCatalogService
                 StatusMessage = $"Updated {_allGames.Count} game(s), {_allApps.Count} app(s), {_allTvAndFilms.Count} film/TV(s)";
             });
 
-            settings.LastScanTime = DateTime.Now;
-            await _settingsService.SaveSettingsAsync(settings).ConfigureAwait(false);
+            AppSettings latestSettings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+            latestSettings.LastScanTime = DateTime.Now;
+            await _settingsService.SaveSettingsAsync(latestSettings).ConfigureAwait(false);
 
             List<GameEntry> allEntries = [.. updatedGames, .. updatedApps, .. updatedTv];
             string? snapshotWarning = await _libraryCacheService
-                .CreateAndSaveSnapshotAsync(allEntries, settings, cache.ItemFingerprints, changedItems)
+                .CreateAndSaveSnapshotAsync(allEntries, latestSettings, cache.ItemFingerprints, changedItems)
                 .ConfigureAwait(false);
             if (!string.IsNullOrEmpty(snapshotWarning))
             {
@@ -793,7 +801,7 @@ public sealed partial class LibraryCatalogService
 
     private void ApplyAppsFilter()
     {
-        Apps.UpdateFrom(_libraryFilterService.FilterEntries(_allApps, AppsSearchText, SelectedCategory));
+        Apps.UpdateFrom(_libraryFilterService.FilterEntries(_allApps, AppsSearchText, GameCategory.All));
         OnPropertyChanged(nameof(IsAppsEmpty));
         OnPropertyChanged(nameof(EmptyAppsMessage));
     }
@@ -801,7 +809,7 @@ public sealed partial class LibraryCatalogService
     private void ApplyTvAndFilmsFilter()
     {
         TvAndFilms.UpdateFrom(_libraryFilterService.SortTvAndFilms(
-            _libraryFilterService.FilterEntries(_allTvAndFilms, TvAndFilmsSearchText, SelectedCategory),
+            _libraryFilterService.FilterEntries(_allTvAndFilms, TvAndFilmsSearchText, GameCategory.All),
             SelectedTvAndFilmsSortOption,
             IsTvAndFilmsSortAscending));
         OnPropertyChanged(nameof(IsTvAndFilmsEmpty));

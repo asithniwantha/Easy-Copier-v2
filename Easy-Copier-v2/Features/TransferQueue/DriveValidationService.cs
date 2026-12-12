@@ -1,5 +1,6 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Globalization;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Security;
 using EasyCopier.Features.Shell.Contracts;
@@ -16,7 +17,7 @@ namespace EasyCopier.Features.TransferQueue;
 /// FAT32 4GB/path-length/file-count limits, invalid filename characters, source availability,
 /// and existing destination paths.
 /// </summary>
-public sealed class DriveValidationService : IDriveValidationService
+public sealed partial class DriveValidationService : IDriveValidationService
 {
     private const int DefaultNtfsClusterSize = 4096;
     private const int Fat32MaxPathLength = 260;
@@ -34,6 +35,8 @@ public sealed class DriveValidationService : IDriveValidationService
     private readonly ILogger<DriveValidationService> _logger;
     private readonly Func<RemovableDrive, int> _clusterSizeResolver;
     private readonly Func<string, IReadOnlyList<(string RelativePath, long Length)>>? _fileEnumerator;
+    private readonly Func<string, int?> _volumeClusterSizeProbe;
+    private readonly ConcurrentDictionary<string, int> _clusterSizeCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DriveValidationService"/> class.
@@ -43,6 +46,7 @@ public sealed class DriveValidationService : IDriveValidationService
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _volumeClusterSizeProbe = QueryNativeClusterSize;
         _clusterSizeResolver = ResolveClusterSize;
     }
 
@@ -52,10 +56,12 @@ public sealed class DriveValidationService : IDriveValidationService
     public DriveValidationService(
         ILogger<DriveValidationService> logger,
         Func<RemovableDrive, int>? clusterSizeResolver = null,
-        Func<string, IReadOnlyList<(string RelativePath, long Length)>>? fileEnumerator = null)
+        Func<string, IReadOnlyList<(string RelativePath, long Length)>>? fileEnumerator = null,
+        Func<string, int?>? volumeClusterSizeProbe = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _volumeClusterSizeProbe = volumeClusterSizeProbe ?? QueryNativeClusterSize;
         _clusterSizeResolver = clusterSizeResolver ?? ResolveClusterSize;
         _fileEnumerator = fileEnumerator;
     }
@@ -482,34 +488,62 @@ public sealed class DriveValidationService : IDriveValidationService
 
     private int ResolveClusterSize(RemovableDrive drive)
     {
-        if (OperatingSystem.IsWindows()
-            && !string.IsNullOrWhiteSpace(drive.DriveLetter)
-            && Directory.Exists($"{drive.DriveLetter}\\"))
+        string cacheKey = $"{drive.DriveLetter}|{drive.FileSystem}|{drive.TotalBytes}";
+        return _clusterSizeCache.GetOrAdd(cacheKey, _ =>
         {
-            try
+            if (!string.IsNullOrWhiteSpace(drive.DriveLetter))
             {
-                string escaped = drive.DriveLetter.Replace("'", "\\'", StringComparison.Ordinal);
-                using ManagementObjectSearcher searcher = new($"SELECT BlockSize FROM Win32_Volume WHERE DriveLetter = '{escaped}'");
-                foreach (ManagementObject volume in searcher.Get())
+                string rootPath = drive.DriveLetter.EndsWith('\\', StringComparison.Ordinal)
+                    ? drive.DriveLetter
+                    : $"{drive.DriveLetter}\\";
+
+                try
                 {
-                    if (volume["BlockSize"] is not null)
+                    if (_volumeClusterSizeProbe(rootPath) is int blockSize && blockSize >= 512)
                     {
-                        int blockSize = Convert.ToInt32(volume["BlockSize"], CultureInfo.InvariantCulture);
-                        if (blockSize >= 512)
-                        {
-                            return blockSize;
-                        }
+                        return blockSize;
                     }
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or OverflowException or Win32Exception)
+                {
+                    _logger.LogDebug(ex, "Could not query cluster size for {Drive}; using default cluster size.", drive.DriveLetter);
+                }
             }
-            catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException or FormatException or InvalidCastException or OverflowException)
+
+            return GetDefaultClusterSize(drive.FileSystem, drive.TotalBytes);
+        });
+    }
+
+    private static int? QueryNativeClusterSize(string rootPath)
+    {
+        if (!OperatingSystem.IsWindows() || !Directory.Exists(rootPath))
+        {
+            return null;
+        }
+
+        if (GetDiskFreeSpaceW(rootPath, out uint sectorsPerCluster, out uint bytesPerSector, out _, out _)
+            && sectorsPerCluster > 0
+            && bytesPerSector >= 512)
+        {
+            long clusterSize = (long)sectorsPerCluster * bytesPerSector;
+            if (clusterSize is >= 512 and <= int.MaxValue)
             {
-                _logger.LogDebug(ex, "Could not query Win32_Volume BlockSize for {Drive}; using default cluster size.", drive.DriveLetter);
+                return (int)clusterSize;
             }
         }
 
-        return GetDefaultClusterSize(drive.FileSystem, drive.TotalBytes);
+        return null;
     }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetDiskFreeSpaceW(
+        string lpRootPathName,
+        out uint lpSectorsPerCluster,
+        out uint lpBytesPerSector,
+        out uint lpNumberOfFreeClusters,
+        out uint lpTotalNumberOfClusters);
 
     private static int GetDefaultClusterSize(string fileSystem, long totalBytes)
     {

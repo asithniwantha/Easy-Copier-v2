@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security;
 using System.Text;
 using EasyCopier.Features.History.Models;
+using EasyCopier.Shared.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.History;
@@ -9,9 +10,10 @@ namespace EasyCopier.Features.History;
 /// <summary>
 /// Provides reporting and CSV export services for operation records.
 /// </summary>
-public class ReportService(ILogger<ReportService> logger) : IReportService
+public class ReportService(ILogger<ReportService> logger, ISettingsService? settingsService = null) : IReportService
 {
     private readonly ILogger<ReportService> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly ISettingsService? _settingsService = settingsService;
 
     /// <inheritdoc />
     public async Task<bool> ExportHistoryToCsvAsync(
@@ -92,7 +94,13 @@ public class ReportService(ILogger<ReportService> logger) : IReportService
         try
         {
             List<CopyHistoryRecord> snapshot = [.. records];
-            await Task.Run(() => PdfReportWriter.Write(filePath, snapshot, reportTitle)).ConfigureAwait(false);
+            AppSettings settings = _settingsService?.LoadSettingsSync() ?? new AppSettings();
+            await Task.Run(() => PdfReportWriter.Write(
+                filePath,
+                snapshot,
+                reportTitle,
+                settings.EnablePricing,
+                settings.CurrencySymbol)).ConfigureAwait(false);
             _logger.LogInformation("Successfully exported history to PDF at {FilePath}", filePath);
             return true;
         }

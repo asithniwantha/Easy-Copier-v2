@@ -178,7 +178,27 @@ public partial class VideoDetailsViewModel : ObservableObject
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(folderPath) || !_fileSystemService.DirectoryExists(folderPath))
+            if (string.IsNullOrWhiteSpace(folderPath))
+            {
+                return ([], 0, "Folder not found");
+            }
+
+            if (_fileSystemService.FileExists(folderPath))
+            {
+                long fileLength = _fileSystemService.GetFileLength(folderPath);
+                if (fileLength <= 0 && _entry is not null)
+                {
+                    fileLength = _entry.TotalBytes;
+                }
+
+                VideoFileInfo singleFile = new(
+                    Path.GetFileName(folderPath),
+                    FormattingHelpers.FormatBytes(fileLength),
+                    fileLength > Fat32MaxFileBytes);
+                return ([singleFile], fileLength, null);
+            }
+
+            if (!_fileSystemService.DirectoryExists(folderPath))
             {
                 return ([], 0, "Folder not found");
             }

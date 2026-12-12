@@ -105,7 +105,7 @@
                      CloseButtonClick="GlobalNotification_CloseButtonClick">
                 <InfoBar.Content>
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,8"
-                                Visibility="{x:Bind ViewModel.NotificationCanOpenDrive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                Visibility="{x:Bind ViewModel.NotificationHasActions, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                         <Button Content="Open drive"
                                 Command="{x:Bind ViewModel.OpenNotificationDriveCommand}"
                                 Visibility="{x:Bind ViewModel.NotificationCanOpenDrive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />

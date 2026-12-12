@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Security;
 using EasyCopier.Shared.Interop;
 using Microsoft.Extensions.Logging;
 using NReco.VideoConverter;
@@ -16,6 +18,7 @@ public class ThumbnailService : IThumbnailService, IDisposable
 {
     private readonly ILogger<ThumbnailService> _logger;
     private readonly SemaphoreSlim _extractionThrottle = new(4, 4);
+    private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _inFlightExtractions = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     /// <summary>
@@ -50,6 +53,32 @@ public class ThumbnailService : IThumbnailService, IDisposable
             return cacheFilePath;
         }
 
+        Lazy<Task<string?>> lazyTask = _inFlightExtractions.GetOrAdd(
+            cacheFilePath,
+            _ => new Lazy<Task<string?>>(
+                () => ExtractCoreAsync(sourceFilePath, cacheFilePath, cancellationToken),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        try
+        {
+            return await lazyTask.Value.ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = _inFlightExtractions.TryRemove(new KeyValuePair<string, Lazy<Task<string?>>>(cacheFilePath, lazyTask));
+        }
+    }
+
+    private async Task<string?> ExtractCoreAsync(
+        string sourceFilePath,
+        string cacheFilePath,
+        CancellationToken cancellationToken)
+    {
+        if (File.Exists(cacheFilePath))
+        {
+            return cacheFilePath;
+        }
+
         await _extractionThrottle.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -58,14 +87,15 @@ public class ThumbnailService : IThumbnailService, IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                IShellItem? shellItem = null;
                 try
                 {
                     Guid shellItemGuid = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
-                    FileOperationInterop.SHCreateItemFromParsingName(sourceFilePath, IntPtr.Zero, shellItemGuid, out IShellItem shellItem);
+                    FileOperationInterop.SHCreateItemFromParsingName(sourceFilePath, IntPtr.Zero, shellItemGuid, out shellItem);
 
                     IShellItemImageFactory imageFactory = (IShellItemImageFactory)shellItem;
                     SIZE size = new() { cx = 200, cy = 280 };
-                    SIIGBF flags = SIIGBF.SIIGBF_RESIZETOFIT;
+                    SIIGBF flags = SIIGBF.SIIGBF_RESIZETOFIT | SIIGBF.SIIGBF_THUMBNAILONLY;
 
                     int hr = imageFactory.GetImage(size, flags, out IntPtr hbitmap);
                     if (hr >= 0 && hbitmap != IntPtr.Zero)
@@ -73,7 +103,7 @@ public class ThumbnailService : IThumbnailService, IDisposable
                         try
                         {
                             using Image image = Image.FromHbitmap(hbitmap);
-                            image.Save(cacheFilePath, ImageFormat.Jpeg);
+                            SaveImageAtomically(image, cacheFilePath);
                             return cacheFilePath;
                         }
                         finally
@@ -90,6 +120,13 @@ public class ThumbnailService : IThumbnailService, IDisposable
                 {
                     _logger.LogWarning(ex, "Error during Shell extraction for {FilePath}. Falling back...", sourceFilePath);
                 }
+                finally
+                {
+                    if (shellItem is not null && Marshal.IsComObject(shellItem))
+                    {
+                        _ = Marshal.ReleaseComObject(shellItem);
+                    }
+                }
 
                 try
                 {
@@ -101,7 +138,7 @@ public class ThumbnailService : IThumbnailService, IDisposable
                     {
                         using Stream stream = thumbnail.AsStream();
                         using Image image = Image.FromStream(stream);
-                        image.Save(cacheFilePath, ImageFormat.Jpeg);
+                        SaveImageAtomically(image, cacheFilePath);
                         return cacheFilePath;
                     }
 
@@ -130,6 +167,39 @@ public class ThumbnailService : IThumbnailService, IDisposable
         }
     }
 
+    internal static void SaveImageAtomically(Image image, string cacheFilePath)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentException.ThrowIfNullOrWhiteSpace(cacheFilePath);
+
+        string? dir = Path.GetDirectoryName(cacheFilePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            _ = Directory.CreateDirectory(dir);
+        }
+
+        string tempPath = $"{cacheFilePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            image.Save(tempPath, ImageFormat.Jpeg);
+            File.Move(tempPath, cacheFilePath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try
+                {
+                    File.Delete(tempPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                    // Best-effort temp file cleanup.
+                }
+            }
+        }
+    }
+
     private string? ExtractWithFFMpeg(string sourceFilePath, string cacheFilePath, CancellationToken cancellationToken)
     {
         FFMpegConverter? ffMpeg = null;
@@ -138,9 +208,30 @@ public class ThumbnailService : IThumbnailService, IDisposable
             ffMpeg = new FFMpegConverter();
             using CancellationTokenRegistration cancellationRegistration = cancellationToken.Register(() => AbortConverterQuietly(ffMpeg));
             using MemoryStream memoryStream = new();
-            ffMpeg.GetVideoThumbnail(sourceFilePath, memoryStream, 5f);
+
+            try
+            {
+                ffMpeg.GetVideoThumbnail(sourceFilePath, memoryStream, 5f);
+            }
+            catch (FFMpegException) when (!cancellationToken.IsCancellationRequested)
+            {
+                memoryStream.SetLength(0);
+            }
+
+            if (memoryStream.Length == 0 && !cancellationToken.IsCancellationRequested)
+            {
+                memoryStream.Position = 0;
+                ffMpeg.GetVideoThumbnail(sourceFilePath, memoryStream, 0f);
+            }
+
+            if (memoryStream.Length == 0)
+            {
+                return null;
+            }
+
+            memoryStream.Position = 0;
             using Image image = Image.FromStream(memoryStream);
-            image.Save(cacheFilePath, ImageFormat.Jpeg);
+            SaveImageAtomically(image, cacheFilePath);
             return cacheFilePath;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
