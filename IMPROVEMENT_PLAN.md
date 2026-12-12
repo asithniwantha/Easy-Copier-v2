@@ -44,28 +44,28 @@ All 7 phases (52 steps) of Cycle 1 were completed and merged in PR #12 (`54063e6
 
 Branch: `fix/cycle2-p0-safety`
 
-- [ ] **1.1 Two-phase atomic Replace swap + `.ec-tmp`/`.ec-old` recovery**
+- [x] **1.1 Two-phase atomic Replace swap + `.ec-tmp`/`.ec-old` recovery**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/TransferBatchProcessor.cs` (`ReplaceExisting`, L516–570)
   - **Problem / Evidence:** After copying to `<name>.ec-tmp` and verifying, `ReplaceExisting` deletes `destPath` *before* moving `<name>.ec-tmp` to `destPath`. A crash, power loss, drive yank, or AV lock between delete and rename permanently loses the original with no automatic recovery or orphan cleanup.
   - **Change:** Implement a two-phase swap: rename `destPath` → `<name>.ec-old`, rename `<name>.ec-tmp` → `destPath`, then delete `<name>.ec-old` (rolling back `<name>.ec-old` → `destPath` if the second rename fails). Add startup/drive-connect detection or cleanup for leftover `.ec-tmp`/`.ec-old` markers.
   - **Tests:** Extend `TransferBatchProcessorTests` with a fault-injecting rename/delete seam verifying rollback preserves `destPath` when the swap fails at any step.
   - **Done when:** A simulated failure at every swap step leaves either the intact original or the verified replacement at `destPath` with zero silent data loss.
 
-- [ ] **1.2 Queue `RunGeneration` token for Cancel→Retry stale-dequeue guard**
+- [x] **1.2 Queue `RunGeneration` token for Cancel→Retry stale-dequeue guard**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/TransferQueueService.cs` (L149, L248–259, L309–328), `Easy-Copier-v2/Features/TransferQueue/Models/TransferQueueItem.cs` (L341–354, L431–470)
   - **Problem / Evidence:** Cancelling a `Queued` item leaves its entry in `_channel`/`_driveChannels`; clicking Retry resets `Status = Queued` with a fresh CTS and enqueues it a second time. When the stale first entry is dequeued, `TryBeginRun()` succeeds and executes the item twice.
   - **Change:** Add a monotonic `long RunGeneration` to `TransferQueueItem` (incremented in `TryResetForRetry`), enqueue `(TransferQueueItem Item, long Generation)` in `_channel`/`_driveChannels`, and require `TryBeginRun(long expectedGeneration)` to reject stale dequeues.
   - **Tests:** Add a test in `TransferQueueStateTests` that enqueues an item behind a blocker, cancels it, retries it, and asserts `IFileTransferService` is invoked exactly once.
   - **Done when:** Stale channel entries from Cancel→Retry cycles are skipped deterministically with zero duplicate executions.
 
-- [ ] **1.3 `DuplicateManagerViewModel` UI-thread marshalling & partial-failure handling**
+- [x] **1.3 `DuplicateManagerViewModel` UI-thread marshalling & partial-failure handling**
   - **Files:** `Easy-Copier-v2/Features/Library/Duplicates/DuplicateManagerViewModel.cs` (L303–311, L393–460), `Easy-Copier-v2/Features/Library/Duplicates/SafeDeletionService.cs` (L69–141), `Easy-Copier-v2/Features/Library/Models/LibraryModels.cs` (L100–104)
   - **Problem / Evidence:** `DeleteSelectedAsync` and `ScanDuplicatesAsync` use `.ConfigureAwait(false)` and then mutate `[ObservableProperty]` fields off the UI thread (risking `RPC_E_WRONG_THREAD` `COMException`). Additionally, `DeleteSelectedAsync` removes all targeted entries from `DuplicateGroups` even when `result.FailedCount > 0`, hiding locked/failed items and never surfacing `result.Errors`.
   - **Change:** Marshal all `DuplicateManagerViewModel` property writes via `_dispatcherService.TryEnqueue(...)` (or remove `ConfigureAwait(false)` on UI-thread commands); add `IReadOnlyList<string> SucceededPaths` to `SafeDeletionResult`, remove only succeeded paths from `DuplicateGroups`, and surface partial-failure errors in an `InfoBar`.
   - **Tests:** Unit test `DuplicateManagerViewModel.DeleteSelectedAsync` with a fake `ISafeDeletionService` returning 1 succeeded + 1 failed path, verifying the failed entry remains in `DuplicateGroups`, errors are exposed, and `IDispatcherService` is used on error/cancel paths.
   - **Done when:** Partial failures leave failed items visible with error details, and zero `PropertyChanged` calls occur off the dispatcher thread.
 
-- [ ] **1.4 Fix blank cover images on startup in `LibraryCardControl`**
+- [x] **1.4 Fix blank cover images on startup in `LibraryCardControl`**
   - **Files:** `Easy-Copier-v2/Features/Shell/Contracts/LibraryCardControl.xaml` (L76–96), `Easy-Copier-v2/Features/Shell/Contracts/LibraryCardControl.xaml.cs` (L80–101, L142–150)
   - **Problem / Evidence:** On app launch from `library_cache.json`, most/all cards render blank gray `CoverSkeleton` rectangles until the user presses **Scan Library**. `DataContextChanged` assigns `Entry = entry;` *before* unconditionally setting `CoverImage.Opacity = 0.0; CoverSkeleton.Opacity = 1.0;`. When WinUI 3 re-fires `DataContextChanged` during `GridView` container realization/layout with the same `GameEntry` or `CoverImagePath`, `Entry = entry` is a no-op so `{x:Bind}` never reloads `CoverImage.Source` and `CoverImage_ImageOpened` never fires again—leaving `CoverImage` stuck at `Opacity="0"` behind `CoverSkeleton`. Resetting opacity after setting `Entry` also races with synchronous cached image opens, and missing `ImageFailed` / null-`Source` handling leaves `CoverSkeleton` stuck on broken or stale cached paths.
   - **Change:** Guard `DataContextChanged` against redundant fires for the same `Entry`/`CoverImagePath`; reset `CoverImage.Opacity = 0.0` and `CoverSkeleton.Opacity = 1.0` *only before* `Entry` changes to a different `CoverImagePath`; reveal `CoverImage` immediately if `CoverImage.Source` is an already-decoded `BitmapImage` (`PixelWidth > 0`); handle `ImageFailed` and `CoverImage.Source is null` by hiding `CoverSkeleton` and showing the fallback `FontIcon`.
@@ -262,7 +262,7 @@ Branch: `chore/cycle2-p4-hygiene`
 
 | Phase | Theme | Status |
 | :-- | :-- | :-- |
-| 1 | P0 Data Safety, Queue Correctness & Crash Fixes | ☐ |
+| 1 | P0 Data Safety, Queue Correctness & Crash Fixes | ☑ |
 | 2 | P1 Reliability, Interop, Library & UI Bug Fixes | ☐ |
 | 3 | P2 Performance, Scalability & Bundle Slimdown | ☐ |
 | 4 | P3 High-Value Copy-Shop Product Features & Localization | ☐ |

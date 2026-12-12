@@ -208,9 +208,14 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
     [ObservableProperty]
     public partial string PrimaryDeleteButtonText { get; set; } = "Recycle Selected";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDeletionErrors))]
+    public partial string DeletionErrorMessage { get; set; } = string.Empty;
+
     public string FormattedRecoverableBytes => FormattingHelpers.FormatBytes(TotalRecoverableBytes);
     public bool HasSelection => MarkedForDeletionCount > 0;
     public bool HasPermanentDeletions => PermanentDeletionCount > 0;
+    public bool HasDeletionErrors => !string.IsNullOrWhiteSpace(DeletionErrorMessage);
     public bool CanDelete => !IsDeleting && !IsScanning && HasSelection;
     public bool HasDuplicates => DuplicateGroups.Count > 0;
     public bool HasNoDuplicates => !IsScanning && DuplicateGroups.Count == 0;
@@ -254,10 +259,13 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
         _scanCts = new CancellationTokenSource();
         CancellationToken token = _scanCts.Token;
 
-        IsScanning = true;
-        StatusMessage = "Scanning library folders for duplicate entries...";
-        DuplicateGroups.Clear();
-        RecalculateSelectionMetrics();
+        RunOnUiThread(() =>
+        {
+            IsScanning = true;
+            StatusMessage = "Scanning library folders for duplicate entries...";
+            DuplicateGroups.Clear();
+            RecalculateSelectionMetrics();
+        });
 
         try
         {
@@ -276,7 +284,7 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 duplicateGroups.SelectMany(g => g.Entries).Select(e => e.FolderPath)) ?? [];
             HashSet<string> permanentPathSet = new(permanentPaths, StringComparer.OrdinalIgnoreCase);
 
-            _ = _dispatcherService.TryEnqueue(() =>
+            RunOnUiThread(() =>
             {
                 foreach (DuplicateGroup group in duplicateGroups)
                 {
@@ -302,16 +310,16 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "Duplicate scan canceled.";
+            RunOnUiThread(() => StatusMessage = "Duplicate scan canceled.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or SecurityException)
         {
             _logger.LogError(ex, "Failed to scan for duplicate library entries.");
-            StatusMessage = "An error occurred during duplicate scanning.";
+            RunOnUiThread(() => StatusMessage = "An error occurred during duplicate scanning.");
         }
         finally
         {
-            _ = _dispatcherService.TryEnqueue(() =>
+            RunOnUiThread(() =>
             {
                 IsScanning = false;
                 OnPropertyChanged(nameof(HasNoDuplicates));
@@ -386,6 +394,8 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 keptCopiesCount,
                 allDeletedGroupsCount);
 
+        RunOnUiThread(() => DeletionErrorMessage = string.Empty);
+
         bool confirmed = await _dialogService.ShowConfirmationDialogAsync(
             dialogTitle,
             message,
@@ -397,9 +407,12 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
             return;
         }
 
-        IsDeleting = true;
-        DeletionProgress = 0;
-        StatusMessage = deletingStatus;
+        RunOnUiThread(() =>
+        {
+            IsDeleting = true;
+            DeletionProgress = 0;
+            StatusMessage = deletingStatus;
+        });
 
         try
         {
@@ -416,22 +429,36 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 .BatchDeleteToRecycleBinAsync(targets, progress)
                 .ConfigureAwait(false);
 
-            _ = _dispatcherService.TryEnqueue(() =>
+            RunOnUiThread(() =>
             {
+                HashSet<string>? succeededPaths = result.SucceededPaths is not null
+                    ? new HashSet<string>(result.SucceededPaths, StringComparer.OrdinalIgnoreCase)
+                    : result.FailedCount == 0
+                        ? new HashSet<string>(targets.Select(t => t.Path), StringComparer.OrdinalIgnoreCase)
+                        : null;
+
+                HashSet<string> failedTargetPaths = succeededPaths is null
+                    ? new HashSet<string>(targets.Select(t => t.Path), StringComparer.OrdinalIgnoreCase)
+                    : new HashSet<string>(targets.Select(t => t.Path).Where(p => !succeededPaths.Contains(p)), StringComparer.OrdinalIgnoreCase);
+
                 List<DuplicateGroupViewModel> groupsToRemove = [];
 
                 foreach (DuplicateGroupViewModel group in DuplicateGroups)
                 {
-                    List<DuplicateItemEntryViewModel> entriesToRemove = group.Entries
-                        .Where(e => e.IsMarkedForDeletion && targets.Any(t => string.Equals(t.Path, e.FolderPath, StringComparison.OrdinalIgnoreCase)))
-                        .ToList();
-
-                    foreach (DuplicateItemEntryViewModel entry in entriesToRemove)
+                    if (succeededPaths is not null)
                     {
-                        _ = group.Entries.Remove(entry);
+                        List<DuplicateItemEntryViewModel> entriesToRemove = group.Entries
+                            .Where(e => succeededPaths.Contains(e.FolderPath))
+                            .ToList();
+
+                        foreach (DuplicateItemEntryViewModel entry in entriesToRemove)
+                        {
+                            _ = group.Entries.Remove(entry);
+                        }
                     }
 
-                    if (group.Entries.Count <= 1)
+                    bool hasFailedEntry = group.Entries.Any(e => failedTargetPaths.Contains(e.FolderPath));
+                    if (group.Entries.Count == 0 || (group.Entries.Count <= 1 && !hasFailedEntry))
                     {
                         groupsToRemove.Add(group);
                     }
@@ -446,25 +473,77 @@ public sealed partial class DuplicateManagerViewModel : CloseableViewModelBase, 
                 OnPropertyChanged(nameof(HasNoDuplicates));
                 RecalculateSelectionMetrics();
 
-                StatusMessage = string.Format(
-                    CultureInfo.InvariantCulture,
-                    completedFormat,
-                    result.SucceededCount,
-                    FormattingHelpers.FormatBytes(result.RecoveredBytes));
+                if (result.FailedCount > 0)
+                {
+                    DeletionErrorMessage = FormatDeletionErrors(result);
+                    StatusMessage = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0} {1} item(s) could not be deleted.",
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            completedFormat,
+                            result.SucceededCount,
+                            FormattingHelpers.FormatBytes(result.RecoveredBytes)),
+                        result.FailedCount);
+                }
+                else
+                {
+                    RunOnUiThread(() => DeletionErrorMessage = string.Empty);
+                    StatusMessage = string.Format(
+                        CultureInfo.InvariantCulture,
+                        completedFormat,
+                        result.SucceededCount,
+                        FormattingHelpers.FormatBytes(result.RecoveredBytes));
+                }
             });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidOperationException or OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to complete batch Recycle Bin deletion.");
-            StatusMessage = "An error occurred during cleanup.";
+            RunOnUiThread(() =>
+            {
+                StatusMessage = "An error occurred during cleanup.";
+                DeletionErrorMessage = ex.Message;
+            });
         }
         finally
         {
-            _ = _dispatcherService.TryEnqueue(() =>
+            RunOnUiThread(() =>
             {
                 IsDeleting = false;
                 DeletionProgress = 0;
             });
+        }
+    }
+
+    /// <summary>Dismisses the deletion failure banner.</summary>
+    [RelayCommand]
+    public void DismissDeletionErrors() => DeletionErrorMessage = string.Empty;
+
+    private static string FormatDeletionErrors(SafeDeletionResult result)
+    {
+        if (result.Errors is not { Count: > 0 })
+        {
+            return string.Format(CultureInfo.InvariantCulture, "{0} item(s) could not be deleted.", result.FailedCount);
+        }
+
+        const int maxLines = 5;
+        IEnumerable<string> preview = result.Errors.Take(maxLines);
+        int extra = result.Errors.Count - maxLines;
+        return extra > 0
+            ? string.Join(Environment.NewLine, preview) + string.Format(CultureInfo.InvariantCulture, "{0}(+{1} more)", Environment.NewLine, extra)
+            : string.Join(Environment.NewLine, preview);
+    }
+
+    private void RunOnUiThread(Action action)
+    {
+        if (_dispatcherService.HasThreadAccess)
+        {
+            action();
+        }
+        else
+        {
+            _ = _dispatcherService.TryEnqueue(action);
         }
     }
 

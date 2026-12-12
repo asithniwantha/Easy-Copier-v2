@@ -98,7 +98,9 @@ public sealed class TransferBatchProcessorTests : IDisposable
         }
     }
 
-    private TransferBatchProcessor CreateProcessor(CopyVerificationMode mode = CopyVerificationMode.QuickSizeAndCount)
+    private TransferBatchProcessor CreateProcessor(
+        CopyVerificationMode mode = CopyVerificationMode.QuickSizeAndCount,
+        Action<string, string>? pathMover = null)
     {
         Mock<ISettingsService> settings = new();
         settings.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings { VerificationMode = mode });
@@ -106,7 +108,9 @@ public sealed class TransferBatchProcessorTests : IDisposable
             NullLogger<TransferBatchProcessor>.Instance,
             settings.Object,
             new VerificationService(NullLogger<VerificationService>.Instance),
-            _engine);
+            _engine,
+            TransferBatchProcessor.EnumerateSourceTree,
+            pathMover);
     }
 
     private string CreateSource(string name, params (string Relative, string Content)[] files)
@@ -192,7 +196,63 @@ public sealed class TransferBatchProcessorTests : IDisposable
     }
 
     [Fact]
-    public void Replace_WhenTheOldDestinationCannotBeDeleted_AbortsAndKeepsIt()
+    public void Replace_WhenMovingOriginalAsideFails_AbortsDeletesTempAndKeepsOriginal()
+    {
+        string source = CreateSource("Game", ("new.txt", "new"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "old.txt"), "old");
+
+        TransferBatchProcessor processor = CreateProcessor(pathMover: (src, dst) =>
+        {
+            if (dst.EndsWith(TransferBatchProcessor.OldBackupSuffix, StringComparison.Ordinal))
+            {
+                throw new IOException("original locked");
+            }
+
+            Directory.Move(src, dst);
+        });
+
+        TransferOutcome outcome = processor.Process(Request(Item("Game", source, CopyAction.Replace)), null, CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Equal("Failed", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.False(File.Exists(Path.Combine(dest, "new.txt")));
+        Assert.False(Directory.Exists(dest + TransferBatchProcessor.TempSuffix));
+        Assert.False(Directory.Exists(dest + TransferBatchProcessor.OldBackupSuffix));
+    }
+
+    [Fact]
+    public void Replace_WhenPromotingTempFails_RollsBackOriginalAndDeletesTemp()
+    {
+        string source = CreateSource("Game", ("new.txt", "new"));
+        string dest = Path.Combine(DestRoot, "Game");
+        _ = Directory.CreateDirectory(dest);
+        File.WriteAllText(Path.Combine(dest, "old.txt"), "old");
+
+        TransferBatchProcessor processor = CreateProcessor(pathMover: (src, dst) =>
+        {
+            if (src.EndsWith(TransferBatchProcessor.TempSuffix, StringComparison.Ordinal))
+            {
+                throw new IOException("promotion failed");
+            }
+
+            Directory.Move(src, dst);
+        });
+
+        TransferOutcome outcome = processor.Process(Request(Item("Game", source, CopyAction.Replace)), null, CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Equal("Failed", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.False(File.Exists(Path.Combine(dest, "new.txt")));
+        Assert.False(Directory.Exists(dest + TransferBatchProcessor.TempSuffix));
+        Assert.False(Directory.Exists(dest + TransferBatchProcessor.OldBackupSuffix));
+    }
+
+    [Fact]
+    public void Replace_WhenDeletingOldBackupFails_KeepsVerifiedNewCopyAndLeavesBackupForRecovery()
     {
         string source = CreateSource("Game", ("new.txt", "new"));
         string dest = Path.Combine(DestRoot, "Game");
@@ -202,11 +262,95 @@ public sealed class TransferBatchProcessorTests : IDisposable
 
         TransferOutcome outcome = CreateProcessor().Process(Request(Item("Game", source, CopyAction.Replace)), null, CancellationToken.None);
 
-        Assert.False(outcome.Success);
-        Assert.Equal("Failed", Assert.Single(outcome.ItemResults!).StatusText);
-        Assert.True(File.Exists(Path.Combine(dest, "old.txt")));
-        Assert.False(File.Exists(Path.Combine(dest, "new.txt")));
-        Assert.False(Directory.Exists(dest + ".ec-tmp"));
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Equal("Completed", Assert.Single(outcome.ItemResults!).StatusText);
+        Assert.True(File.Exists(Path.Combine(dest, "new.txt")));
+        Assert.False(File.Exists(Path.Combine(dest, "old.txt")));
+        Assert.True(Directory.Exists(dest + TransferBatchProcessor.OldBackupSuffix));
+
+        SwapRecoveryReport recovery = TransferBatchProcessor.RecoverOrphanedSwapArtifacts(DestRoot);
+        Assert.Equal(0, recovery.RestoredBackups);
+        Assert.Equal(1, recovery.DeletedOldBackups);
+        Assert.False(Directory.Exists(dest + TransferBatchProcessor.OldBackupSuffix));
+    }
+
+    [Fact]
+    public void Replace_SingleFile_SwapsAtomicallyAndRollsBackOnFailure()
+    {
+        string srcDir = Path.Combine(_root, "src-files");
+        _ = Directory.CreateDirectory(srcDir);
+        string sourceFile = Path.Combine(srcDir, "disc.iso");
+        File.WriteAllText(sourceFile, "new-iso-content");
+
+        string destFile = Path.Combine(DestRoot, "disc.iso");
+        File.WriteAllText(destFile, "old-iso-content");
+
+        TransferBatchProcessor failingProcessor = CreateProcessor(pathMover: (src, dst) =>
+        {
+            if (src.EndsWith(TransferBatchProcessor.TempSuffix, StringComparison.Ordinal))
+            {
+                throw new IOException("file promotion failed");
+            }
+
+            File.Move(src, dst);
+        });
+
+        TransferOutcome failedOutcome = failingProcessor.Process(
+            Request(new TransferItem(new GameEntry("disc", sourceFile, 15, null, DateTime.UtcNow, false), CopyAction.Replace)),
+            null,
+            CancellationToken.None);
+
+        Assert.False(failedOutcome.Success);
+        Assert.Equal("old-iso-content", File.ReadAllText(destFile));
+        Assert.False(File.Exists(destFile + TransferBatchProcessor.TempSuffix));
+        Assert.False(File.Exists(destFile + TransferBatchProcessor.OldBackupSuffix));
+
+        TransferOutcome okOutcome = CreateProcessor().Process(
+            Request(new TransferItem(new GameEntry("disc", sourceFile, 15, null, DateTime.UtcNow, false), CopyAction.Replace)),
+            null,
+            CancellationToken.None);
+
+        Assert.True(okOutcome.Success, okOutcome.Message);
+        Assert.Equal("new-iso-content", File.ReadAllText(destFile));
+        Assert.False(File.Exists(destFile + TransferBatchProcessor.TempSuffix));
+        Assert.False(File.Exists(destFile + TransferBatchProcessor.OldBackupSuffix));
+    }
+
+    [Fact]
+    public void RecoverOrphanedSwapArtifacts_RestoresBackupWhenOriginalMissingAndDeletesOrphanTempAndOld()
+    {
+        // Crash after Phase A: original missing, .ec-old and .ec-tmp exist -> restore .ec-old, delete .ec-tmp.
+        string restoredTarget = Path.Combine(DestRoot, "CrashAfterPhaseA");
+        string restoredBackup = restoredTarget + TransferBatchProcessor.OldBackupSuffix;
+        string restoredTemp = restoredTarget + TransferBatchProcessor.TempSuffix;
+        _ = Directory.CreateDirectory(restoredBackup);
+        File.WriteAllText(Path.Combine(restoredBackup, "original.txt"), "keep-me");
+        _ = Directory.CreateDirectory(restoredTemp);
+        File.WriteAllText(Path.Combine(restoredTemp, "temp.txt"), "discard");
+
+        // Crash after Phase B: both original and .ec-old exist -> keep original, delete .ec-old.
+        string committedTarget = Path.Combine(DestRoot, "CrashAfterPhaseB");
+        string committedBackup = committedTarget + TransferBatchProcessor.OldBackupSuffix;
+        _ = Directory.CreateDirectory(committedTarget);
+        File.WriteAllText(Path.Combine(committedTarget, "new.txt"), "committed");
+        _ = Directory.CreateDirectory(committedBackup);
+        File.WriteAllText(Path.Combine(committedBackup, "old.txt"), "stale");
+
+        // Crash during initial copy: only .ec-tmp file exists -> delete .ec-tmp.
+        string orphanTempFile = Path.Combine(DestRoot, "partial.iso" + TransferBatchProcessor.TempSuffix);
+        File.WriteAllText(orphanTempFile, "partial");
+
+        SwapRecoveryReport report = TransferBatchProcessor.RecoverOrphanedSwapArtifacts(DestRoot);
+
+        Assert.Equal(1, report.RestoredBackups);
+        Assert.Equal(1, report.DeletedOldBackups);
+        Assert.Equal(2, report.DeletedTempCopies);
+        Assert.Equal("keep-me", File.ReadAllText(Path.Combine(restoredTarget, "original.txt")));
+        Assert.False(Directory.Exists(restoredBackup));
+        Assert.False(Directory.Exists(restoredTemp));
+        Assert.Equal("committed", File.ReadAllText(Path.Combine(committedTarget, "new.txt")));
+        Assert.False(Directory.Exists(committedBackup));
+        Assert.False(File.Exists(orphanTempFile));
     }
 
     [Fact]

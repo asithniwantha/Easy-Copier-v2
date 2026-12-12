@@ -38,7 +38,20 @@ public sealed partial class TransferQueueItem(
     private CancellationTokenSource _cancellationTokenSource = new();
     private IReadOnlyList<TransferItem>? _retryItemsOverride;
     private IReadOnlyList<TransferItem>? _failedItemsForRetry;
+    private long _runGeneration = 1;
     private bool _disposed;
+
+    /// <summary>Gets the monotonic run generation incremented on every retry reset to reject stale dequeues.</summary>
+    public long RunGeneration
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _runGeneration;
+            }
+        }
+    }
 
     /// <summary>Gets the unique identifier for this queue item job.</summary>
     public string Id { get; } = Guid.NewGuid().ToString();
@@ -343,14 +356,34 @@ public sealed partial class TransferQueueItem(
     {
         lock (_stateLock)
         {
-            if (_disposed || Status != TransferQueueItemStatus.Queued || _cancellationTokenSource.IsCancellationRequested)
-            {
-                return false;
-            }
-
-            Status = TransferQueueItemStatus.InProgress;
-            return true;
+            return TryBeginRunLocked(_runGeneration);
         }
+    }
+
+    /// <summary>
+    /// Atomically moves a queued item to in-progress only when its current <see cref="RunGeneration"/> matches
+    /// <paramref name="expectedGeneration"/>, rejecting stale entries left in a channel after Cancel→Retry.
+    /// </summary>
+    public bool TryBeginRun(long expectedGeneration)
+    {
+        lock (_stateLock)
+        {
+            return TryBeginRunLocked(expectedGeneration);
+        }
+    }
+
+    private bool TryBeginRunLocked(long expectedGeneration)
+    {
+        if (_disposed
+            || expectedGeneration != _runGeneration
+            || Status != TransferQueueItemStatus.Queued
+            || _cancellationTokenSource.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        Status = TransferQueueItemStatus.InProgress;
+        return true;
     }
 
     /// <summary>Applies an active batch progress update while this item is running, keeping progress monotonic.</summary>
@@ -428,7 +461,14 @@ public sealed partial class TransferQueueItem(
     /// Resets a failed or cancelled queue item to a fresh queued state with a renewed cancellation token.
     /// </summary>
     /// <returns><see langword="false"/> when the item is not in a retryable state (for example it is still running).</returns>
-    public bool TryResetForRetry(bool failedFilesOnly = false)
+    public bool TryResetForRetry(bool failedFilesOnly = false) => TryResetForRetry(failedFilesOnly, out _);
+
+    /// <summary>
+    /// Resets a failed or cancelled queue item to a fresh queued state with a renewed cancellation token
+    /// and outputs the incremented <see cref="RunGeneration"/>.
+    /// </summary>
+    /// <returns><see langword="false"/> when the item is not in a retryable state (for example it is still running).</returns>
+    public bool TryResetForRetry(bool failedFilesOnly, out long newGeneration)
     {
         CancellationTokenSource previous;
 
@@ -436,6 +476,7 @@ public sealed partial class TransferQueueItem(
         {
             if (_disposed || !CanRetry)
             {
+                newGeneration = 0;
                 return false;
             }
 
@@ -443,6 +484,7 @@ public sealed partial class TransferQueueItem(
             {
                 if (_failedItemsForRetry is not { Count: > 0 })
                 {
+                    newGeneration = 0;
                     return false;
                 }
 
@@ -455,6 +497,8 @@ public sealed partial class TransferQueueItem(
 
             previous = _cancellationTokenSource;
             _cancellationTokenSource = new CancellationTokenSource();
+            _runGeneration++;
+            newGeneration = _runGeneration;
             Status = TransferQueueItemStatus.Queued;
             AbortReason = null;
             StatusMessage = failedFilesOnly ? "Retrying failed files..." : "Waiting in queue...";

@@ -229,5 +229,153 @@ public sealed class SafeDeletionTests
         Assert.Contains("Will remove 1 item(s) across 1 group(s), keep 1 copy/copies, and recover 2 KB.", vm.DeletionPreviewSummary, StringComparison.Ordinal);
         Assert.Contains("without a Windows Recycle Bin", vm.PermanentDeletionWarningText, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task DeleteSelected_PartialFailure_RemovesOnlySucceededPathsAndExposesErrors()
+    {
+        DuplicateGroup group = new("PartialGame",
+        [
+            new DuplicateItemEntry("PartialGame", @"C:\Games\PartialGame_Old1", LibraryCategory.Game, 1024, new DateTime(2023, 1, 1)),
+            new DuplicateItemEntry("PartialGame", @"C:\Games\PartialGame_Old2", LibraryCategory.Game, 2048, new DateTime(2024, 1, 1)),
+            new DuplicateItemEntry("PartialGame", @"C:\Games\PartialGame_New", LibraryCategory.Game, 2048, new DateTime(2025, 1, 1))
+        ]);
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.Setup(s => s.GetDuplicateGroupsAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([group]);
+
+        Mock<ISafeDeletionService> deletionMock = new();
+        deletionMock.Setup(d => d.GetPathsWithoutRecycleBin(It.IsAny<IEnumerable<string>>()))
+            .Returns([]);
+        deletionMock.Setup(d => d.BatchDeleteToRecycleBinAsync(
+                It.IsAny<IReadOnlyList<(string Path, long Bytes)>>(),
+                It.IsAny<IProgress<double>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SafeDeletionResult(
+                SucceededCount: 1,
+                FailedCount: 1,
+                RecoveredBytes: 1024,
+                Errors: [@"Error recycling 'C:\Games\PartialGame_Old2': File in use"],
+                SucceededPaths: [@"C:\Games\PartialGame_Old1"]));
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        Mock<IDialogService> dialogMock = new();
+        dialogMock.Setup(d => d.ShowConfirmationDialogAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync(true);
+
+        using DuplicateManagerViewModel vm = new(
+            scannerMock.Object,
+            deletionMock.Object,
+            settingsMock.Object,
+            dialogMock.Object,
+            CreateSyncDispatcher(),
+            NullLogger<DuplicateManagerViewModel>.Instance);
+
+        await vm.ScanDuplicatesAsync();
+        vm.SelectOlderCopies();
+        await vm.DeleteSelectedAsync();
+
+        DuplicateGroupViewModel remainingGroup = Assert.Single(vm.DuplicateGroups);
+        Assert.Equal(2, remainingGroup.Entries.Count);
+        Assert.DoesNotContain(remainingGroup.Entries, e => e.FolderPath == @"C:\Games\PartialGame_Old1");
+        Assert.Contains(remainingGroup.Entries, e => e.FolderPath == @"C:\Games\PartialGame_Old2");
+        Assert.Contains(remainingGroup.Entries, e => e.FolderPath == @"C:\Games\PartialGame_New");
+        Assert.True(vm.HasDeletionErrors);
+        Assert.Contains("File in use", vm.DeletionErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("1 item(s) could not be deleted", vm.StatusMessage, StringComparison.Ordinal);
+
+        vm.DismissDeletionErrors();
+        Assert.False(vm.HasDeletionErrors);
+    }
+
+    [Fact]
+    public async Task ScanAndDelete_OffUiThread_MarshalsAllPropertyChangesViaDispatcher()
+    {
+        bool onDispatcherThread = false;
+        int directOffThreadPropertyChangedCount = 0;
+
+        Mock<IDispatcherService> dispatcherMock = new();
+        dispatcherMock.Setup(d => d.HasThreadAccess).Returns(() => onDispatcherThread);
+        dispatcherMock.Setup(d => d.TryEnqueue(It.IsAny<Action>())).Returns((Action action) =>
+        {
+            bool previous = onDispatcherThread;
+            onDispatcherThread = true;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                onDispatcherThread = previous;
+            }
+
+            return true;
+        });
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.SetupSequence(s => s.GetDuplicateGroupsAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("disk offline"))
+            .ThrowsAsync(new OperationCanceledException())
+            .ReturnsAsync(
+            [
+                new DuplicateGroup("MarshalledGame",
+                [
+                    new DuplicateItemEntry("MarshalledGame", @"C:\Games\Marshalled_Old", LibraryCategory.Game, 1024, new DateTime(2024, 1, 1)),
+                    new DuplicateItemEntry("MarshalledGame", @"C:\Games\Marshalled_New", LibraryCategory.Game, 1024, new DateTime(2025, 1, 1))
+                ])
+            ]);
+
+        Mock<ISafeDeletionService> deletionMock = new();
+        deletionMock.Setup(d => d.GetPathsWithoutRecycleBin(It.IsAny<IEnumerable<string>>())).Returns([]);
+        deletionMock.Setup(d => d.BatchDeleteToRecycleBinAsync(
+                It.IsAny<IReadOnlyList<(string Path, long Bytes)>>(),
+                It.IsAny<IProgress<double>?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new UnauthorizedAccessException("access denied"));
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        Mock<IDialogService> dialogMock = new();
+        dialogMock.Setup(d => d.ShowConfirmationDialogAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(async () =>
+            {
+                await Task.Yield(); // Simulate continuation resuming off the UI thread.
+                return true;
+            });
+
+        using DuplicateManagerViewModel vm = new(
+            scannerMock.Object,
+            deletionMock.Object,
+            settingsMock.Object,
+            dialogMock.Object,
+            dispatcherMock.Object,
+            NullLogger<DuplicateManagerViewModel>.Instance);
+
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (!onDispatcherThread)
+            {
+                Interlocked.Increment(ref directOffThreadPropertyChangedCount);
+            }
+        };
+
+        await vm.ScanDuplicatesAsync(); // error path
+        await vm.ScanDuplicatesAsync(); // cancel path
+        await vm.ScanDuplicatesAsync(); // success path
+
+        onDispatcherThread = true;
+        vm.SelectOlderCopies();
+        onDispatcherThread = false;
+
+        await vm.DeleteSelectedAsync(); // confirmation + error path
+
+        Assert.Equal(0, directOffThreadPropertyChangedCount);
+        Assert.True(vm.HasDeletionErrors);
+        Assert.Contains("access denied", vm.DeletionErrorMessage, StringComparison.Ordinal);
+        dispatcherMock.Verify(d => d.TryEnqueue(It.IsAny<Action>()), Times.AtLeast(4));
+    }
 }
 

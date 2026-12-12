@@ -211,6 +211,12 @@
         </Grid>
 
         <StackPanel Grid.Row="2" Spacing="6">
+            <InfoBar IsOpen="{x:Bind ViewModel.HasDeletionErrors, Mode=OneWay}"
+                     IsClosable="True"
+                     Severity="Error"
+                     Title="Some items could not be deleted"
+                     Message="{x:Bind ViewModel.DeletionErrorMessage, Mode=OneWay}"
+                     CloseButtonClick="DeletionErrorInfoBar_CloseButtonClick" />
             <InfoBar IsOpen="{x:Bind ViewModel.HasSelection, Mode=OneWay}"
                      IsClosable="False"
                      Severity="Informational"
