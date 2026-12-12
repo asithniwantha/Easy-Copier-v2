@@ -52,5 +52,10 @@ public interface ILibraryScannerService
         AppSettings settings,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Invalidates cached folder statistics for specific paths, or all paths when <paramref name="paths"/> is <see langword="null"/>.
+    /// </summary>
+    void InvalidateStatsCache(IEnumerable<string>? paths = null) { }
 }
 

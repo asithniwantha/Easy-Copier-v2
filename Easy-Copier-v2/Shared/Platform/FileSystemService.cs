@@ -65,5 +65,8 @@ public class FileSystemService : IFileSystemService
         return di.EnumerateFiles("*", options)
             .Select(f => (Path.GetRelativePath(path, f.FullName), f.Length));
     }
+
+    /// <inheritdoc />
+    public long GetFileLength(string path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? new FileInfo(path).Length : 0L;
 }
 

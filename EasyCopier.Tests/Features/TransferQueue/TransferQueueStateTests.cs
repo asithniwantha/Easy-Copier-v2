@@ -297,4 +297,51 @@ public sealed class TransferQueueStateTests
         Assert.Equal("Cancelled", Assert.Single(message.ItemResults!).StatusText);
         Assert.Equal(0, message.SuccessCount);
     }
+
+    [Fact]
+    public async Task FinishRun_AndPropertyChangedListeners_AreLockFreeAndSettleBeforeNextItemStarts()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+
+        TransferQueueItem first = service.Enqueue(TransferQueueTestFactory.CreateItems("First"), drive, DestinationRoot);
+        TransferQueueItem second = service.Enqueue(TransferQueueTestFactory.CreateItems("Second"), drive, DestinationRoot);
+
+        bool secondStartedBeforeFirstSettled = false;
+        bool firstFinishedOnUi = false;
+
+        first.PropertyChanged += (_, e) =>
+        {
+            // Re-entering item state/service queries inside PropertyChanged must never deadlock.
+            _ = first.RunGeneration;
+            _ = service.GetReservedBytes("E:");
+            if (e.PropertyName == nameof(TransferQueueItem.Status) && first.Status == TransferQueueItemStatus.Completed)
+            {
+                firstFinishedOnUi = true;
+            }
+        };
+
+        second.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TransferQueueItem.Status)
+                && second.Status == TransferQueueItemStatus.InProgress
+                && !firstFinishedOnUi)
+            {
+                secondStartedBeforeFirstSettled = true;
+            }
+        };
+
+        ControllableTransferService.PendingTransfer firstPending = await transfer.WaitForTransferAsync();
+        firstPending.Succeed();
+
+        ControllableTransferService.PendingTransfer secondPending = await transfer.WaitForTransferAsync();
+        secondPending.Succeed();
+
+        await WaitForStatusAsync(first, TransferQueueItemStatus.Completed);
+        await WaitForStatusAsync(second, TransferQueueItemStatus.Completed);
+
+        Assert.True(firstFinishedOnUi);
+        Assert.False(secondStartedBeforeFirstSettled);
+    }
 }

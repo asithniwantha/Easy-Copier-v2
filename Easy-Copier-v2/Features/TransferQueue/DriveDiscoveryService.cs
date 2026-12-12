@@ -327,31 +327,49 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
             using ManagementObjectSearcher partitionSearcher = new(
                 $"ASSOCIATORS OF {{Win32_LogicalDisk.DeviceID='{escapedLetter}'}} WHERE AssocClass = Win32_LogicalDiskToPartition");
 
-            foreach (ManagementObject partition in partitionSearcher.Get())
+            using ManagementObjectCollection partitions = partitionSearcher.Get();
+            foreach (ManagementBaseObject partitionObj in partitions)
             {
-                string? partitionDeviceId = partition["DeviceID"]?.ToString();
-                if (string.IsNullOrEmpty(partitionDeviceId))
+                using (partitionObj)
                 {
-                    continue;
-                }
-
-                string escapedPartitionId = partitionDeviceId.Replace("\\", "\\\\", StringComparison.Ordinal);
-
-                using ManagementObjectSearcher diskSearcher = new(
-                    $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{escapedPartitionId}'}} WHERE AssocClass = Win32_DiskDriveToDiskPartition");
-
-                foreach (ManagementObject disk in diskSearcher.Get())
-                {
-                    string? model = disk["Model"]?.ToString();
-                    string? interfaceType = disk["InterfaceType"]?.ToString();
-                    bool isUsb = string.Equals(interfaceType, "USB", StringComparison.OrdinalIgnoreCase);
-
-                    if (!isUsb && disk["Index"] is not null)
+                    if (partitionObj is not ManagementObject partition)
                     {
-                        isUsb = IsUsbBusType(disk["Index"].ToString());
+                        continue;
                     }
 
-                    return (string.IsNullOrWhiteSpace(model) ? null : model.Trim(), isUsb);
+                    string? partitionDeviceId = partition["DeviceID"]?.ToString();
+                    if (string.IsNullOrEmpty(partitionDeviceId))
+                    {
+                        continue;
+                    }
+
+                    string escapedPartitionId = partitionDeviceId.Replace("\\", "\\\\", StringComparison.Ordinal);
+
+                    using ManagementObjectSearcher diskSearcher = new(
+                        $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{escapedPartitionId}'}} WHERE AssocClass = Win32_DiskDriveToDiskPartition");
+
+                    using ManagementObjectCollection disks = diskSearcher.Get();
+                    foreach (ManagementBaseObject diskObj in disks)
+                    {
+                        using (diskObj)
+                        {
+                            if (diskObj is not ManagementObject disk)
+                            {
+                                continue;
+                            }
+
+                            string? model = disk["Model"]?.ToString();
+                            string? interfaceType = disk["InterfaceType"]?.ToString();
+                            bool isUsb = string.Equals(interfaceType, "USB", StringComparison.OrdinalIgnoreCase);
+
+                            if (!isUsb && disk["Index"] is not null)
+                            {
+                                isUsb = IsUsbBusType(disk["Index"].ToString());
+                            }
+
+                            return (string.IsNullOrWhiteSpace(model) ? null : model.Trim(), isUsb);
+                        }
+                    }
                 }
             }
         }
@@ -379,10 +397,17 @@ public sealed class DriveDiscoveryService : IDriveDiscoveryService
                 scope,
                 new ObjectQuery($"SELECT BusType FROM MSFT_PhysicalDisk WHERE DeviceId = '{diskIndex}'"));
 
-            foreach (ManagementObject physicalDisk in searcher.Get())
+            using ManagementObjectCollection physicalDisks = searcher.Get();
+            foreach (ManagementBaseObject physicalDiskObj in physicalDisks)
             {
-                ushort busType = Convert.ToUInt16(physicalDisk["BusType"], CultureInfo.InvariantCulture);
-                return busType == UsbBusType;
+                using (physicalDiskObj)
+                {
+                    if (physicalDiskObj is ManagementObject physicalDisk)
+                    {
+                        ushort busType = Convert.ToUInt16(physicalDisk["BusType"], CultureInfo.InvariantCulture);
+                        return busType == UsbBusType;
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException or PlatformNotSupportedException or FormatException or InvalidCastException or OverflowException)

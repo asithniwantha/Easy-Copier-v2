@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using EasyCopier.Features.TransferQueue.Models;
+using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -56,10 +57,12 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
                     DriveFreeBytes INTEGER NOT NULL,
                     DestinationPath TEXT NOT NULL,
                     ItemsJson TEXT NOT NULL,
-                    EnqueuedAtUtc TEXT NOT NULL
+                    EnqueuedAtUtc TEXT NOT NULL,
+                    VerificationModeOverride INTEGER NULL
                 );
                 """;
             _ = await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await EnsureVerificationModeColumnAsync(connection, cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _initialized, true);
         }
         finally
@@ -82,9 +85,9 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO PendingTransferQueue (
-                QueueItemId, DriveLetter, DriveLabel, DriveFileSystem, DriveTotalBytes, DriveFreeBytes, DestinationPath, ItemsJson, EnqueuedAtUtc)
+                QueueItemId, DriveLetter, DriveLabel, DriveFileSystem, DriveTotalBytes, DriveFreeBytes, DestinationPath, ItemsJson, EnqueuedAtUtc, VerificationModeOverride)
             VALUES (
-                $id, $driveLetter, $driveLabel, $driveFs, $driveTotal, $driveFree, $destPath, $itemsJson, $enqueuedAt)
+                $id, $driveLetter, $driveLabel, $driveFs, $driveTotal, $driveFree, $destPath, $itemsJson, $enqueuedAt, $verificationOverride)
             ON CONFLICT(QueueItemId) DO UPDATE SET
                 DriveLetter = excluded.DriveLetter,
                 DriveLabel = excluded.DriveLabel,
@@ -93,7 +96,8 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
                 DriveFreeBytes = excluded.DriveFreeBytes,
                 DestinationPath = excluded.DestinationPath,
                 ItemsJson = excluded.ItemsJson,
-                EnqueuedAtUtc = excluded.EnqueuedAtUtc;
+                EnqueuedAtUtc = excluded.EnqueuedAtUtc,
+                VerificationModeOverride = excluded.VerificationModeOverride;
             """;
         _ = cmd.Parameters.AddWithValue("$id", item.Id);
         _ = cmd.Parameters.AddWithValue("$driveLetter", item.TargetDrive.DriveLetter);
@@ -104,6 +108,9 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
         _ = cmd.Parameters.AddWithValue("$destPath", item.DestinationPath);
         _ = cmd.Parameters.AddWithValue("$itemsJson", itemsJson);
         _ = cmd.Parameters.AddWithValue("$enqueuedAt", enqueuedUtc);
+        _ = cmd.Parameters.AddWithValue(
+            "$verificationOverride",
+            item.VerificationModeOverride.HasValue ? (object)(int)item.VerificationModeOverride.Value : DBNull.Value);
 
         _ = await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -134,7 +141,7 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
         await using SqliteConnection connection = await _connectionFactory.CreateOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = """
-            SELECT QueueItemId, DriveLetter, DriveLabel, DriveFileSystem, DriveTotalBytes, DriveFreeBytes, DestinationPath, ItemsJson, EnqueuedAtUtc
+            SELECT QueueItemId, DriveLetter, DriveLabel, DriveFileSystem, DriveTotalBytes, DriveFreeBytes, DestinationPath, ItemsJson, EnqueuedAtUtc, VerificationModeOverride
             FROM PendingTransferQueue
             ORDER BY EnqueuedAtUtc ASC;
             """;
@@ -151,6 +158,15 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
             string destPath = reader.GetString(6);
             string itemsJson = reader.GetString(7);
             string enqueuedStr = reader.GetString(8);
+            CopyVerificationMode? verificationModeOverride = null;
+            if (!await reader.IsDBNullAsync(9, cancellationToken).ConfigureAwait(false))
+            {
+                int rawMode = reader.GetInt32(9);
+                if (Enum.IsDefined(typeof(CopyVerificationMode), rawMode))
+                {
+                    verificationModeOverride = (CopyVerificationMode)rawMode;
+                }
+            }
 
             try
             {
@@ -168,7 +184,7 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
                     ? parsed.ToUniversalTime()
                     : DateTime.UtcNow;
 
-                batches.Add(new PersistedTransferQueueBatch(queueItemId, items, drive, destPath, enqueuedUtc));
+                batches.Add(new PersistedTransferQueueBatch(queueItemId, items, drive, destPath, enqueuedUtc, verificationModeOverride));
             }
             catch (JsonException ex)
             {
@@ -188,6 +204,31 @@ public sealed class TransferQueuePersistenceService : ITransferQueuePersistenceS
         await using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = "DELETE FROM PendingTransferQueue;";
         _ = await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureVerificationModeColumnAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        bool hasColumn = false;
+        await using (SqliteCommand pragma = connection.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA table_info(PendingTransferQueue);";
+            await using SqliteDataReader reader = await pragma.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (string.Equals(reader.GetString(1), "VerificationModeOverride", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasColumn = true;
+                    break;
+                }
+            }
+        }
+
+        if (!hasColumn)
+        {
+            await using SqliteCommand alter = connection.CreateCommand();
+            alter.CommandText = "ALTER TABLE PendingTransferQueue ADD COLUMN VerificationModeOverride INTEGER NULL;";
+            _ = await alter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <inheritdoc />

@@ -12,5 +12,6 @@ public interface IFileSystemService
     long CalculateDirectorySize(string path);
     (DateTime? Created, DateTime? Modified, DateTime? Accessed) GetPathMetadata(string path);
     IEnumerable<(string RelativePath, long Length)> EnumerateFilesRelative(string path);
+    long GetFileLength(string path) => File.Exists(path) ? new FileInfo(path).Length : 0L;
 }
 

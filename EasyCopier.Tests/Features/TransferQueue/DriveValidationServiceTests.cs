@@ -195,5 +195,38 @@ public sealed class DriveValidationServiceTests : IDisposable
         Assert.Contains(results, r => r.Severity == ValidationSeverity.Error && r.Message.Contains("invalid", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(results, r => r.Severity == ValidationSeverity.Error && r.Message.Contains("65,534", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task ValidateTransferAsync_CachesClusterSizePerDriveAndFallsBackWhenProbeFails()
+    {
+        string sourceFolder = Path.Combine(_tempRoot, "ProbeGame");
+        _ = Directory.CreateDirectory(sourceFolder);
+        await File.WriteAllBytesAsync(Path.Combine(sourceFolder, "tiny.bin"), new byte[100]);
+
+        int probeCalls = 0;
+        DriveValidationService validator = new(
+            NullLogger<DriveValidationService>.Instance,
+            volumeClusterSizeProbe: root =>
+            {
+                Interlocked.Increment(ref probeCalls);
+                return root.StartsWith("E:", StringComparison.OrdinalIgnoreCase) ? 65_536 : null;
+            });
+
+        RemovableDrive driveE = new("E:", "USB", "exFAT", 64_000_000_000L, 40_000L, 99.0);
+        RemovableDrive driveF = new("F:", "USB2", "FAT32", 16_000_000_000L, 100_000L, 99.0);
+        GameEntry entry = new("ProbeGame", sourceFolder, 100L, null, DateTime.UtcNow, false);
+
+        // Two validations on drive E: should probe only once (64 KB cluster > 40 KB free -> Error).
+        IReadOnlyList<ValidationResult> firstE = await validator.ValidateTransferAsync([entry], driveE, @"E:\Out");
+        IReadOnlyList<ValidationResult> secondE = await validator.ValidateTransferAsync([entry], driveE, @"E:\Out");
+        Assert.Equal(1, probeCalls);
+        Assert.Contains(firstE, r => r.Severity == ValidationSeverity.Error);
+        Assert.Contains(secondE, r => r.Severity == ValidationSeverity.Error);
+
+        // Probe returning null on drive F: falls back to GetDefaultClusterSize (8 KB for 16 GB FAT32 -> fits in 100 KB).
+        IReadOnlyList<ValidationResult> resultF = await validator.ValidateTransferAsync([entry], driveF, @"F:\Out");
+        Assert.Equal(2, probeCalls);
+        Assert.DoesNotContain(resultF, r => r.Severity == ValidationSeverity.Error);
+    }
 }
 

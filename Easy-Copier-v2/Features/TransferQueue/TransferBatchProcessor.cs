@@ -28,6 +28,7 @@ public sealed class TransferBatchProcessor
 {
     internal const string TempSuffix = ".ec-tmp";
     internal const string OldBackupSuffix = ".ec-old";
+    internal const int LegacyMaxPathLength = 260;
     private const int MergeBufferSize = 1024 * 1024;
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(150);
 
@@ -585,8 +586,13 @@ public sealed class TransferBatchProcessor
         CancellationToken cancellationToken)
     {
         bool existedBefore = PathExists(destPath);
+        SourceTreeSnapshot? sourceTree = Directory.Exists(game.FolderPath) ? ensureSourceTree() : null;
+        bool useManagedLongPathCopy = ExceedsLegacyMaxPath(game.FolderPath, destPath, sourceTree);
 
-        bool copied = _copyEngine.TryCopy(game.FolderPath, destFolder, Path.GetFileName(destPath), progress, game.TotalBytes, cancellationToken);
+        bool copied = useManagedLongPathCopy
+            ? TryCopyManaged(game.FolderPath, destPath, sourceTree, progress, cancellationToken)
+            : _copyEngine.TryCopy(game.FolderPath, destFolder, Path.GetFileName(destPath), progress, game.TotalBytes, cancellationToken);
+
         if (!copied)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -650,7 +656,14 @@ public sealed class TransferBatchProcessor
             }
         }
 
-        if (!_copyEngine.TryCopy(game.FolderPath, destFolder, tempName, progress, game.TotalBytes, cancellationToken))
+        SourceTreeSnapshot? sourceTree = Directory.Exists(game.FolderPath) ? ensureSourceTree() : null;
+        bool useManagedLongPathCopy = ExceedsLegacyMaxPath(game.FolderPath, tempPath, sourceTree);
+
+        bool copied = useManagedLongPathCopy
+            ? TryCopyManaged(game.FolderPath, tempPath, sourceTree, progress, cancellationToken)
+            : _copyEngine.TryCopy(game.FolderPath, destFolder, tempName, progress, game.TotalBytes, cancellationToken);
+
+        if (!copied)
         {
             TryDeletePartial(tempPath);
             return cancellationToken.IsCancellationRequested
@@ -910,6 +923,127 @@ public sealed class TransferBatchProcessor
         return verificationFailure ?? new StepResult(StepOutcome.Succeeded, BytesCopied: doneBytes);
     }
 
+    internal static bool ExceedsLegacyMaxPath(string sourcePath, string destPath, SourceTreeSnapshot? sourceTree = null)
+    {
+        if (sourcePath.Length >= LegacyMaxPathLength || destPath.Length >= LegacyMaxPathLength)
+        {
+            return true;
+        }
+
+        if (sourceTree is null)
+        {
+            return false;
+        }
+
+        foreach (string directory in sourceTree.Directories)
+        {
+            if (sourcePath.Length + 1 + directory.Length >= LegacyMaxPathLength
+                || destPath.Length + 1 + directory.Length >= LegacyMaxPathLength)
+            {
+                return true;
+            }
+        }
+
+        foreach (SourceFileEntry file in sourceTree.Files)
+        {
+            if (sourcePath.Length + 1 + file.RelativePath.Length >= LegacyMaxPathLength
+                || destPath.Length + 1 + file.RelativePath.Length >= LegacyMaxPathLength)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ToExtendedPath(string path)
+    {
+        if (!OperatingSystem.IsWindows()
+            || path.Length < LegacyMaxPathLength
+            || path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        string full = Path.GetFullPath(path);
+        return full.StartsWith(@"\\", StringComparison.Ordinal)
+            ? @"\\?\UNC\" + full[2..]
+            : @"\\?\" + full;
+    }
+
+    private bool TryCopyManaged(
+        string sourcePath,
+        string destPath,
+        SourceTreeSnapshot? sourceTree,
+        IProgress<TransferProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (File.Exists(ToExtendedPath(sourcePath)))
+            {
+                string extendedSource = ToExtendedPath(sourcePath);
+                string extendedDest = ToExtendedPath(destPath);
+                string? parent = Path.GetDirectoryName(extendedDest);
+                if (!string.IsNullOrEmpty(parent))
+                {
+                    _ = Directory.CreateDirectory(parent);
+                }
+
+                long totalBytes = Math.Max(0, new FileInfo(extendedSource).Length);
+                long doneBytes = 0;
+                Stopwatch sw = Stopwatch.StartNew();
+                SlidingWindowSpeedCalculator speed = new();
+                TimeSpan lastReport = -ProgressInterval;
+                byte[] buffer = new byte[MergeBufferSize];
+
+                using FileStream input = new(extendedSource, FileMode.Open, FileAccess.Read, FileShare.Read, MergeBufferSize);
+                using FileStream output = new(extendedDest, FileMode.Create, FileAccess.Write, FileShare.None, MergeBufferSize);
+                CopyStreamWithProgress(input, output, buffer, totalBytes, ref doneBytes, sw, ref lastReport, speed, progress, cancellationToken);
+                return true;
+            }
+
+            if (sourceTree is null || !Directory.Exists(ToExtendedPath(sourcePath)))
+            {
+                return false;
+            }
+
+            _ = Directory.CreateDirectory(ToExtendedPath(destPath));
+            foreach (string directory in sourceTree.Directories)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _ = Directory.CreateDirectory(ToExtendedPath(Path.Combine(destPath, directory)));
+            }
+
+            List<(string Source, SourceFileEntry Entry)> pending = new(sourceTree.Files.Count);
+            foreach (SourceFileEntry entry in sourceTree.Files)
+            {
+                pending.Add((ToExtendedPath(Path.Combine(sourcePath, entry.RelativePath)), entry));
+            }
+
+            List<SourceFileEntry> copiedFiles = [];
+            _ = CopyFileBatch(
+                pending,
+                ToExtendedPath(destPath),
+                copiedFiles,
+                progress,
+                _ => { },
+                _ => { },
+                overwrite: true,
+                cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+        {
+            _logger.LogError(ex, "Managed long-path copy failed for {Source} -> {Dest}", sourcePath, destPath);
+            return false;
+        }
+    }
+
     private static string EnsureTrailingSeparator(string fullPath) =>
         Path.EndsInDirectorySeparator(fullPath)
             ? fullPath
@@ -1156,13 +1290,14 @@ public sealed class TransferBatchProcessor
     {
         try
         {
-            if (Directory.Exists(path))
+            string target = ToExtendedPath(path);
+            if (Directory.Exists(target))
             {
-                Directory.Delete(path, recursive: true);
+                Directory.Delete(target, recursive: true);
             }
-            else if (File.Exists(path))
+            else if (File.Exists(target))
             {
-                File.Delete(path);
+                File.Delete(target);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)

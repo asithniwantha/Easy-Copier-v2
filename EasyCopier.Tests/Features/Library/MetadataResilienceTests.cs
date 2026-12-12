@@ -344,6 +344,70 @@ public sealed class MetadataResilienceTests : IDisposable
         Assert.Contains("Racing", fallbackCats, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ParseSteamRequirements_HandlesRealHtmlWithoutDirectXOrStorageOverwrites_AndEmptyArrayPayloads()
+    {
+        string rawHtml =
+            "<strong>Minimum:</strong><br>" +
+            "<ul class=\"bb_ul\">" +
+            "<li><strong>Processor:</strong> Intel Core i5-8400 / AMD Ryzen 5 2600</li>" +
+            "<li><strong>Memory:</strong> 16 GB RAM</li>" +
+            "<li><strong>Graphics:</strong> NVIDIA GeForce RTX 3060</li>" +
+            "<li><strong>DirectX:</strong> Version 12</li>" +
+            "<li><strong>Storage:</strong> 70 GB available space</li>" +
+            "</ul>";
+
+        Dictionary<string, string> parsed = GameInfoDownloadService.ParseSteamRequirements(rawHtml);
+
+        Assert.Equal("Intel Core i5-8400 / AMD Ryzen 5 2600", parsed["CPU"]);
+        Assert.Equal("NVIDIA GeForce RTX 3060", parsed["GPU"]);
+        Assert.Equal("16 GB RAM", parsed["RAM"]);
+        Assert.Equal("70 GB available space", parsed["Storage"]);
+
+        string gamesRoot = Path.Combine(_testRoot, "EmptyArrayReq");
+        string gameDir = Path.Combine(gamesRoot, "Hollow Knight");
+        _ = Directory.CreateDirectory(gameDir);
+
+        AppSettings steamOnly = new()
+        {
+            UseSteamMetadataSource = true,
+            UseCheapSharkMetadataSource = false,
+            UseGogMetadataSource = false,
+            UsePcGamingWikiMetadataSource = false,
+            UseWikipediaMetadataSource = false,
+            UseOpenCriticMetadataSource = false,
+            UseLutrisMetadataSource = false,
+            UseGameSystemRequirementsMetadataSource = false
+        };
+
+        using GameInfoDownloadService service = CreateService((req, _) =>
+        {
+            string url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("SearchApps", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""[{"appid":"367520","name":"Hollow Knight"}]""")
+                });
+            }
+
+            if (url.Contains("appdetails?appids=367520", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"367520":{"success":true,"data":{"pc_requirements":[],"genres":[{"description":"Indie"}]}}}""")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }, steamOnly);
+
+        await service.DownloadGameInfoAsync([gamesRoot], overwriteExistingCovers: false, cancellationToken: CancellationToken.None);
+
+        Assert.False(File.Exists(GameMetadataStorage.GetRequirementsPath(gameDir, MetadataRoot)));
+        Assert.True(File.Exists(GameMetadataStorage.GetCategoriesPath(gameDir, MetadataRoot)));
+    }
+
     private sealed class AsyncStubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

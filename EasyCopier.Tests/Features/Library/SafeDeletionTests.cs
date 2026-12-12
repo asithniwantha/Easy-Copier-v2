@@ -377,5 +377,48 @@ public sealed class SafeDeletionTests
         Assert.Contains("access denied", vm.DeletionErrorMessage, StringComparison.Ordinal);
         dispatcherMock.Verify(d => d.TryEnqueue(It.IsAny<Action>()), Times.AtLeast(4));
     }
+
+    [Fact]
+    public async Task Dispose_CancelsActiveDuplicateScanToken()
+    {
+        TaskCompletionSource scanStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool tokenWasCancelled = false;
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.Setup(s => s.GetDuplicateGroupsAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (AppSettings _, IProgress<string>? _, CancellationToken ct) =>
+            {
+                scanStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    tokenWasCancelled = true;
+                    throw;
+                }
+
+                return [];
+            });
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        DuplicateManagerViewModel vm = new(
+            scannerMock.Object,
+            Mock.Of<ISafeDeletionService>(),
+            settingsMock.Object,
+            Mock.Of<IDialogService>(),
+            CreateSyncDispatcher(),
+            NullLogger<DuplicateManagerViewModel>.Instance);
+
+        Task scanTask = vm.ScanDuplicatesAsync();
+        await scanStarted.Task;
+        vm.Dispose();
+        await scanTask;
+
+        Assert.True(tokenWasCancelled);
+    }
 }
 

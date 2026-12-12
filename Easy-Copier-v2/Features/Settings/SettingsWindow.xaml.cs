@@ -1,5 +1,6 @@
 using EasyCopier.Shared.Interop;
 using EasyCopier.Shared.Platform;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -24,6 +25,8 @@ public sealed partial class SettingsWindow : Window
     private readonly Window _owner;
     private readonly SettingsOpenAction _openAction;
     private readonly ISettingsNavigationService _navigationService;
+    private bool _allowClose;
+    private bool _isClosingPromptOpen;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsWindow"/> class.
@@ -46,7 +49,12 @@ public sealed partial class SettingsWindow : Window
         SettingsRoot.DataContext = ViewModel;
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 1200, 720);
 
-        Closed += (_, _) => SettingsClosed?.Invoke(this, EventArgs.Empty);
+        AppWindow.Closing += OnAppWindowClosing;
+        Closed += (_, _) =>
+        {
+            AppWindow.Closing -= OnAppWindowClosing;
+            SettingsClosed?.Invoke(this, EventArgs.Empty);
+        };
 
         _ = LoadAsync(openAction);
 
@@ -112,6 +120,69 @@ public sealed partial class SettingsWindow : Window
             setViewModel(vm);
             page.DataContext = vm;
             updateBindings();
+        }
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowClose || !ViewModel.HasUnsavedChanges)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        if (!_isClosingPromptOpen)
+        {
+            _ = PromptUnsavedChangesAndCloseAsync();
+        }
+    }
+
+    private async Task PromptUnsavedChangesAndCloseAsync()
+    {
+        if (SettingsRoot.XamlRoot is not { } xamlRoot)
+        {
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        _isClosingPromptOpen = true;
+        try
+        {
+            ContentDialog dialog = new()
+            {
+                Title = "Unsaved Changes",
+                Content = new TextBlock
+                {
+                    Text = "You have unsaved settings changes. Save before closing?",
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = "Save & Close",
+                SecondaryButtonText = "Discard",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = xamlRoot
+            };
+
+            ContentDialogResult result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                await ViewModel.SaveSettingsCommand.ExecuteAsync(null);
+                if (!ViewModel.HasUnsavedChanges)
+                {
+                    _allowClose = true;
+                    Close();
+                }
+            }
+            else if (result == ContentDialogResult.Secondary)
+            {
+                _allowClose = true;
+                Close();
+            }
+        }
+        finally
+        {
+            _isClosingPromptOpen = false;
         }
     }
 

@@ -38,6 +38,8 @@ public sealed partial class TransferQueueItem(
     private CancellationTokenSource _cancellationTokenSource = new();
     private IReadOnlyList<TransferItem>? _retryItemsOverride;
     private IReadOnlyList<TransferItem>? _failedItemsForRetry;
+    private TransferQueueItemStatus _lockedStatus = TransferQueueItemStatus.Queued;
+    private string? _lockedAbortReason;
     private long _runGeneration = 1;
     private bool _disposed;
 
@@ -216,7 +218,7 @@ public sealed partial class TransferQueueItem(
     public bool CanRetryFailedFilesOnly => CanRetry && HasFailedFilesForRetry;
 
     /// <summary>Gets the reason the run was aborted by the system (for example the drive was removed), or <see langword="null"/>.</summary>
-    public string? AbortReason { get; private set; }
+    public string? AbortReason => Volatile.Read(ref _lockedAbortReason);
 
     /// <summary>Gets the items to execute for the next run (either all items or only failed files/items during selective retry).</summary>
     public IReadOnlyList<TransferItem> ItemsForRun
@@ -277,12 +279,14 @@ public sealed partial class TransferQueueItem(
             }
         }
 
+        bool hasFailedFiles;
         lock (_stateLock)
         {
             _failedItemsForRetry = retrySubset;
-            HasFailedFilesForRetry = retrySubset is { Count: > 0 };
+            hasFailedFiles = retrySubset is { Count: > 0 };
         }
 
+        HasFailedFilesForRetry = hasFailedFiles;
         OnPropertyChanged(nameof(HasFailedFilesForRetry));
         OnPropertyChanged(nameof(CanRetryFailedFilesOnly));
     }
@@ -295,6 +299,7 @@ public sealed partial class TransferQueueItem(
     public bool Cancel()
     {
         bool cancelledBeforeStart = false;
+        bool markCancelling = false;
 
         lock (_stateLock)
         {
@@ -303,19 +308,28 @@ public sealed partial class TransferQueueItem(
                 return false;
             }
 
-            if (Status == TransferQueueItemStatus.Queued)
+            if (_lockedStatus == TransferQueueItemStatus.Queued)
             {
                 _cancellationTokenSource.Cancel();
-                Status = TransferQueueItemStatus.Cancelled;
-                StatusMessage = "Transfer cancelled by user";
-                CompletedAt = DateTime.Now;
+                _lockedStatus = TransferQueueItemStatus.Cancelled;
                 cancelledBeforeStart = true;
             }
-            else if (Status == TransferQueueItemStatus.InProgress && !_cancellationTokenSource.IsCancellationRequested)
+            else if (_lockedStatus == TransferQueueItemStatus.InProgress && !_cancellationTokenSource.IsCancellationRequested)
             {
                 _cancellationTokenSource.Cancel();
-                StatusMessage = "Cancelling...";
+                markCancelling = true;
             }
+        }
+
+        if (cancelledBeforeStart)
+        {
+            Status = TransferQueueItemStatus.Cancelled;
+            StatusMessage = "Transfer cancelled by user";
+            CompletedAt = DateTime.Now;
+        }
+        else if (markCancelling)
+        {
+            StatusMessage = "Cancelling...";
         }
 
         return cancelledBeforeStart;
@@ -328,36 +342,52 @@ public sealed partial class TransferQueueItem(
     /// <returns><see langword="true"/> when the item was failed immediately because it had not started.</returns>
     public bool Abort(string reason)
     {
+        bool failedBeforeStart = false;
+
         lock (_stateLock)
         {
-            if (_disposed || !IsActive)
+            if (_disposed || _lockedStatus is not (TransferQueueItemStatus.Queued or TransferQueueItemStatus.InProgress))
             {
                 return false;
             }
 
-            AbortReason = reason;
+            Volatile.Write(ref _lockedAbortReason, reason);
             _cancellationTokenSource.Cancel();
 
-            if (Status == TransferQueueItemStatus.Queued)
+            if (_lockedStatus == TransferQueueItemStatus.Queued)
             {
-                Status = TransferQueueItemStatus.Failed;
-                StatusMessage = reason;
-                CompletedAt = DateTime.Now;
-                return true;
+                _lockedStatus = TransferQueueItemStatus.Failed;
+                failedBeforeStart = true;
             }
-
-            StatusMessage = $"{reason} - stopping...";
-            return false;
         }
+
+        if (failedBeforeStart)
+        {
+            Status = TransferQueueItemStatus.Failed;
+            StatusMessage = reason;
+            CompletedAt = DateTime.Now;
+            return true;
+        }
+
+        StatusMessage = $"{reason} - stopping...";
+        return false;
     }
 
     /// <summary>Atomically moves a queued item to in-progress. Returns <see langword="false"/> for stale or duplicate dequeues.</summary>
     public bool TryBeginRun()
     {
+        bool started;
         lock (_stateLock)
         {
-            return TryBeginRunLocked(_runGeneration);
+            started = TryBeginRunLocked(_runGeneration);
         }
+
+        if (started)
+        {
+            Status = TransferQueueItemStatus.InProgress;
+        }
+
+        return started;
     }
 
     /// <summary>
@@ -366,23 +396,31 @@ public sealed partial class TransferQueueItem(
     /// </summary>
     public bool TryBeginRun(long expectedGeneration)
     {
+        bool started;
         lock (_stateLock)
         {
-            return TryBeginRunLocked(expectedGeneration);
+            started = TryBeginRunLocked(expectedGeneration);
         }
+
+        if (started)
+        {
+            Status = TransferQueueItemStatus.InProgress;
+        }
+
+        return started;
     }
 
     private bool TryBeginRunLocked(long expectedGeneration)
     {
         if (_disposed
             || expectedGeneration != _runGeneration
-            || Status != TransferQueueItemStatus.Queued
+            || _lockedStatus != TransferQueueItemStatus.Queued
             || _cancellationTokenSource.IsCancellationRequested)
         {
             return false;
         }
 
-        Status = TransferQueueItemStatus.InProgress;
+        _lockedStatus = TransferQueueItemStatus.InProgress;
         return true;
     }
 
@@ -393,7 +431,7 @@ public sealed partial class TransferQueueItem(
 
         lock (_stateLock)
         {
-            if (_disposed || Status != TransferQueueItemStatus.InProgress)
+            if (_disposed || _lockedStatus != TransferQueueItemStatus.InProgress)
             {
                 return;
             }
@@ -419,17 +457,19 @@ public sealed partial class TransferQueueItem(
     {
         lock (_stateLock)
         {
-            Status = finalStatus;
-            StatusMessage = message;
-            CompletedAt = DateTime.Now;
-            CurrentSpeedMBps = 0;
+            _lockedStatus = finalStatus;
+        }
 
-            if (finalStatus == TransferQueueItemStatus.Completed)
-            {
-                ProgressPercentage = 100.0;
-                SpeedText = string.Empty;
-                RemainingTimeText = string.Empty;
-            }
+        Status = finalStatus;
+        StatusMessage = message;
+        CompletedAt = DateTime.Now;
+        CurrentSpeedMBps = 0;
+
+        if (finalStatus == TransferQueueItemStatus.Completed)
+        {
+            ProgressPercentage = 100.0;
+            SpeedText = string.Empty;
+            RemainingTimeText = string.Empty;
         }
     }
 
@@ -474,7 +514,7 @@ public sealed partial class TransferQueueItem(
 
         lock (_stateLock)
         {
-            if (_disposed || !CanRetry)
+            if (_disposed || _lockedStatus is not (TransferQueueItemStatus.Failed or TransferQueueItemStatus.Cancelled))
             {
                 newGeneration = 0;
                 return false;
@@ -499,15 +539,17 @@ public sealed partial class TransferQueueItem(
             _cancellationTokenSource = new CancellationTokenSource();
             _runGeneration++;
             newGeneration = _runGeneration;
-            Status = TransferQueueItemStatus.Queued;
-            AbortReason = null;
-            StatusMessage = failedFilesOnly ? "Retrying failed files..." : "Waiting in queue...";
-            ProgressPercentage = 0;
-            SpeedText = string.Empty;
-            RemainingTimeText = string.Empty;
-            ResetSpeedHistory();
-            CompletedAt = null;
+            _lockedStatus = TransferQueueItemStatus.Queued;
+            Volatile.Write(ref _lockedAbortReason, null);
         }
+
+        Status = TransferQueueItemStatus.Queued;
+        StatusMessage = failedFilesOnly ? "Retrying failed files..." : "Waiting in queue...";
+        ProgressPercentage = 0;
+        SpeedText = string.Empty;
+        RemainingTimeText = string.Empty;
+        ResetSpeedHistory();
+        CompletedAt = null;
 
         previous.Dispose();
         return true;

@@ -26,5 +26,10 @@ public interface ISqliteConnectionFactory
     /// Creates and asynchronously opens a new <see cref="SqliteConnection"/>.
     /// </summary>
     Task<SqliteConnection> CreateOpenConnectionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Flushes and truncates the SQLite WAL journal back into the main database file before shutdown.
+    /// </summary>
+    void CheckpointWal();
 }
 

@@ -296,5 +296,81 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
         LibraryCacheService staleCache = new(NullLogger<LibraryCacheService>.Instance, staleSchemaPath);
         Assert.Null(await staleCache.LoadCacheAsync());
     }
+
+    [Fact]
+    public async Task NestedFileEdit_PreservingRootMtime_UpdatesSizeOnScanItemsAndInvalidateStatsCache()
+    {
+        string sourceRoot = Path.Combine(_tempRoot, "NestedGames");
+        string gameDir = Path.Combine(sourceRoot, "NestedTitle");
+        string subDir = Path.Combine(gameDir, "Data");
+        _ = Directory.CreateDirectory(subDir);
+        string nestedFile = Path.Combine(subDir, "pak01.bin");
+        await File.WriteAllBytesAsync(nestedFile, new byte[128]);
+
+        DateTime fixedRootMtime = new(2025, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(gameDir, fixedRootMtime);
+
+        string statsPath = Path.Combine(_tempRoot, "nested_stats.json");
+        GameScannerService scanner = new(
+            NullLogger<GameScannerService>.Instance,
+            Mock.Of<IThumbnailService>(),
+            statsPath);
+
+        IReadOnlyList<GameEntry> initial = await scanner.ScanLibraryAsync([sourceRoot], LibraryCategory.Game);
+        Assert.Equal(128L, Assert.Single(initial).TotalBytes);
+
+        // Modify nested file while keeping root folder's LastWriteTimeUtc unchanged (simulating NTFS/exFAT nested edit).
+        await File.WriteAllBytesAsync(nestedFile, new byte[1024]);
+        Directory.SetLastWriteTimeUtc(gameDir, fixedRootMtime);
+
+        IReadOnlyList<GameEntry> refreshed = await scanner.ScanItemsAsync([gameDir], LibraryCategory.Game);
+        Assert.Equal(1024L, Assert.Single(refreshed).TotalBytes);
+
+        // Modify again while keeping root dir mtime frozen; InvalidateStatsCache + full scan must recompute.
+        await File.WriteAllBytesAsync(nestedFile, new byte[2048]);
+        Directory.SetLastWriteTimeUtc(gameDir, fixedRootMtime);
+        scanner.InvalidateStatsCache(null);
+
+        IReadOnlyList<GameEntry> fullRescan = await scanner.ScanLibraryAsync([sourceRoot], LibraryCategory.Game);
+        Assert.Equal(2048L, Assert.Single(fullRescan).TotalBytes);
+    }
+
+    [Fact]
+    public void GroupDuplicates_SeparatesCategoriesAndGroupsGameRepacks()
+    {
+        DateTime now = DateTime.UtcNow;
+        GameEntry[] entries =
+        [
+            new("Avatar", @"C:\Movies\Avatar", 4_000_000_000L, null, now, false, LibraryCategory.TvAndFilm),
+            new("Avatar", @"D:\Games\Avatar", 8_000_000_000L, null, now, false, LibraryCategory.Game),
+            new("Cyberpunk 2077 [FitGirl Repack]", @"C:\Games\CP_FG", 60_000_000_000L, null, now, true, LibraryCategory.Game),
+            new("Cyberpunk 2077 - DODI", @"D:\Games\CP_DODI", 65_000_000_000L, null, now, true, LibraryCategory.Game)
+        ];
+
+        IReadOnlyList<EasyCopier.Features.Library.Models.DuplicateGroup> groups = LibraryScannerService.GroupDuplicates(entries);
+
+        EasyCopier.Features.Library.Models.DuplicateGroup repackGroup = Assert.Single(groups);
+        Assert.Equal("Cyberpunk 2077", repackGroup.ItemName);
+        Assert.Equal(2, repackGroup.Entries.Count);
+    }
+
+    [Fact]
+    public void SaveImageAtomically_WritesValidJpegWithoutLeavingTempFiles()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string cacheDir = Path.Combine(_tempRoot, "ThumbOut");
+        string targetPath = Path.Combine(cacheDir, "sample.jpg");
+
+        using System.Drawing.Bitmap bmp = new(4, 4);
+        ThumbnailService.SaveImageAtomically(bmp, targetPath);
+
+        Assert.True(File.Exists(targetPath));
+        Assert.True(new FileInfo(targetPath).Length > 0);
+        Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+    }
 }
 

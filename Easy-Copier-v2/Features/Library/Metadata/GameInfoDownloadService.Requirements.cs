@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -41,9 +42,11 @@ public sealed partial class GameInfoDownloadService
         JsonElement data = appData.GetProperty("data");
         Dictionary<string, Dictionary<string, string>> requirements = [];
 
-        if (data.TryGetProperty("pc_requirements", out JsonElement pcReqs))
+        if (data.TryGetProperty("pc_requirements", out JsonElement pcReqs)
+            && pcReqs.ValueKind == JsonValueKind.Object)
         {
-            if (pcReqs.TryGetProperty("minimum", out JsonElement minProp))
+            if (pcReqs.TryGetProperty("minimum", out JsonElement minProp)
+                && minProp.ValueKind == JsonValueKind.String)
             {
                 Dictionary<string, string> parsed = ParseSteamRequirements(minProp.GetString());
                 if (parsed.Count > 0)
@@ -52,7 +55,8 @@ public sealed partial class GameInfoDownloadService
                 }
             }
 
-            if (pcReqs.TryGetProperty("recommended", out JsonElement recProp))
+            if (pcReqs.TryGetProperty("recommended", out JsonElement recProp)
+                && recProp.ValueKind == JsonValueKind.String)
             {
                 Dictionary<string, string> parsed = ParseSteamRequirements(recProp.GetString());
                 if (parsed.Count > 0)
@@ -65,7 +69,7 @@ public sealed partial class GameInfoDownloadService
         return requirements.Count > 0 ? requirements : null;
     }
 
-    private static Dictionary<string, string> ParseSteamRequirements(string? html)
+    internal static Dictionary<string, string> ParseSteamRequirements(string? html)
     {
         Dictionary<string, string> specs = [];
         if (string.IsNullOrWhiteSpace(html))
@@ -73,7 +77,9 @@ public sealed partial class GameInfoDownloadService
             return specs;
         }
 
-        string text = HtmlTagRegex().Replace(html, string.Empty);
+        string normalized = HtmlLineBreakRegex().Replace(html, "\n");
+        string text = HtmlTagRegex().Replace(normalized, string.Empty);
+        text = WebUtility.HtmlDecode(text);
         text = MultiNewlineRegex().Replace(text, "\n").Trim();
         string[] lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
@@ -85,40 +91,78 @@ public sealed partial class GameInfoDownloadService
                 continue;
             }
 
-            if (CpuSpecRegex().IsMatch(t))
+            if (CpuPrefixRegex().Match(t) is { Success: true } cpuMatch)
             {
-                specs["CPU"] = t;
+                _ = specs.TryAdd("CPU", cpuMatch.Groups[1].Value.Trim());
+            }
+            else if (GpuPrefixRegex().Match(t) is { Success: true } gpuMatch)
+            {
+                _ = specs.TryAdd("GPU", gpuMatch.Groups[1].Value.Trim());
+            }
+            else if (RamPrefixRegex().Match(t) is { Success: true } ramMatch)
+            {
+                _ = specs.TryAdd("RAM", ramMatch.Groups[1].Value.Trim());
+            }
+            else if (StoragePrefixRegex().Match(t) is { Success: true } storageMatch)
+            {
+                _ = specs.TryAdd("Storage", storageMatch.Groups[1].Value.Trim());
+            }
+            else if (DirectXPrefixRegex().IsMatch(t))
+            {
+                continue;
+            }
+            else if (CpuSpecRegex().IsMatch(t))
+            {
+                _ = specs.TryAdd("CPU", t);
             }
             else if (GpuSpecRegex().IsMatch(t))
             {
-                specs["GPU"] = t;
+                _ = specs.TryAdd("GPU", t);
             }
             else if (RamSpecRegex().IsMatch(t))
             {
-                specs["RAM"] = t;
+                _ = specs.TryAdd("RAM", t);
             }
             else if (StorageSpecRegex().IsMatch(t))
             {
-                specs["Storage"] = t;
+                _ = specs.TryAdd("Storage", t);
             }
         }
 
         return specs;
     }
 
+    [GeneratedRegex(@"<(?:br\s*/?|/li|/p|/div)\s*>", RegexOptions.IgnoreCase)]
+    private static partial Regex HtmlLineBreakRegex();
+
     [GeneratedRegex("\n+")]
     private static partial Regex MultiNewlineRegex();
 
-    [GeneratedRegex("cpu|processor", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:Processor|CPU)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex CpuPrefixRegex();
+
+    [GeneratedRegex(@"^(?:Graphics|GPU|Video(?:\s+Card)?)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex GpuPrefixRegex();
+
+    [GeneratedRegex(@"^(?:Memory|RAM)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex RamPrefixRegex();
+
+    [GeneratedRegex(@"^(?:Storage|Hard\s+Drive|Disk\s+Space)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex StoragePrefixRegex();
+
+    [GeneratedRegex(@"^DirectX\s*:", RegexOptions.IgnoreCase)]
+    private static partial Regex DirectXPrefixRegex();
+
+    [GeneratedRegex(@"\b(?:cpu|processor)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CpuSpecRegex();
 
-    [GeneratedRegex("gpu|graphics|video|directx", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:gpu|graphics|video\s+card)\b", RegexOptions.IgnoreCase)]
     private static partial Regex GpuSpecRegex();
 
-    [GeneratedRegex("memory|ram|gb", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:memory|ram)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RamSpecRegex();
 
-    [GeneratedRegex("storage|disk|space", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:storage|hard\s+drive|disk\s+space)\b", RegexOptions.IgnoreCase)]
     private static partial Regex StorageSpecRegex();
 
     private static string FormatRequirements(string gameName, Dictionary<string, Dictionary<string, string>> requirements)

@@ -280,10 +280,14 @@ public sealed partial class TransferQueueViewModel
                 "Resume Queue",
                 "Discard");
 
-            await _queuePersistenceService.ClearAllAsync();
-
-            if (!resume || IsDisposed)
+            if (IsDisposed)
             {
+                return;
+            }
+
+            if (!resume)
+            {
+                await _queuePersistenceService.ClearAllAsync();
                 StatusMessage = "Discarded previous transfer queue.";
                 return;
             }
@@ -301,12 +305,19 @@ public sealed partial class TransferQueueViewModel
                     continue;
                 }
 
-                _ = _transferQueueService.Enqueue(batch.Items, liveDrive, batch.DestinationPath);
+                await _queuePersistenceService.RemovePendingItemAsync(batch.QueueItemId);
+                _ = batch.VerificationModeOverride is { } verificationOverride
+                    ? _transferQueueService.Enqueue(
+                        batch.Items,
+                        liveDrive,
+                        batch.DestinationPath,
+                        new TransferEnqueueOptions(IsDryRun: false, VerificationModeOverride: verificationOverride))
+                    : _transferQueueService.Enqueue(batch.Items, liveDrive, batch.DestinationPath);
                 resumedCount++;
             }
 
             StatusMessage = skippedDisconnected > 0
-                ? $"Resumed {resumedCount} batch(es); skipped {skippedDisconnected} batch(es) whose target drive is not connected."
+                ? $"Resumed {resumedCount} batch(es); kept {skippedDisconnected} batch(es) waiting for disconnected drive(s)."
                 : $"Resumed {resumedCount} previous transfer batch(es).";
         }
         catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)

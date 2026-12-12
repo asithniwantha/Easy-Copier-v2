@@ -4,6 +4,7 @@ using EasyCopier.Features.History;
 using EasyCopier.Features.Shell;
 using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Features.SmartAdder;
+using EasyCopier.Shared.Persistence;
 using EasyCopier.Shared.Platform;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
@@ -282,6 +283,11 @@ public partial class App : Application
 
         _servicesDisposed = true;
         MainWindow = null;
+
+        if (_serviceProvider is not null)
+        {
+            _serviceProvider.GetService<ISqliteConnectionFactory>()?.CheckpointWal();
+        }
 
         if (_serviceProvider is IDisposable disposable)
         {
