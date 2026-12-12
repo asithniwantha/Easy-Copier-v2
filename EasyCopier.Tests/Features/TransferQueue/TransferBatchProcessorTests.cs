@@ -538,4 +538,44 @@ public sealed class TransferBatchProcessorTests : IDisposable
         Assert.Equal(62.5, reportedPercentages[2], precision: 2);
         Assert.Equal(100.0, reportedPercentages[3], precision: 2);
     }
+
+    [Fact]
+    public void ExceedsLegacyMaxPath_DetectsLongRootAndNestedPaths()
+    {
+        Assert.False(TransferBatchProcessor.ExceedsLegacyMaxPath(
+            @"C:\Src\Game",
+            @"E:\Games\Game",
+            new SourceTreeSnapshot(["sub"], [new SourceFileEntry(@"sub\file.bin", 10)], 10)));
+
+        Assert.True(TransferBatchProcessor.ExceedsLegacyMaxPath(
+            @"C:\Src\" + new string('a', 260),
+            @"E:\Games\Game"));
+
+        Assert.True(TransferBatchProcessor.ExceedsLegacyMaxPath(
+            @"C:\Src\Game",
+            @"E:\Games\Game",
+            new SourceTreeSnapshot([], [new SourceFileEntry(new string('b', 255) + ".bin", 10)], 10)));
+    }
+
+    [Fact]
+    public void LongPathTransfer_Over260Chars_BypassesShellCopyEngineAndCopiesViaManagedFallback()
+    {
+        string source = CreateSource("LongGame", ("payload.txt", "managed-long-path-ok"));
+        string longDestParent = Path.Combine(DestRoot, new string('d', 120), new string('e', 120));
+        _ = Directory.CreateDirectory(@"\\?\" + longDestParent);
+
+        TransferOutcome outcome = CreateProcessor(CopyVerificationMode.None).Process(
+            new TransferRequest(
+                [Item("LongGame", source, CopyAction.Default, bytes: 20)],
+                TransferQueueTestFactory.CreateDrive(),
+                longDestParent),
+            null,
+            CancellationToken.None);
+
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Empty(_engine.CopiedNames);
+        string copiedFile = @"\\?\" + Path.Combine(longDestParent, "LongGame", "payload.txt");
+        Assert.True(File.Exists(copiedFile));
+        Assert.Equal("managed-long-path-ok", File.ReadAllText(copiedFile));
+    }
 }

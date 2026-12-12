@@ -11,6 +11,7 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 {
     private const string DatabaseFileName = "history.db";
     private const string BusyTimeoutPragmaSql = "PRAGMA busy_timeout = 5000;";
+    private const string FileConnectionPragmaSql = "PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;";
 
     private readonly bool _isInMemory;
     private int _walConfigured;
@@ -66,7 +67,15 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 
             await using (SqliteCommand timeoutCommand = connection.CreateCommand())
             {
-                timeoutCommand.CommandText = BusyTimeoutPragmaSql;
+                if (_isInMemory)
+                {
+                    timeoutCommand.CommandText = BusyTimeoutPragmaSql;
+                }
+                else
+                {
+                    timeoutCommand.CommandText = FileConnectionPragmaSql;
+                }
+
                 _ = await timeoutCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -74,7 +83,7 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
             {
                 enableWal = true;
                 await using SqliteCommand walCommand = connection.CreateCommand();
-                walCommand.CommandText = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
+                walCommand.CommandText = "PRAGMA journal_mode = WAL;";
                 _ = await walCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -89,6 +98,28 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 
             await connection.DisposeAsync().ConfigureAwait(false);
             throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public void CheckpointWal()
+    {
+        if (_isInMemory || string.IsNullOrWhiteSpace(DatabasePath) || !File.Exists(DatabasePath))
+        {
+            return;
+        }
+
+        try
+        {
+            using SqliteConnection connection = CreateConnection();
+            connection.Open();
+            using SqliteCommand cmd = connection.CreateCommand();
+            cmd.CommandText = "PRAGMA busy_timeout = 5000; PRAGMA wal_checkpoint(TRUNCATE);";
+            _ = cmd.ExecuteNonQuery();
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // Best-effort checkpoint during shutdown; WAL remains valid on next startup if locked.
         }
     }
 }

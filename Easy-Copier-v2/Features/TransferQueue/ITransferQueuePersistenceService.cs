@@ -1,4 +1,5 @@
 using EasyCopier.Features.TransferQueue.Models;
+using EasyCopier.Shared.Configuration;
 
 namespace EasyCopier.Features.TransferQueue;
 
@@ -10,7 +11,8 @@ public sealed record PersistedTransferQueueBatch(
     IReadOnlyList<TransferItem> Items,
     RemovableDrive TargetDrive,
     string DestinationPath,
-    DateTime EnqueuedAtUtc);
+    DateTime EnqueuedAtUtc,
+    CopyVerificationMode? VerificationModeOverride = null);
 
 /// <summary>
 /// Persists pending transfer queue items in SQLite so interrupted queues can be resumed on startup.

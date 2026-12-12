@@ -22,6 +22,7 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
     private const int MaxImageAttempts = 3;
     private const int DefaultMaxDownloadParallelism = 3;
     private const string NegativeCacheFileName = "negative_cache.json";
+    private static readonly TimeSpan ApiRequestTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ImageRequestTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan DefaultMinHostInterval = TimeSpan.FromMilliseconds(250);
@@ -37,6 +38,27 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         public void Dispose() => Gate.Dispose();
     }
 
+    private sealed class SteamGameLookupContext : IDisposable
+    {
+        public bool AppIdResolved { get; set; }
+
+        public string? AppId { get; set; }
+
+        public bool AppIdNetworkFailed { get; set; }
+
+        public bool AppDetailsFetched { get; set; }
+
+        public JsonDocument? AppDetailsDoc { get; set; }
+
+        public bool AppDetailsNetworkFailed { get; set; }
+
+        public void Dispose()
+        {
+            AppDetailsDoc?.Dispose();
+            AppDetailsDoc = null;
+        }
+    }
+
     private readonly ILogger<GameInfoDownloadService> _logger;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsClient;
@@ -50,7 +72,12 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
     private readonly ConcurrentDictionary<string, DateTimeOffset> _negativeCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _negativeCacheLock = new();
     private int _negativeCacheLoaded;
+    private int _negativeCacheDirty;
+    private int _activeBatchDepth;
+    private int _negativeCacheWriteCount;
     private int _isDisposed;
+
+    internal int NegativeCacheWriteCount => Volatile.Read(ref _negativeCacheWriteCount);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GameInfoDownloadService"/> class.
@@ -119,81 +146,104 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         ArgumentNullException.ThrowIfNull(sourceFolders);
 
         AppSettings settings = await LoadEffectiveSettingsAsync().ConfigureAwait(false);
+        _ = Interlocked.Increment(ref _activeBatchDepth);
 
-        foreach (string sourceFolder in sourceFolders)
+        try
         {
-            if (cancellationToken.IsCancellationRequested)
+            foreach (string sourceFolder in sourceFolders)
             {
-                break;
-            }
-
-            if (!Directory.Exists(sourceFolder))
-            {
-                _logger.LogWarning("Source folder does not exist: {Path}", sourceFolder);
-                progress?.Report($"Skipping inaccessible: {sourceFolder}");
-                continue;
-            }
-
-            try
-            {
-                progress?.Report($"Scanning: {sourceFolder}");
-                string[] initialSubdirectories = await Task.Run(
-                    () => Directory.GetDirectories(sourceFolder, "*", SearchOption.TopDirectoryOnly),
-                    cancellationToken).ConfigureAwait(false);
-
-                List<string> foldersToProcess = [];
-                foreach (string subdir in initialSubdirectories)
-                {
-                    string folderName = Path.GetFileName(subdir).TrimEnd();
-                    if (folderName.EndsWith("collection", StringComparison.OrdinalIgnoreCase))
-                    {
-                        try
-                        {
-                            string[] collectionSubdirectories = await Task.Run(
-                                () => Directory.GetDirectories(subdir, "*", SearchOption.TopDirectoryOnly),
-                                cancellationToken).ConfigureAwait(false);
-                            foldersToProcess.AddRange(collectionSubdirectories);
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
-                        {
-                            _logger.LogWarning(ex, "Error reading collection folder: {Path}", subdir);
-                        }
-                    }
-                    else
-                    {
-                        foldersToProcess.Add(subdir);
-                    }
-                }
-
-                int completedCount = 0;
-                int totalCount = foldersToProcess.Count;
-                ParallelOptions options = new()
-                {
-                    MaxDegreeOfParallelism = _maxDownloadParallelism,
-                    CancellationToken = cancellationToken
-                };
-
-                try
-                {
-                    await Parallel.ForEachAsync(foldersToProcess, options, async (gameFolder, ct) =>
-                    {
-                        string gameName = Path.GetFileName(gameFolder);
-                        int current = Interlocked.Increment(ref completedCount);
-                        progress?.Report($"[{current}/{totalCount}] Processing: {gameName}");
-
-                        await ProcessGameAsync(gameName, gameFolder, settings, overwriteExistingCovers, ct).ConfigureAwait(false);
-                    }).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                if (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
+
+                if (!Directory.Exists(sourceFolder))
+                {
+                    _logger.LogWarning("Source folder does not exist: {Path}", sourceFolder);
+                    progress?.Report($"Skipping inaccessible: {sourceFolder}");
+                    continue;
+                }
+
+                try
+                {
+                    progress?.Report($"Scanning: {sourceFolder}");
+                    string[] initialSubdirectories = await Task.Run(
+                        () => Directory.GetDirectories(sourceFolder, "*", SearchOption.TopDirectoryOnly),
+                        cancellationToken).ConfigureAwait(false);
+
+                    List<string> foldersToProcess = [];
+                    foreach (string subdir in initialSubdirectories)
+                    {
+                        if (GameScannerService.IsExcludedFolder(subdir))
+                        {
+                            _logger.LogDebug("Excluded folder skipped from metadata lookup: {Path}", subdir);
+                            continue;
+                        }
+
+                        string folderName = Path.GetFileName(subdir).TrimEnd();
+                        if (folderName.EndsWith("collection", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                string[] collectionSubdirectories = await Task.Run(
+                                    () => Directory.GetDirectories(subdir, "*", SearchOption.TopDirectoryOnly),
+                                    cancellationToken).ConfigureAwait(false);
+                                foreach (string collSubdir in collectionSubdirectories)
+                                {
+                                    if (!GameScannerService.IsExcludedFolder(collSubdir))
+                                    {
+                                        foldersToProcess.Add(collSubdir);
+                                    }
+                                }
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+                            {
+                                _logger.LogWarning(ex, "Error reading collection folder: {Path}", subdir);
+                            }
+                        }
+                        else
+                        {
+                            foldersToProcess.Add(subdir);
+                        }
+                    }
+
+                    int completedCount = 0;
+                    int totalCount = foldersToProcess.Count;
+                    ParallelOptions options = new()
+                    {
+                        MaxDegreeOfParallelism = _maxDownloadParallelism,
+                        CancellationToken = cancellationToken
+                    };
+
+                    try
+                    {
+                        await Parallel.ForEachAsync(foldersToProcess, options, async (gameFolder, ct) =>
+                        {
+                            string gameName = Path.GetFileName(gameFolder);
+                            int current = Interlocked.Increment(ref completedCount);
+                            progress?.Report($"[{current}/{totalCount}] Processing: {gameName}");
+
+                            await ProcessGameAsync(gameName, gameFolder, settings, overwriteExistingCovers, ct).ConfigureAwait(false);
+                        }).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException or HttpRequestException or JsonException
+                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    _logger.LogError(ex, "Error processing source folder: {Path}", sourceFolder);
+                    progress?.Report($"Error processing: {sourceFolder}");
+                }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException or HttpRequestException or JsonException
-                || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _activeBatchDepth) == 0)
             {
-                _logger.LogError(ex, "Error processing source folder: {Path}", sourceFolder);
-                progress?.Report($"Error processing: {sourceFolder}");
+                FlushNegativeCacheIfDirty();
             }
         }
 
@@ -241,9 +291,10 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         bool overwriteExistingCovers,
         CancellationToken cancellationToken)
     {
-        await DownloadRequirementsAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
-        await DownloadCoverAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
-        await DownloadCategoriesAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken).ConfigureAwait(false);
+        using SteamGameLookupContext steamContext = new();
+        await DownloadRequirementsAsync(gameName, gameFolder, settings, overwriteExistingCovers, steamContext, cancellationToken).ConfigureAwait(false);
+        _ = await DownloadCoverAsync(gameName, gameFolder, settings, overwriteExistingCovers, cancellationToken, steamContext).ConfigureAwait(false);
+        await DownloadCategoriesAsync(gameName, gameFolder, settings, overwriteExistingCovers, steamContext, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task DownloadRequirementsAsync(
@@ -251,6 +302,7 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         string gameFolder,
         AppSettings settings,
         bool forceRefresh,
+        SteamGameLookupContext? steamContext,
         CancellationToken cancellationToken)
     {
         if (!settings.UseSteamMetadataSource)
@@ -281,7 +333,7 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
 
         try
         {
-            Dictionary<string, Dictionary<string, string>>? reqs = await FetchSteamRequirementsAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
+            (Dictionary<string, Dictionary<string, string>>? reqs, bool networkFailed) = await FetchSteamRequirementsAsync(gameName, settings, steamContext, cancellationToken).ConfigureAwait(false);
             if (reqs != null)
             {
                 string formatted = FormatRequirements(gameName, reqs);
@@ -294,13 +346,13 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                 await File.WriteAllTextAsync(reqFile, formatted, cancellationToken).ConfigureAwait(false);
                 ClearNegativeResult(negativeKey);
             }
-            else if (!cancellationToken.IsCancellationRequested)
+            else if (!networkFailed && !cancellationToken.IsCancellationRequested)
             {
                 RecordNegativeResult(negativeKey);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or UriFormatException
-            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning(ex, "Failed to download requirements for {GameName}", gameName);
         }
@@ -311,7 +363,8 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         string gameFolder,
         AppSettings settings,
         bool overwriteExisting,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SteamGameLookupContext? steamContext = null)
     {
         string coverPath = GameMetadataStorage.GetCoverPath(gameFolder, _customMetadataRootPath);
         string? existingCover = GameMetadataStorage.ResolveOrMigrateFile(
@@ -350,6 +403,16 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
 
         try
         {
+            if (settings.UseSteamMetadataSource)
+            {
+                string? appId = await GetOrResolveSteamAppIdAsync(gameName, settings, steamContext, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(appId) && await TryFetchSteamCoverAsync(appId, coverPath, cancellationToken).ConfigureAwait(false))
+                {
+                    ClearNegativeResult(negativeKey);
+                    return true;
+                }
+            }
+
             IReadOnlyList<string> candidates = GameTitleSanitizer.GenerateSearchCandidates(gameName);
 
             // Candidates are only used to search; every result is scored against the full cleaned title.
@@ -366,16 +429,6 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                     break;
                 }
 
-                if (settings.UseSteamMetadataSource)
-                {
-                    string? appId = await FetchSteamAppIdAsync(candidate, settings, cancellationToken, scoreTitle).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(appId) && await TryFetchSteamCoverAsync(appId, coverPath, cancellationToken).ConfigureAwait(false))
-                    {
-                        ClearNegativeResult(negativeKey);
-                        return true;
-                    }
-                }
-
                 if ((settings.UseCheapSharkMetadataSource && await TryFetchCheapSharkCoverAsync(candidate, scoreTitle, coverPath, settings, cancellationToken).ConfigureAwait(false))
                     || (settings.UseGogMetadataSource && await TryFetchGogCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
                     || (settings.UsePcGamingWikiMetadataSource && await TryFetchPcgwCoverAsync(candidate, scoreTitle, coverPath, cancellationToken).ConfigureAwait(false))
@@ -389,13 +442,14 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                 }
             }
 
-            if (!hasValidCover && !cancellationToken.IsCancellationRequested)
+            bool steamFailedOverNetwork = steamContext is not null && (steamContext.AppIdNetworkFailed || steamContext.AppDetailsNetworkFailed);
+            if (!hasValidCover && !steamFailedOverNetwork && !cancellationToken.IsCancellationRequested)
             {
                 RecordNegativeResult(negativeKey);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException or UriFormatException
-            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning(ex, "Failed to download cover for {GameName}", gameName);
         }
@@ -472,17 +526,17 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
             TimeSpan retryDelay = TimeSpan.FromMilliseconds(500 * Math.Pow(2, attempt - 1));
             try
             {
-                using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeoutCts.CancelAfter(ImageRequestTimeout);
-
                 using HttpResponseMessage response = await SendThrottledGetAsync(
                     uri,
                     HttpCompletionOption.ResponseHeadersRead,
-                    timeoutCts.Token).ConfigureAwait(false);
+                    cancellationToken,
+                    ImageRequestTimeout).ConfigureAwait(false);
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return await ReadLimitedAsync(response, uri, timeoutCts.Token).ConfigureAwait(false);
+                    using CancellationTokenSource readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    readCts.CancelAfter(ImageRequestTimeout);
+                    return await ReadLimitedAsync(response, uri, readCts.Token).ConfigureAwait(false);
                 }
 
                 if (!IsTransientStatus(response.StatusCode))
@@ -554,7 +608,8 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
     private async Task<HttpResponseMessage> SendThrottledGetAsync(
         Uri uri,
         HttpCompletionOption completionOption,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? requestTimeout = null)
     {
         HostThrottleState state = _hostThrottles.GetOrAdd(uri.Host, static _ => new HostThrottleState());
         await state.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -571,28 +626,41 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
             {
                 state.NextAllowedUtc = now + _minHostInterval;
             }
-
-            HttpResponseMessage response = await _httpClient
-                .GetAsync(uri, completionOption, cancellationToken)
-                .ConfigureAwait(false);
-
-            if (response.StatusCode == HttpStatusCode.TooManyRequests
-                && response.Headers.RetryAfter?.Delta is TimeSpan serverDelay)
-            {
-                TimeSpan clamped = serverDelay < MaxRetryDelay ? serverDelay : MaxRetryDelay;
-                DateTimeOffset backoffUntil = _timeProvider.GetUtcNow() + clamped;
-                if (backoffUntil > state.NextAllowedUtc)
-                {
-                    state.NextAllowedUtc = backoffUntil;
-                }
-            }
-
-            return response;
         }
         finally
         {
             _ = state.Gate.Release();
         }
+
+        using CancellationTokenSource requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestCts.CancelAfter(requestTimeout ?? ApiRequestTimeout);
+
+        HttpResponseMessage response = await _httpClient
+            .GetAsync(uri, completionOption, requestCts.Token)
+            .ConfigureAwait(false);
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests
+            && response.Headers.RetryAfter?.Delta is TimeSpan serverDelay)
+        {
+            TimeSpan clamped = serverDelay < MaxRetryDelay ? serverDelay : MaxRetryDelay;
+            DateTimeOffset backoffUntil = _timeProvider.GetUtcNow() + clamped;
+            if (state.Gate.Wait(0))
+            {
+                try
+                {
+                    if (backoffUntil > state.NextAllowedUtc)
+                    {
+                        state.NextAllowedUtc = backoffUntil;
+                    }
+                }
+                finally
+                {
+                    _ = state.Gate.Release();
+                }
+            }
+        }
+
+        return response;
     }
 
     private static string BuildNegativeCacheKey(string kind, string gameFolder) =>
@@ -677,13 +745,29 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
 
         EnsureNegativeCacheLoaded();
         _negativeCache[key] = _timeProvider.GetUtcNow() + _negativeCacheTtl;
-        PersistNegativeCache();
+        _ = Interlocked.Exchange(ref _negativeCacheDirty, 1);
+        if (Volatile.Read(ref _activeBatchDepth) == 0)
+        {
+            FlushNegativeCacheIfDirty();
+        }
     }
 
     private void ClearNegativeResult(string key)
     {
         EnsureNegativeCacheLoaded();
         if (_negativeCache.TryRemove(key, out _))
+        {
+            _ = Interlocked.Exchange(ref _negativeCacheDirty, 1);
+            if (Volatile.Read(ref _activeBatchDepth) == 0)
+            {
+                FlushNegativeCacheIfDirty();
+            }
+        }
+    }
+
+    private void FlushNegativeCacheIfDirty()
+    {
+        if (Interlocked.Exchange(ref _negativeCacheDirty, 0) != 0)
         {
             PersistNegativeCache();
         }
@@ -711,6 +795,7 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
                 string json = JsonSerializer.Serialize(active, NegativeCacheJsonOptions);
                 File.WriteAllText(tempPath, json);
                 File.Move(tempPath, path, overwrite: true);
+                _ = Interlocked.Increment(ref _negativeCacheWriteCount);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or SecurityException)
             {
@@ -737,6 +822,8 @@ public sealed partial class GameInfoDownloadService : IGameInfoDownloadService, 
         {
             return;
         }
+
+        FlushNegativeCacheIfDirty();
 
         foreach (HostThrottleState state in _hostThrottles.Values)
         {

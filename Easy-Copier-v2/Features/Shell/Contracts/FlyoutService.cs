@@ -24,7 +24,14 @@ public sealed class FlyoutService : IFlyoutService
     /// <inheritdoc />
     public void HandleOpenFolderClick(object sender)
     {
-        if (sender is Button { DataContext: GameEntry entry } && !string.IsNullOrEmpty(entry.FolderPath))
+        GameEntry? entry = sender switch
+        {
+            GameEntry direct => direct,
+            FrameworkElement { DataContext: GameEntry dataContextEntry } => dataContextEntry,
+            _ => null
+        };
+
+        if (entry is not null && !string.IsNullOrEmpty(entry.FolderPath))
         {
             _processService.OpenInExplorer(entry.FolderPath);
         }

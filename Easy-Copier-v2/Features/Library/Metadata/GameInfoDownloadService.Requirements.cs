@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -13,37 +14,124 @@ namespace EasyCopier.Features.Library.Metadata;
 /// </summary>
 public sealed partial class GameInfoDownloadService
 {
-    private async Task<Dictionary<string, Dictionary<string, string>>?> FetchSteamRequirementsAsync(
+    private async Task<string?> GetOrResolveSteamAppIdAsync(
         string gameName,
         AppSettings settings,
+        SteamGameLookupContext? context,
         CancellationToken cancellationToken)
     {
-        string? appId = await FetchSteamAppIdAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
-        if (appId == null)
+        if (context is not null && context.AppIdResolved)
         {
-            return null;
+            return context.AppId;
+        }
+
+        (string? appId, bool networkFailed) = await FetchSteamAppIdWithStatusAsync(gameName, settings, cancellationToken).ConfigureAwait(false);
+        if (context is not null)
+        {
+            context.AppId = appId;
+            context.AppIdNetworkFailed = networkFailed;
+            context.AppIdResolved = true;
+        }
+
+        return appId;
+    }
+
+    private async Task<(JsonElement? Data, bool NetworkFailed)> GetOrFetchSteamAppDetailsAsync(
+        string appId,
+        SteamGameLookupContext? context,
+        CancellationToken cancellationToken)
+    {
+        if (context is not null && context.AppDetailsFetched)
+        {
+            return (ExtractSteamAppData(context.AppDetailsDoc, appId), context.AppDetailsNetworkFailed);
         }
 
         Uri url = new($"https://store.steampowered.com/api/appdetails?appids={appId}");
-        using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        JsonDocument? doc = null;
+        bool networkFailed = false;
+
+        try
+        {
+            using HttpResponseMessage response = await SendThrottledGetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                doc = JsonDocument.Parse(content);
+            }
+            else if (IsTransientStatus(response.StatusCode))
+            {
+                networkFailed = true;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            networkFailed = true;
+            _logger.LogWarning(ex, "Steam appdetails request failed for appId {AppId}", appId);
+        }
+        catch (Exception ex) when (ex is JsonException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException)
+        {
+            _logger.LogWarning(ex, "Steam appdetails parse failed for appId {AppId}", appId);
+        }
+
+        if (context is not null)
+        {
+            context.AppDetailsDoc?.Dispose();
+            context.AppDetailsDoc = doc;
+            context.AppDetailsNetworkFailed = networkFailed;
+            context.AppDetailsFetched = true;
+            return (ExtractSteamAppData(doc, appId), networkFailed);
+        }
+
+        try
+        {
+            return (ExtractSteamAppData(doc, appId), networkFailed);
+        }
+        finally
+        {
+            // Callers passing null context don't retain the JsonDocument; SteamAppDetails isn't used across methods without context.
+        }
+    }
+
+    private static JsonElement? ExtractSteamAppData(JsonDocument? doc, string appId)
+    {
+        if (doc is null
+            || !doc.RootElement.TryGetProperty(appId, out JsonElement appData)
+            || !appData.TryGetProperty("success", out JsonElement successProp)
+            || !successProp.GetBoolean()
+            || !appData.TryGetProperty("data", out JsonElement data))
         {
             return null;
         }
 
-        string content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        using JsonDocument doc = JsonDocument.Parse(content);
-        if (!doc.RootElement.TryGetProperty(appId, out JsonElement appData) || !appData.GetProperty("success").GetBoolean())
+        return data.Clone();
+    }
+
+    private async Task<(Dictionary<string, Dictionary<string, string>>? Requirements, bool NetworkFailed)> FetchSteamRequirementsAsync(
+        string gameName,
+        AppSettings settings,
+        SteamGameLookupContext? steamContext,
+        CancellationToken cancellationToken)
+    {
+        string? appId = await GetOrResolveSteamAppIdAsync(gameName, settings, steamContext, cancellationToken).ConfigureAwait(false);
+        if (appId == null)
         {
-            return null;
+            return (null, steamContext?.AppIdNetworkFailed ?? false);
         }
 
-        JsonElement data = appData.GetProperty("data");
+        (JsonElement? data, bool networkFailed) = await GetOrFetchSteamAppDetailsAsync(appId, steamContext, cancellationToken).ConfigureAwait(false);
+        if (!data.HasValue)
+        {
+            return (null, networkFailed);
+        }
+
         Dictionary<string, Dictionary<string, string>> requirements = [];
 
-        if (data.TryGetProperty("pc_requirements", out JsonElement pcReqs))
+        if (data.Value.TryGetProperty("pc_requirements", out JsonElement pcReqs)
+            && pcReqs.ValueKind == JsonValueKind.Object)
         {
-            if (pcReqs.TryGetProperty("minimum", out JsonElement minProp))
+            if (pcReqs.TryGetProperty("minimum", out JsonElement minProp)
+                && minProp.ValueKind == JsonValueKind.String)
             {
                 Dictionary<string, string> parsed = ParseSteamRequirements(minProp.GetString());
                 if (parsed.Count > 0)
@@ -52,7 +140,8 @@ public sealed partial class GameInfoDownloadService
                 }
             }
 
-            if (pcReqs.TryGetProperty("recommended", out JsonElement recProp))
+            if (pcReqs.TryGetProperty("recommended", out JsonElement recProp)
+                && recProp.ValueKind == JsonValueKind.String)
             {
                 Dictionary<string, string> parsed = ParseSteamRequirements(recProp.GetString());
                 if (parsed.Count > 0)
@@ -62,10 +151,10 @@ public sealed partial class GameInfoDownloadService
             }
         }
 
-        return requirements.Count > 0 ? requirements : null;
+        return (requirements.Count > 0 ? requirements : null, networkFailed);
     }
 
-    private static Dictionary<string, string> ParseSteamRequirements(string? html)
+    internal static Dictionary<string, string> ParseSteamRequirements(string? html)
     {
         Dictionary<string, string> specs = [];
         if (string.IsNullOrWhiteSpace(html))
@@ -73,7 +162,9 @@ public sealed partial class GameInfoDownloadService
             return specs;
         }
 
-        string text = HtmlTagRegex().Replace(html, string.Empty);
+        string normalized = HtmlLineBreakRegex().Replace(html, "\n");
+        string text = HtmlTagRegex().Replace(normalized, string.Empty);
+        text = WebUtility.HtmlDecode(text);
         text = MultiNewlineRegex().Replace(text, "\n").Trim();
         string[] lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
@@ -85,40 +176,78 @@ public sealed partial class GameInfoDownloadService
                 continue;
             }
 
-            if (CpuSpecRegex().IsMatch(t))
+            if (CpuPrefixRegex().Match(t) is { Success: true } cpuMatch)
             {
-                specs["CPU"] = t;
+                _ = specs.TryAdd("CPU", cpuMatch.Groups[1].Value.Trim());
+            }
+            else if (GpuPrefixRegex().Match(t) is { Success: true } gpuMatch)
+            {
+                _ = specs.TryAdd("GPU", gpuMatch.Groups[1].Value.Trim());
+            }
+            else if (RamPrefixRegex().Match(t) is { Success: true } ramMatch)
+            {
+                _ = specs.TryAdd("RAM", ramMatch.Groups[1].Value.Trim());
+            }
+            else if (StoragePrefixRegex().Match(t) is { Success: true } storageMatch)
+            {
+                _ = specs.TryAdd("Storage", storageMatch.Groups[1].Value.Trim());
+            }
+            else if (DirectXPrefixRegex().IsMatch(t))
+            {
+                continue;
+            }
+            else if (CpuSpecRegex().IsMatch(t))
+            {
+                _ = specs.TryAdd("CPU", t);
             }
             else if (GpuSpecRegex().IsMatch(t))
             {
-                specs["GPU"] = t;
+                _ = specs.TryAdd("GPU", t);
             }
             else if (RamSpecRegex().IsMatch(t))
             {
-                specs["RAM"] = t;
+                _ = specs.TryAdd("RAM", t);
             }
             else if (StorageSpecRegex().IsMatch(t))
             {
-                specs["Storage"] = t;
+                _ = specs.TryAdd("Storage", t);
             }
         }
 
         return specs;
     }
 
+    [GeneratedRegex(@"<(?:br\s*/?|/li|/p|/div)\s*>", RegexOptions.IgnoreCase)]
+    private static partial Regex HtmlLineBreakRegex();
+
     [GeneratedRegex("\n+")]
     private static partial Regex MultiNewlineRegex();
 
-    [GeneratedRegex("cpu|processor", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:Processor|CPU)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex CpuPrefixRegex();
+
+    [GeneratedRegex(@"^(?:Graphics|GPU|Video(?:\s+Card)?)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex GpuPrefixRegex();
+
+    [GeneratedRegex(@"^(?:Memory|RAM)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex RamPrefixRegex();
+
+    [GeneratedRegex(@"^(?:Storage|Hard\s+Drive|Disk\s+Space)\s*:\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex StoragePrefixRegex();
+
+    [GeneratedRegex(@"^DirectX\s*:", RegexOptions.IgnoreCase)]
+    private static partial Regex DirectXPrefixRegex();
+
+    [GeneratedRegex(@"\b(?:cpu|processor)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CpuSpecRegex();
 
-    [GeneratedRegex("gpu|graphics|video|directx", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:gpu|graphics|video\s+card)\b", RegexOptions.IgnoreCase)]
     private static partial Regex GpuSpecRegex();
 
-    [GeneratedRegex("memory|ram|gb", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:memory|ram)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RamSpecRegex();
 
-    [GeneratedRegex("storage|disk|space", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:storage|hard\s+drive|disk\s+space)\b", RegexOptions.IgnoreCase)]
     private static partial Regex StorageSpecRegex();
 
     private static string FormatRequirements(string gameName, Dictionary<string, Dictionary<string, string>> requirements)
@@ -161,11 +290,7 @@ public sealed partial class GameInfoDownloadService
         return sb.ToString();
     }
 
-    /// <summary>
-    /// Finds the Steam app id for a title. Candidates derived from <paramref name="gameName"/> are used only for searching;
-    /// results are scored against <paramref name="scoreTitle"/> (defaults to the cleaned <paramref name="gameName"/>).
-    /// </summary>
-    private async Task<string?> FetchSteamAppIdAsync(
+    private async Task<(string? AppId, bool NetworkFailed)> FetchSteamAppIdWithStatusAsync(
         string gameName,
         AppSettings settings,
         CancellationToken cancellationToken,
@@ -173,7 +298,7 @@ public sealed partial class GameInfoDownloadService
     {
         if (string.IsNullOrWhiteSpace(gameName))
         {
-            return null;
+            return (null, false);
         }
 
         string targetTitle = string.IsNullOrWhiteSpace(scoreTitle) ? GameTitleSanitizer.CleanTitle(gameName) : scoreTitle;
@@ -185,6 +310,7 @@ public sealed partial class GameInfoDownloadService
         IReadOnlyList<string> candidates = GameTitleSanitizer.GenerateSearchCandidates(gameName);
         string? bestAppId = null;
         double bestScore = 0.0;
+        bool anyNetworkFailure = false;
 
         foreach (string candidate in candidates)
         {
@@ -220,7 +346,7 @@ public sealed partial class GameInfoDownloadService
                                             bestAppId = appId;
                                             if (score >= 0.95)
                                             {
-                                                return bestAppId;
+                                                return (bestAppId, false);
                                             }
                                         }
                                     }
@@ -228,16 +354,25 @@ public sealed partial class GameInfoDownloadService
                             }
                         }
                     }
+                    else if (IsTransientStatus(response.StatusCode))
+                    {
+                        anyNetworkFailure = true;
+                    }
                 }
-                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
-                    || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                catch (Exception ex) when (ex is HttpRequestException or IOException
+                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    anyNetworkFailure = true;
+                    _logger.LogDebug(ex, "Steam Community SearchApps failed for candidate: {Candidate}", candidate);
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
                 {
                     _logger.LogDebug(ex, "Steam Community SearchApps failed for candidate: {Candidate}", candidate);
                 }
 
                 if (bestScore >= 0.85 && bestAppId != null)
                 {
-                    return bestAppId;
+                    return (bestAppId, false);
                 }
 
                 try
@@ -265,7 +400,7 @@ public sealed partial class GameInfoDownloadService
                                             bestAppId = appId.ToString(CultureInfo.InvariantCulture);
                                             if (score >= 0.95)
                                             {
-                                                return bestAppId;
+                                                return (bestAppId, false);
                                             }
                                         }
                                     }
@@ -273,16 +408,25 @@ public sealed partial class GameInfoDownloadService
                             }
                         }
                     }
+                    else if (IsTransientStatus(storeResp.StatusCode))
+                    {
+                        anyNetworkFailure = true;
+                    }
                 }
-                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
-                    || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                catch (Exception ex) when (ex is HttpRequestException or IOException
+                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    anyNetworkFailure = true;
+                    _logger.LogDebug(ex, "Steam Store search failed for candidate: {Candidate}", candidate);
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
                 {
                     _logger.LogDebug(ex, "Steam Store search failed for candidate: {Candidate}", candidate);
                 }
 
                 if (bestScore >= 0.80 && bestAppId != null)
                 {
-                    return bestAppId;
+                    return (bestAppId, false);
                 }
             }
 
@@ -313,7 +457,7 @@ public sealed partial class GameInfoDownloadService
                                             bestAppId = steamId;
                                             if (score >= 0.95)
                                             {
-                                                return bestAppId;
+                                                return (bestAppId, false);
                                             }
                                         }
                                     }
@@ -322,8 +466,8 @@ public sealed partial class GameInfoDownloadService
                         }
                     }
                 }
-                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException
-                    || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or IOException
+                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
                     _logger.LogDebug(ex, "CheapShark AppId lookup failed for candidate: {Candidate}", candidate);
                 }
@@ -331,11 +475,11 @@ public sealed partial class GameInfoDownloadService
 
             if (bestAppId != null && bestScore >= 0.65)
             {
-                return bestAppId;
+                return (bestAppId, false);
             }
         }
 
-        return bestAppId;
+        return (bestAppId, bestAppId is null && anyNetworkFailure);
     }
 }
 

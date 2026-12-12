@@ -1,7 +1,10 @@
 using System.Runtime.InteropServices;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Interop;
+using EasyCopier.Shared.Platform;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI;
 
 namespace EasyCopier.Features.TransferQueue;
 
@@ -12,14 +15,17 @@ public sealed class ShellCopyEngine : IShellCopyEngine
 {
     private const uint CopyEngineUserCancelled = 0x80270000;
     private readonly ILogger<ShellCopyEngine> _logger;
+    private readonly IAppWindowContext? _appWindowContext;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ShellCopyEngine"/> class.
     /// </summary>
-    public ShellCopyEngine(ILogger<ShellCopyEngine> logger)
+    [ActivatorUtilitiesConstructor]
+    public ShellCopyEngine(ILogger<ShellCopyEngine> logger, IAppWindowContext? appWindowContext = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _appWindowContext = appWindowContext;
     }
 
     /// <inheritdoc />
@@ -43,8 +49,9 @@ public sealed class ShellCopyEngine : IShellCopyEngine
             fileOpObj = CreateFileOperation();
             IFileOperation fileOp = (IFileOperation)fileOpObj;
 
-            FILEOP_FLAGS flags = FILEOP_FLAGS.FOF_NOCONFIRMATION | FILEOP_FLAGS.FOFX_SHOWELEVATIONPROMPT;
+            FILEOP_FLAGS flags = FILEOP_FLAGS.FOF_NOCONFIRMATION | FILEOP_FLAGS.FOF_NOERRORUI | FILEOP_FLAGS.FOFX_SHOWELEVATIONPROMPT;
             _ = fileOp.SetOperationFlags(flags);
+            ApplyOwnerWindow(fileOp);
 
             FileOperationInterop.SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItem).GUID, out targetItem);
             _ = fileOp.DeleteItem(targetItem, null);
@@ -88,8 +95,12 @@ public sealed class ShellCopyEngine : IShellCopyEngine
             fileOpObj = CreateFileOperation();
             fileOp = (IFileOperation)fileOpObj;
 
-            FILEOP_FLAGS flags = FILEOP_FLAGS.FOF_NOCONFIRMMKDIR | FILEOP_FLAGS.FOFX_SHOWELEVATIONPROMPT;
+            FILEOP_FLAGS flags = FILEOP_FLAGS.FOF_NOCONFIRMMKDIR
+                               | FILEOP_FLAGS.FOF_NOCONFIRMATION
+                               | FILEOP_FLAGS.FOF_NOERRORUI
+                               | FILEOP_FLAGS.FOFX_SHOWELEVATIONPROMPT;
             _ = fileOp.SetOperationFlags(flags);
+            ApplyOwnerWindow(fileOp);
 
             IFileOperationProgressSink sink = new FileOperationProgressSink(progress, totalBytes, cancellationToken);
             _ = fileOp.Advise(sink, out cookie);
@@ -120,6 +131,29 @@ public sealed class ShellCopyEngine : IShellCopyEngine
             ReleaseCom(sourceItem);
             ReleaseCom(destFolderItem);
             ReleaseCom(fileOpObj);
+        }
+    }
+
+    private void ApplyOwnerWindow(IFileOperation fileOp)
+    {
+        if (_appWindowContext is null)
+        {
+            return;
+        }
+
+        WindowId windowId = _appWindowContext.ActiveWindowId;
+        if (windowId.Value == 0)
+        {
+            windowId = _appWindowContext.MainWindowId;
+        }
+
+        if (windowId.Value != 0)
+        {
+            nint hwnd = Win32Interop.GetWindowFromWindowId(windowId);
+            if (hwnd != IntPtr.Zero)
+            {
+                _ = fileOp.SetOwnerWindow(hwnd);
+            }
         }
     }
 

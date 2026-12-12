@@ -184,5 +184,47 @@ public sealed class DriveValidationAndVerificationTests : IDisposable
         Assert.False(tailFail.IsSuccess);
         Assert.Contains("large-dst.bin", tailFail.MismatchedFiles![0], StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task VerificationService_VerifyDirectory_ReportsIntermediateSubFileProgressForMultiChunkFile()
+    {
+        string srcDir = Path.Combine(_tempRoot, "ProgressSrc");
+        string dstDir = Path.Combine(_tempRoot, "ProgressDst");
+        _ = Directory.CreateDirectory(Path.Combine(srcDir, "Sub"));
+        _ = Directory.CreateDirectory(Path.Combine(dstDir, "Sub"));
+
+        // > 3 MiB spans 4 sequential 1 MiB chunk reads so sub-file progress callbacks fire repeatedly.
+        byte[] data = new byte[(3 * 1024 * 1024) + 512];
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = (byte)(i % 241);
+        }
+
+        await File.WriteAllBytesAsync(Path.Combine(srcDir, "Sub", "large.bin"), data);
+        await File.WriteAllBytesAsync(Path.Combine(dstDir, "Sub", "large.bin"), data);
+
+        VerificationService service = new(NullLogger<VerificationService>.Instance, TimeSpan.Zero);
+        List<double> reported = [];
+        IProgress<double> progress = new SynchronousProgressRecorder(reported.Add);
+
+        VerificationResult result = await service.VerifyCopyAsync(
+            srcDir,
+            dstDir,
+            CopyVerificationMode.FastXxHash64,
+            progress);
+
+        Assert.True(result.IsSuccess);
+        Assert.True(reported.Count(p => p > 0.0 && p < 100.0) >= 2, $"Expected >=2 intermediate progress values, got [{string.Join(", ", reported)}].");
+        Assert.Equal(100.0, reported[^1]);
+        for (int i = 1; i < reported.Count; i++)
+        {
+            Assert.True(reported[i] >= reported[i - 1], $"Progress decreased at index {i}: {reported[i - 1]} -> {reported[i]}");
+        }
+    }
+
+    private sealed class SynchronousProgressRecorder(Action<double> onReport) : IProgress<double>
+    {
+        public void Report(double value) => onReport(value);
+    }
 }
 

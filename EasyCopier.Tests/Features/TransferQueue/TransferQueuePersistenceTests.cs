@@ -203,4 +203,171 @@ public sealed class TransferQueuePersistenceTests : IDisposable
             Times.Never);
         Assert.Empty(await persistence.LoadPendingItemsAsync());
     }
+
+    [Fact]
+    public async Task PersistenceService_MigratesLegacySchemaAndRoundTripsVerificationModeOverride()
+    {
+        // Create legacy table without VerificationModeOverride column.
+        SqliteConnectionFactory factory = CreateFactory();
+        await using (SqliteConnection conn = await factory.CreateOpenConnectionAsync())
+        await using (SqliteCommand cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE PendingTransferQueue (
+                    QueueItemId TEXT PRIMARY KEY,
+                    DriveLetter TEXT NOT NULL,
+                    DriveLabel TEXT NOT NULL,
+                    DriveFileSystem TEXT NOT NULL,
+                    DriveTotalBytes INTEGER NOT NULL,
+                    DriveFreeBytes INTEGER NOT NULL,
+                    DestinationPath TEXT NOT NULL,
+                    ItemsJson TEXT NOT NULL,
+                    EnqueuedAtUtc TEXT NOT NULL
+                );
+                """;
+            _ = await cmd.ExecuteNonQueryAsync();
+        }
+
+        using TransferQueuePersistenceService service = new(factory, NullLogger<TransferQueuePersistenceService>.Instance);
+        await service.InitializeAsync();
+
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive("E:");
+        using TransferQueueItem withOverride = new(
+            TransferQueueTestFactory.CreateItems("Overridden"),
+            drive,
+            @"E:\Games",
+            totalPrice: 100,
+            verificationModeOverride: CopyVerificationMode.FullSha256);
+        using TransferQueueItem withoutOverride = new(
+            TransferQueueTestFactory.CreateItems("DefaultMode"),
+            drive,
+            @"E:\Games",
+            totalPrice: 100,
+            verificationModeOverride: null);
+
+        await service.SavePendingItemAsync(withOverride);
+        await service.SavePendingItemAsync(withoutOverride);
+
+        IReadOnlyList<PersistedTransferQueueBatch> loaded = await service.LoadPendingItemsAsync();
+        Assert.Equal(2, loaded.Count);
+        PersistedTransferQueueBatch loadedOverride = Assert.Single(loaded, b => b.QueueItemId == withOverride.Id);
+        PersistedTransferQueueBatch loadedDefault = Assert.Single(loaded, b => b.QueueItemId == withoutOverride.Id);
+        Assert.Equal(CopyVerificationMode.FullSha256, loadedOverride.VerificationModeOverride);
+        Assert.Null(loadedDefault.VerificationModeOverride);
+    }
+
+    [Fact]
+    public async Task TransferQueueService_RapidEnqueueThenCancel_NeverLeavesGhostRow()
+    {
+        using TransferQueuePersistenceService persistence = new(CreateFactory(), NullLogger<TransferQueuePersistenceService>.Instance);
+        await persistence.InitializeAsync();
+
+        ControllableTransferService transfer = new();
+        Mock<ISettingsService> settings = new();
+        settings.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        using TransferQueueService service = new(
+            transfer,
+            NullLogger<TransferQueueService>.Instance,
+            CreateSyncDispatcher(),
+            settings.Object,
+            Mock.Of<IBatchNotificationService>(),
+            new WeakReferenceMessenger(),
+            persistence);
+
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive("E:");
+        _ = service.Enqueue(TransferQueueTestFactory.CreateItems("Blocker"), drive, @"E:\Games");
+        ControllableTransferService.PendingTransfer blocker = await transfer.WaitForTransferAsync();
+
+        for (int i = 0; i < 5; i++)
+        {
+            TransferQueueItem queued = service.Enqueue(TransferQueueTestFactory.CreateItems($"Item{i}"), drive, @"E:\Games");
+            service.CancelItem(queued);
+        }
+
+        blocker.Succeed();
+        await service.FlushPersistenceAsync();
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (transfer.CallCount == 0 || service.QueueItems.Any(i => i.IsActive))
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                break;
+            }
+
+            await Task.Delay(15);
+        }
+
+        await service.FlushPersistenceAsync();
+        Assert.Empty(await persistence.LoadPendingItemsAsync());
+    }
+
+    [Fact]
+    public async Task TransferQueueViewModel_Resume_PreservesDisconnectedBatchesAndPassesVerificationOverride()
+    {
+        using TransferQueuePersistenceService persistence = new(CreateFactory(), NullLogger<TransferQueuePersistenceService>.Instance);
+        await persistence.InitializeAsync();
+
+        RemovableDrive connectedDrive = TransferQueueTestFactory.CreateDrive("E:");
+        RemovableDrive disconnectedDrive = TransferQueueTestFactory.CreateDrive("F:");
+
+        using TransferQueueItem connectedItem = new(
+            TransferQueueTestFactory.CreateItems("ConnectedGame"),
+            connectedDrive,
+            @"E:\Games",
+            totalPrice: 100,
+            verificationModeOverride: CopyVerificationMode.FastXxHash64);
+        using TransferQueueItem disconnectedItem = new(
+            TransferQueueTestFactory.CreateItems("DisconnectedGame"),
+            disconnectedDrive,
+            @"F:\Games",
+            totalPrice: 100,
+            verificationModeOverride: CopyVerificationMode.FullSha256);
+
+        await persistence.SavePendingItemAsync(connectedItem);
+        await persistence.SavePendingItemAsync(disconnectedItem);
+
+        Mock<IDriveCoordinatorService> driveCoord = new();
+        driveCoord.Setup(d => d.GetRemovableDrivesAsync()).ReturnsAsync([connectedDrive]);
+
+        Mock<ITransferQueueService> queueMock = new();
+        queueMock.Setup(q => q.QueueItems).Returns(new ObservableCollection<TransferQueueItem>());
+
+        Mock<IDialogService> dialogAccept = new();
+        dialogAccept.Setup(d => d.ShowConfirmationDialogAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>()))
+            .ReturnsAsync(true);
+
+        using TransferQueueViewModel vm = new(
+            driveCoord.Object,
+            queueMock.Object,
+            Mock.Of<IFolderStatsService>(),
+            Mock.Of<IFolderPickerService>(),
+            Mock.Of<IFileSystemService>(),
+            Mock.Of<IConflictPromptService>(),
+            Mock.Of<IProcessService>(),
+            dialogAccept.Object,
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<TransferQueueViewModel>.Instance,
+            persistence);
+
+        await vm.InitializeAsync();
+
+        queueMock.Verify(
+            q => q.Enqueue(
+                It.Is<IReadOnlyList<TransferItem>>(items => items[0].Game.Name == "ConnectedGame"),
+                It.Is<RemovableDrive>(d => d.DriveLetter == "E:"),
+                @"E:\Games",
+                It.Is<TransferEnqueueOptions>(o => o.VerificationModeOverride == CopyVerificationMode.FastXxHash64)),
+            Times.Once);
+
+        PersistedTransferQueueBatch remaining = Assert.Single(await persistence.LoadPendingItemsAsync());
+        Assert.Equal(disconnectedItem.Id, remaining.QueueItemId);
+        Assert.Equal(CopyVerificationMode.FullSha256, remaining.VerificationModeOverride);
+    }
 }

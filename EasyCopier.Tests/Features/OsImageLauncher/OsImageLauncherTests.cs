@@ -215,5 +215,108 @@ public sealed class OsImageLauncherTests : IDisposable
         settingsMock.Verify(s => s.SaveSettingsAsync(It.Is<AppSettings>(a => a.RufusExecutablePath == pickedRufus)), Times.Once);
         processMock.Verify(p => p.LaunchExecutable(pickedRufus, $"-i \"{isoPath}\""), Times.Once);
     }
+
+    [Fact]
+    public async Task OsImagesTabViewModel_CancelsOverlappingScanAndDiscoversNestedIsoAndImgFiles()
+    {
+        string nestedDir = Path.Combine(_tempRoot, "Windows", "11");
+        string sysDir = Path.Combine(_tempRoot, "$RECYCLE.BIN");
+        _ = Directory.CreateDirectory(nestedDir);
+        _ = Directory.CreateDirectory(sysDir);
+
+        string isoPath = Path.Combine(nestedDir, "Win11.iso");
+        string imgPath = Path.Combine(nestedDir, "Recovery.img");
+        await File.WriteAllBytesAsync(isoPath, new byte[256]);
+        await File.WriteAllBytesAsync(imgPath, new byte[512]);
+        await File.WriteAllBytesAsync(Path.Combine(sysDir, "trashed.iso"), new byte[128]);
+
+        int loadCount = 0;
+        TaskCompletionSource firstLoadEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseFirstLoad = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).Returns(async () =>
+        {
+            if (Interlocked.Increment(ref loadCount) == 1)
+            {
+                _ = firstLoadEntered.TrySetResult();
+                await releaseFirstLoad.Task;
+                return new AppSettings { OsImageSourceFolders = [] };
+            }
+
+            return new AppSettings { OsImageSourceFolders = [_tempRoot] };
+        });
+
+        Mock<IDispatcherService> dispatcherMock = new();
+        dispatcherMock.Setup(d => d.TryEnqueue(It.IsAny<Action>())).Returns((Action a) =>
+        {
+            a();
+            return true;
+        });
+
+        StrongReferenceMessenger messenger = new();
+        LibrarySelectionCoordinator coordinator = new(settingsMock.Object, messenger);
+        using OsImagesTabViewModel vm = new(
+            coordinator,
+            settingsMock.Object,
+            Mock.Of<IIsoBootstrapperService>(),
+            dispatcherMock.Object,
+            messenger,
+            NullLogger<OsImagesTabViewModel>.Instance);
+
+        Task firstScan = vm.ScanOsImagesAsync();
+        await firstLoadEntered.Task;
+
+        Task secondScan = vm.ScanOsImagesAsync();
+        await secondScan;
+
+        _ = releaseFirstLoad.TrySetResult();
+        await firstScan;
+
+        Assert.False(vm.IsScanning);
+        Assert.Equal(2, vm.OsImages.Count);
+        Assert.Contains(vm.OsImages, e => e.Name == "Win11" && e.FolderPath == isoPath);
+        Assert.Contains(vm.OsImages, e => e.Name == "Recovery" && e.FolderPath == imgPath);
+    }
+
+    [Fact]
+    public async Task OsImageDetailsViewModel_ExecutesOpenInRufusAndAddToQueueCommands()
+    {
+        string imgPath = Path.Combine(_tempRoot, "steamdeck.img");
+        await File.WriteAllBytesAsync(imgPath, new byte[2048]);
+
+        Mock<IIsoBootstrapperService> bootstrapperMock = new();
+        bootstrapperMock
+            .Setup(b => b.LaunchWithIsoAsync(imgPath))
+            .ReturnsAsync((true, "Launched Rufus with steamdeck.img"));
+
+        StrongReferenceMessenger messenger = new();
+        EnqueueTransferRequestMessage? received = null;
+        messenger.Register<EnqueueTransferRequestMessage>(this, (_, msg) => received = msg);
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        OsImageDetailsViewModel vm = new(
+            new FileSystemService(),
+            Mock.Of<IProcessService>(),
+            bootstrapperMock.Object,
+            messenger,
+            settingsMock.Object);
+
+        GameEntry entry = new("steamdeck", imgPath, 2048, null, DateTime.UtcNow, false, LibraryCategory.OsImage);
+        vm.Initialize(entry);
+
+        await vm.OpenInRufusCommand.ExecuteAsync(null);
+        Assert.Equal("Launched Rufus with steamdeck.img", vm.ActionMessage);
+        Assert.True(vm.HasActionMessage);
+
+        vm.AddToQueueCommand.Execute(null);
+        Assert.NotNull(received);
+        TransferSourceItem queued = Assert.Single(received.Items);
+        Assert.Equal(imgPath, queued.SourcePath);
+        Assert.Equal(2048L, queued.SizeBytes);
+        Assert.Contains("transfer queue", vm.ActionMessage, StringComparison.OrdinalIgnoreCase);
+    }
 }
 

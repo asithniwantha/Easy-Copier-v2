@@ -59,11 +59,42 @@ public interface IShellItemImageFactory
         [Out] out IntPtr phbm);
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct BITMAP
+{
+    public int bmType;
+    public int bmWidth;
+    public int bmHeight;
+    public int bmWidthBytes;
+    public ushort bmPlanes;
+    public ushort bmBitsPixel;
+    public IntPtr bmBits;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct BITMAPINFOHEADER
+{
+    public uint biSize;
+    public int biWidth;
+    public int biHeight;
+    public ushort biPlanes;
+    public ushort biBitCount;
+    public uint biCompression;
+    public uint biSizeImage;
+    public int biXPelsPerMeter;
+    public int biYPelsPerMeter;
+    public uint biClrUsed;
+    public uint biClrImportant;
+}
+
 /// <summary>
 /// Provides interop helper constants and P/Invoke declarations for GDI32.
 /// </summary>
 public static partial class Gdi32Interop
 {
+    internal const uint BI_RGB = 0;
+    internal const uint DIB_RGB_COLORS = 0;
+
     /// <summary>
     /// Deletes a logical pen, brush, font, bitmap, region, or palette, freeing all system resources associated with the object.
     /// </summary>
@@ -71,5 +102,28 @@ public static partial class Gdi32Interop
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool DeleteObject(IntPtr hObject);
+
+    [LibraryImport("gdi32.dll", EntryPoint = "GetObjectW", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial int GetObjectBitmap(IntPtr hObject, int cbBuffer, out BITMAP lpvObject);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial int GetDIBits(
+        IntPtr hdc,
+        IntPtr hbm,
+        uint start,
+        uint cLines,
+        [Out] byte[] lpvBits,
+        ref BITMAPINFOHEADER lpbmi,
+        uint usage);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial IntPtr GetDC(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 }
 

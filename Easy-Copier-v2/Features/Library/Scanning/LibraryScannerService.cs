@@ -120,6 +120,10 @@ public class LibraryScannerService : ILibraryScannerService
     }
 
     /// <inheritdoc />
+    public void InvalidateStatsCache(IEnumerable<string>? paths = null) =>
+        _gameScannerService.InvalidateStatsCache(paths);
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<DuplicateGroup>> GetDuplicateGroupsAsync(
         AppSettings settings,
         IProgress<string>? progress = null,
@@ -130,15 +134,44 @@ public class LibraryScannerService : ILibraryScannerService
         (IReadOnlyList<GameEntry> games, IReadOnlyList<GameEntry> apps, IReadOnlyList<GameEntry> tvAndFilms, IReadOnlyList<GameEntry> osImages) =
             await ScanAllLibrariesAsync(settings, progress, cancellationToken).ConfigureAwait(false);
 
-        List<GameEntry> allEntries = [.. games, .. apps, .. tvAndFilms, .. osImages];
+        return GroupDuplicates((GameEntry[])[.. games, .. apps, .. tvAndFilms, .. osImages]);
+    }
 
-        return allEntries
-            .GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+    /// <summary>
+    /// Groups duplicate library entries per <see cref="LibraryCategory"/>, normalizing repack/release suffixes for games.
+    /// </summary>
+    public static IReadOnlyList<DuplicateGroup> GroupDuplicates(IEnumerable<GameEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        return entries
+            .GroupBy(e => (e.Category, Key: NormalizeDuplicateKey(e)))
             .Where(g => g.Count() > 1)
-            .Select(g => new DuplicateGroup(
-                g.Key,
-                g.Select(e => new DuplicateItemEntry(e.Name, e.FolderPath, e.Category, e.TotalBytes, e.DateCreated)).ToList()))
+            .Select(g =>
+            {
+                List<DuplicateItemEntry> groupEntries = g
+                    .Select(e => new DuplicateItemEntry(e.Name, e.FolderPath, e.Category, e.TotalBytes, e.DateCreated))
+                    .ToList();
+                string displayName = g.Key.Category == LibraryCategory.Game
+                    ? (GameTitleSanitizer.CleanTitle(groupEntries[0].Name).Trim() is { Length: > 0 } clean ? clean : groupEntries[0].Name)
+                    : groupEntries[0].Name;
+                return new DuplicateGroup(displayName, groupEntries);
+            })
             .ToList();
+    }
+
+    private static string NormalizeDuplicateKey(GameEntry entry)
+    {
+        if (entry.Category == LibraryCategory.Game)
+        {
+            string cleaned = GameTitleSanitizer.CleanTitle(entry.Name).Trim();
+            if (!string.IsNullOrWhiteSpace(cleaned))
+            {
+                return cleaned.ToUpperInvariant();
+            }
+        }
+
+        return entry.Name.Trim().ToUpperInvariant();
     }
 
     /// <inheritdoc />

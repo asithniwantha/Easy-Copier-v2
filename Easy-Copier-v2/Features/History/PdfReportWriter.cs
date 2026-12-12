@@ -22,7 +22,12 @@ internal static class PdfReportWriter
     /// <summary>
     /// Writes a formatted PDF 1.4 report for <paramref name="records"/> to <paramref name="filePath"/>.
     /// </summary>
-    public static void Write(string filePath, IReadOnlyList<CopyHistoryRecord> records, string? reportTitle)
+    public static void Write(
+        string filePath,
+        IReadOnlyList<CopyHistoryRecord> records,
+        string? reportTitle,
+        bool enablePricing = true,
+        string currencySymbol = "Rs.")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(records);
@@ -31,7 +36,7 @@ internal static class PdfReportWriter
         List<List<CopyHistoryRecord>> pages = PaginateRecords(records);
 
         using FileStream stream = new(filePath, FileMode.Create, FileAccess.Write, FileShare.None);
-        WritePdfDocument(stream, title, records, pages);
+        WritePdfDocument(stream, title, records, pages, enablePricing, currencySymbol);
     }
 
     private static List<List<CopyHistoryRecord>> PaginateRecords(IReadOnlyList<CopyHistoryRecord> records)
@@ -65,7 +70,9 @@ internal static class PdfReportWriter
         Stream stream,
         string title,
         IReadOnlyList<CopyHistoryRecord> allRecords,
-        List<List<CopyHistoryRecord>> pages)
+        List<List<CopyHistoryRecord>> pages,
+        bool enablePricing,
+        string currencySymbol)
     {
         // Object numbering:
         // 1: Catalog
@@ -96,9 +103,12 @@ internal static class PdfReportWriter
         int successCount = allRecords.Count(r => r.IsSuccess);
         long totalBytes = allRecords.Sum(r => r.BytesTransferred);
         long totalAmount = allRecords.Sum(r => (long)r.Amount);
-        string summaryLine = string.Create(
+        string baseSummary = string.Create(
             CultureInfo.InvariantCulture,
-            $"Transfers: {allRecords.Count}   |   Succeeded: {successCount}   |   Volume: {FormattingHelpers.FormatBytes(totalBytes)}   |   Total: Rs {totalAmount:N0}");
+            $"Transfers: {allRecords.Count}   |   Succeeded: {successCount}   |   Volume: {FormattingHelpers.FormatBytes(totalBytes)}");
+        string summaryLine = enablePricing
+            ? string.Create(CultureInfo.InvariantCulture, $"{baseSummary}   |   Total: {FormatCurrencyAmount(totalAmount, currencySymbol)}")
+            : baseSummary;
 
         for (int pageIdx = 0; pageIdx < pages.Count; pageIdx++)
         {
@@ -111,7 +121,9 @@ internal static class PdfReportWriter
                 summaryLine,
                 pages[pageIdx],
                 pageIdx + 1,
-                pages.Count);
+                pages.Count,
+                enablePricing,
+                currencySymbol);
             byte[] contentBytes = Encoding.Latin1.GetBytes(contentStream);
 
             WriteObject(
@@ -142,7 +154,9 @@ internal static class PdfReportWriter
         string summaryLine,
         List<CopyHistoryRecord> pageRows,
         int pageNumber,
-        int totalPages)
+        int totalPages,
+        bool enablePricing,
+        string currencySymbol)
     {
         StringBuilder sb = new(4096);
         double y = PageHeight - 40.0;
@@ -170,56 +184,111 @@ internal static class PdfReportWriter
         AppendRect(sb, MarginLeft, y - 5, ContentWidth, 18, fill: true);
         _ = sb.AppendLine("1 1 1 rg");
 
-        double[] colX =
-        [
-            MarginLeft + 6,        // Timestamp (108)
-            MarginLeft + 114,      // Item Name (250)
-            MarginLeft + 366,      // Drive (72)
-            MarginLeft + 440,      // Size (70)
-            MarginLeft + 512,      // Amount (68)
-            MarginLeft + 582,      // Duration (62)
-            MarginLeft + 646       // Status (74)
-        ];
-
-        AppendText(sb, "/F2", 9, colX[0], y, "TIMESTAMP");
-        AppendText(sb, "/F2", 9, colX[1], y, "ITEM");
-        AppendText(sb, "/F2", 9, colX[2], y, "DRIVE");
-        AppendText(sb, "/F2", 9, colX[3], y, "SIZE");
-        AppendText(sb, "/F2", 9, colX[4], y, "AMOUNT");
-        AppendText(sb, "/F2", 9, colX[5], y, "DURATION");
-        AppendText(sb, "/F2", 9, colX[6], y, "STATUS");
-        _ = sb.AppendLine("0 0 0 rg");
-        y -= 20.0;
-
-        if (pageRows.Count == 0)
+        if (enablePricing)
         {
-            AppendText(sb, "/F1", 10, MarginLeft + 8, y, "No transfer records match the current filter.");
+            double[] colX =
+            [
+                MarginLeft + 6,        // Timestamp (108)
+                MarginLeft + 114,      // Item Name (250)
+                MarginLeft + 366,      // Drive (72)
+                MarginLeft + 440,      // Size (70)
+                MarginLeft + 512,      // Amount (68)
+                MarginLeft + 582,      // Duration (62)
+                MarginLeft + 646       // Status (74)
+            ];
+
+            AppendText(sb, "/F2", 9, colX[0], y, "TIMESTAMP");
+            AppendText(sb, "/F2", 9, colX[1], y, "ITEM");
+            AppendText(sb, "/F2", 9, colX[2], y, "DRIVE");
+            AppendText(sb, "/F2", 9, colX[3], y, "SIZE");
+            AppendText(sb, "/F2", 9, colX[4], y, "AMOUNT");
+            AppendText(sb, "/F2", 9, colX[5], y, "DURATION");
+            AppendText(sb, "/F2", 9, colX[6], y, "STATUS");
+            _ = sb.AppendLine("0 0 0 rg");
+            y -= 20.0;
+
+            if (pageRows.Count == 0)
+            {
+                AppendText(sb, "/F1", 10, MarginLeft + 8, y, "No transfer records match the current filter.");
+            }
+            else
+            {
+                for (int r = 0; r < pageRows.Count; r++)
+                {
+                    CopyHistoryRecord record = pageRows[r];
+                    if (r % 2 == 1)
+                    {
+                        _ = sb.AppendLine("0.97 0.97 0.98 rg");
+                        AppendRect(sb, MarginLeft, y - 4, ContentWidth, RowHeight, fill: true);
+                        _ = sb.AppendLine("0 0 0 rg");
+                    }
+
+                    string drive = string.IsNullOrWhiteSpace(record.TargetDriveLabel)
+                        ? record.TargetDriveLetter
+                        : $"{record.TargetDriveLetter} {record.TargetDriveLabel}";
+
+                    AppendText(sb, "/F1", 8.5, colX[0], y, Truncate(record.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), 18));
+                    AppendText(sb, "/F1", 8.5, colX[1], y, Truncate(record.GameName, 44));
+                    AppendText(sb, "/F1", 8.5, colX[2], y, Truncate(drive, 12));
+                    AppendText(sb, "/F1", 8.5, colX[3], y, Truncate(record.FormattedSize, 12));
+                    AppendText(sb, "/F1", 8.5, colX[4], y, Truncate(FormatCurrencyAmount(record.Amount, currencySymbol), 14));
+                    AppendText(sb, "/F1", 8.5, colX[5], y, Truncate(record.FormattedDuration, 10));
+                    AppendText(sb, "/F1", 8.5, colX[6], y, Truncate(record.DisplayStatusText, 12));
+
+                    y -= RowHeight;
+                }
+            }
         }
         else
         {
-            for (int r = 0; r < pageRows.Count; r++)
+            double[] colX =
+            [
+                MarginLeft + 6,        // Timestamp (108)
+                MarginLeft + 114,      // Item Name (318)
+                MarginLeft + 434,      // Drive (72)
+                MarginLeft + 508,      // Size (72)
+                MarginLeft + 582,      // Duration (62)
+                MarginLeft + 646       // Status (74)
+            ];
+
+            AppendText(sb, "/F2", 9, colX[0], y, "TIMESTAMP");
+            AppendText(sb, "/F2", 9, colX[1], y, "ITEM");
+            AppendText(sb, "/F2", 9, colX[2], y, "DRIVE");
+            AppendText(sb, "/F2", 9, colX[3], y, "SIZE");
+            AppendText(sb, "/F2", 9, colX[4], y, "DURATION");
+            AppendText(sb, "/F2", 9, colX[5], y, "STATUS");
+            _ = sb.AppendLine("0 0 0 rg");
+            y -= 20.0;
+
+            if (pageRows.Count == 0)
             {
-                CopyHistoryRecord record = pageRows[r];
-                if (r % 2 == 1)
+                AppendText(sb, "/F1", 10, MarginLeft + 8, y, "No transfer records match the current filter.");
+            }
+            else
+            {
+                for (int r = 0; r < pageRows.Count; r++)
                 {
-                    _ = sb.AppendLine("0.97 0.97 0.98 rg");
-                    AppendRect(sb, MarginLeft, y - 4, ContentWidth, RowHeight, fill: true);
-                    _ = sb.AppendLine("0 0 0 rg");
+                    CopyHistoryRecord record = pageRows[r];
+                    if (r % 2 == 1)
+                    {
+                        _ = sb.AppendLine("0.97 0.97 0.98 rg");
+                        AppendRect(sb, MarginLeft, y - 4, ContentWidth, RowHeight, fill: true);
+                        _ = sb.AppendLine("0 0 0 rg");
+                    }
+
+                    string drive = string.IsNullOrWhiteSpace(record.TargetDriveLabel)
+                        ? record.TargetDriveLetter
+                        : $"{record.TargetDriveLetter} {record.TargetDriveLabel}";
+
+                    AppendText(sb, "/F1", 8.5, colX[0], y, Truncate(record.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), 18));
+                    AppendText(sb, "/F1", 8.5, colX[1], y, Truncate(record.GameName, 56));
+                    AppendText(sb, "/F1", 8.5, colX[2], y, Truncate(drive, 12));
+                    AppendText(sb, "/F1", 8.5, colX[3], y, Truncate(record.FormattedSize, 12));
+                    AppendText(sb, "/F1", 8.5, colX[4], y, Truncate(record.FormattedDuration, 10));
+                    AppendText(sb, "/F1", 8.5, colX[5], y, Truncate(record.DisplayStatusText, 12));
+
+                    y -= RowHeight;
                 }
-
-                string drive = string.IsNullOrWhiteSpace(record.TargetDriveLabel)
-                    ? record.TargetDriveLetter
-                    : $"{record.TargetDriveLetter} {record.TargetDriveLabel}";
-
-                AppendText(sb, "/F1", 8.5, colX[0], y, Truncate(record.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), 18));
-                AppendText(sb, "/F1", 8.5, colX[1], y, Truncate(record.GameName, 44));
-                AppendText(sb, "/F1", 8.5, colX[2], y, Truncate(drive, 12));
-                AppendText(sb, "/F1", 8.5, colX[3], y, Truncate(record.FormattedSize, 12));
-                AppendText(sb, "/F1", 8.5, colX[4], y, string.Create(CultureInfo.InvariantCulture, $"Rs {record.Amount}"));
-                AppendText(sb, "/F1", 8.5, colX[5], y, Truncate(record.FormattedDuration, 10));
-                AppendText(sb, "/F1", 8.5, colX[6], y, Truncate(record.DisplayStatusText, 12));
-
-                y -= RowHeight;
             }
         }
 
@@ -234,6 +303,15 @@ internal static class PdfReportWriter
             string.Create(CultureInfo.InvariantCulture, $"Page {pageNumber} of {totalPages}"));
 
         return sb.ToString();
+    }
+
+    private static string FormatCurrencyAmount(long amount, string currencySymbol)
+    {
+        string symbol = string.IsNullOrWhiteSpace(currencySymbol) ? "Rs." : currencySymbol.Trim();
+        bool compactSymbol = symbol.Length == 1 && !char.IsLetter(symbol[0]);
+        return compactSymbol
+            ? string.Create(CultureInfo.InvariantCulture, $"{symbol}{amount:N0}")
+            : string.Create(CultureInfo.InvariantCulture, $"{symbol} {amount:N0}");
     }
 
     private static void AppendRect(StringBuilder sb, double x, double y, double width, double height, bool fill)

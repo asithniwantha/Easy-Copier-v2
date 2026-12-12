@@ -22,7 +22,10 @@ public class GameScannerService : IGameScannerService
     private sealed record CachedFolderStats(
         DateTime LastModifiedUtc,
         long TotalSize,
-        long MaxFileSizeBytes);
+        long MaxFileSizeBytes,
+        int TopLevelEntryCount = -1,
+        DateTime TopLevelLatestWriteUtc = default,
+        long TopLevelBytes = -1);
 
     private readonly ILogger<GameScannerService> _logger;
     private readonly IThumbnailService _thumbnailService;
@@ -148,7 +151,7 @@ public class GameScannerService : IGameScannerService
                         {
                             LibraryCategory.TvAndFilm => ParseExtensionList(videoExtensions),
                             LibraryCategory.App => ParseExtensionList(appFileExtensions),
-                            _ => [".iso"]
+                            _ => [".iso", ".img"]
                         };
 
                         try
@@ -157,21 +160,26 @@ public class GameScannerService : IGameScannerService
                                 () => Directory.GetFiles(sourceFolder, "*.*", SearchOption.TopDirectoryOnly),
                                 cancellationToken).ConfigureAwait(false);
 
+                            List<string> uniqueFiles = [];
                             foreach (string file in files)
                             {
-                                if (!extList.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)
-                                    || processedPaths.Contains(file))
+                                if (extList.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)
+                                    && processedPaths.Add(file))
                                 {
-                                    continue;
+                                    uniqueFiles.Add(file);
                                 }
+                            }
 
-                                GameEntry? fileEntry = await ScanSingleFileEntryAsync(file, category, progress, cancellationToken).ConfigureAwait(false);
-                                if (fileEntry is not null)
-                                {
-                                    entries.Add(fileEntry);
-                                    onEntryScanned?.Invoke(fileEntry);
-                                    _ = processedPaths.Add(file);
-                                }
+                            if (uniqueFiles.Count > 0)
+                            {
+                                IReadOnlyList<GameEntry> fileEntries = await ScanRootFilesInParallelAsync(
+                                    uniqueFiles,
+                                    category,
+                                    progress,
+                                    onEntryScanned,
+                                    parallelism,
+                                    cancellationToken).ConfigureAwait(false);
+                                entries.AddRange(fileEntries);
                             }
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
@@ -205,6 +213,7 @@ public class GameScannerService : IGameScannerService
                             progress,
                             onEntryScanned,
                             parallelism,
+                            bypassStatsCache: false,
                             cancellationToken).ConfigureAwait(false);
                         entries.AddRange(folderEntries);
                     }
@@ -250,6 +259,7 @@ public class GameScannerService : IGameScannerService
         try
         {
             List<GameEntry> entries = [];
+            List<string> singleFiles = [];
             List<string> directories = [];
             HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
             string categoryLabel = GetCategoryLabel(category);
@@ -259,7 +269,7 @@ public class GameScannerService : IGameScannerService
             {
                 LibraryCategory.TvAndFilm when !string.IsNullOrWhiteSpace(videoExtensions) => ParseExtensionList(videoExtensions),
                 LibraryCategory.App when !string.IsNullOrWhiteSpace(appFileExtensions) => ParseExtensionList(appFileExtensions),
-                LibraryCategory.OsImage => [".iso"],
+                LibraryCategory.OsImage => [".iso", ".img"],
                 _ => []
             };
 
@@ -274,17 +284,25 @@ public class GameScannerService : IGameScannerService
                 {
                     if (allowedExtensions.Count == 0 || allowedExtensions.Contains(Path.GetExtension(rawPath), StringComparer.OrdinalIgnoreCase))
                     {
-                        GameEntry? fileEntry = await ScanSingleFileEntryAsync(rawPath, category, progress, cancellationToken).ConfigureAwait(false);
-                        if (fileEntry is not null)
-                        {
-                            entries.Add(fileEntry);
-                        }
+                        singleFiles.Add(rawPath);
                     }
                 }
                 else if (Directory.Exists(rawPath) && category != LibraryCategory.OsImage && !IsExcludedFolder(rawPath))
                 {
                     directories.Add(rawPath);
                 }
+            }
+
+            if (singleFiles.Count > 0)
+            {
+                IReadOnlyList<GameEntry> fileEntries = await ScanRootFilesInParallelAsync(
+                    singleFiles,
+                    category,
+                    progress,
+                    onEntryScanned: null,
+                    parallelism,
+                    cancellationToken).ConfigureAwait(false);
+                entries.AddRange(fileEntries);
             }
 
             if (directories.Count > 0)
@@ -297,6 +315,7 @@ public class GameScannerService : IGameScannerService
                     progress,
                     onEntryScanned: null,
                     parallelism,
+                    bypassStatsCache: true,
                     cancellationToken).ConfigureAwait(false);
                 entries.AddRange(scannedFolders);
             }
@@ -310,6 +329,45 @@ public class GameScannerService : IGameScannerService
                 PersistStatsCacheIfDirty();
             }
         }
+    }
+
+    private async Task<IReadOnlyList<GameEntry>> ScanRootFilesInParallelAsync(
+        List<string> uniqueFiles,
+        LibraryCategory category,
+        IProgress<string>? progress,
+        Action<GameEntry>? onEntryScanned,
+        int maxDegreeOfParallelism,
+        CancellationToken cancellationToken)
+    {
+        // Results are stored by index so the original discovery order is preserved.
+        GameEntry?[] fileResults = new GameEntry?[uniqueFiles.Count];
+        ParallelOptions parallelOptions = new()
+        {
+            MaxDegreeOfParallelism = maxDegreeOfParallelism,
+            CancellationToken = cancellationToken
+        };
+
+        try
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, uniqueFiles.Count),
+                parallelOptions,
+                async (index, ct) =>
+                {
+                    GameEntry? scanned = await ScanSingleFileEntryAsync(uniqueFiles[index], category, progress, ct).ConfigureAwait(false);
+                    fileResults[index] = scanned;
+                    if (scanned is not null)
+                    {
+                        onEntryScanned?.Invoke(scanned);
+                    }
+                }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Keep whatever was scanned before cancellation.
+        }
+
+        return fileResults.OfType<GameEntry>().ToArray();
     }
 
     private async Task<GameEntry?> ScanSingleFileEntryAsync(
@@ -364,6 +422,7 @@ public class GameScannerService : IGameScannerService
         IProgress<string>? progress,
         Action<GameEntry>? onEntryScanned,
         int maxDegreeOfParallelism,
+        bool bypassStatsCache,
         CancellationToken cancellationToken)
     {
         // Results are stored by index so the original folder order is preserved.
@@ -387,6 +446,7 @@ public class GameScannerService : IGameScannerService
                         categoryLabel,
                         videoExtensions,
                         progress,
+                        bypassStatsCache,
                         ct).ConfigureAwait(false);
 
                     folderResults[index] = scanned;
@@ -410,6 +470,7 @@ public class GameScannerService : IGameScannerService
         string categoryLabel,
         string? videoExtensions,
         IProgress<string>? progress,
+        bool bypassStatsCache,
         CancellationToken cancellationToken)
     {
         try
@@ -424,7 +485,7 @@ public class GameScannerService : IGameScannerService
                 GameMetadataStorage.GetRequirementsPath(itemFolder, _customMetadataRootPath),
                 _logger);
 
-            (long totalSize, bool hasLargeFiles) = await GetFolderStatsAsync(itemFolder, Fat32MaxFileSizeBytes, cancellationToken).ConfigureAwait(false);
+            (long totalSize, bool hasLargeFiles) = await GetFolderStatsAsync(itemFolder, Fat32MaxFileSizeBytes, bypassStatsCache, cancellationToken).ConfigureAwait(false);
 
             if (category == LibraryCategory.TvAndFilm && coverImage == null && !string.IsNullOrWhiteSpace(videoExtensions))
             {
@@ -514,6 +575,38 @@ public class GameScannerService : IGameScannerService
             List<string> extList = ParseExtensionList(videoExtensions);
             string[] allFiles = Directory.GetFiles(itemFolder, "*.*", SearchOption.TopDirectoryOnly);
             string? videoFile = allFiles.FirstOrDefault(f => extList.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
+
+            if (videoFile is null)
+            {
+                IEnumerable<string> childDirs = Directory.GetDirectories(itemFolder, "*", SearchOption.TopDirectoryOnly)
+                    .Where(d => !IsExcludedFolder(d))
+                    .OrderByDescending(d =>
+                    {
+                        string folderName = Path.GetFileName(d);
+                        return folderName.StartsWith("Season", StringComparison.OrdinalIgnoreCase)
+                            || folderName.StartsWith("Series", StringComparison.OrdinalIgnoreCase);
+                    })
+                    .ThenBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
+
+                foreach (string childDir in childDirs)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        string[] nestedFiles = Directory.GetFiles(childDir, "*.*", SearchOption.TopDirectoryOnly);
+                        videoFile = nestedFiles.FirstOrDefault(f => extList.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
+                        if (videoFile is not null)
+                        {
+                            break;
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+                    {
+                        _logger.LogDebug(ex, "Skipping inaccessible video subfolder: {SubFolder}", childDir);
+                    }
+                }
+            }
+
             if (videoFile != null)
             {
                 string cacheDir = Path.Combine(
@@ -532,9 +625,55 @@ public class GameScannerService : IGameScannerService
     }
 
     /// <inheritdoc />
+    public void InvalidateStatsCache(IEnumerable<string>? paths = null)
+    {
+        EnsureStatsCacheLoaded();
+
+        if (paths is null)
+        {
+            if (!_folderStatsCache.IsEmpty)
+            {
+                _folderStatsCache.Clear();
+                _ = Interlocked.Exchange(ref _statsDirty, 1);
+            }
+
+            return;
+        }
+
+        bool removedAny = false;
+        foreach (string rawPath in paths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                continue;
+            }
+
+            if (_folderStatsCache.TryRemove(NormalizePath(rawPath), out _))
+            {
+                removedAny = true;
+            }
+        }
+
+        if (removedAny)
+        {
+            _ = Interlocked.Exchange(ref _statsDirty, 1);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<(long TotalSize, bool HasLargeFiles)> GetFolderStatsAsync(
+        string folderPath,
+        long sizeLimit,
+        CancellationToken cancellationToken = default) =>
+        GetFolderStatsAsync(folderPath, sizeLimit, bypassStatsCache: false, cancellationToken);
+
+    /// <summary>
+    /// Calculates the total byte size and large-file status of <paramref name="folderPath"/>, optionally bypassing the stats cache.
+    /// </summary>
     public async Task<(long TotalSize, bool HasLargeFiles)> GetFolderStatsAsync(
         string folderPath,
         long sizeLimit,
+        bool bypassStatsCache,
         CancellationToken cancellationToken = default)
     {
         return await Task.Run(() =>
@@ -549,14 +688,16 @@ public class GameScannerService : IGameScannerService
                 {
                     FileInfo fileInfo = new(folderPath);
                     DateTime fileLastWrite = fileInfo.LastWriteTimeUtc;
-                    if (_folderStatsCache.TryGetValue(key, out CachedFolderStats? cachedFile)
-                        && cachedFile.LastModifiedUtc == fileLastWrite)
+                    long size = fileInfo.Length;
+                    if (!bypassStatsCache
+                        && _folderStatsCache.TryGetValue(key, out CachedFolderStats? cachedFile)
+                        && cachedFile.LastModifiedUtc == fileLastWrite
+                        && cachedFile.TotalSize == size)
                     {
                         return (cachedFile.TotalSize, cachedFile.MaxFileSizeBytes > sizeLimit);
                     }
 
-                    long size = fileInfo.Length;
-                    _folderStatsCache[key] = new CachedFolderStats(fileLastWrite, size, size);
+                    _folderStatsCache[key] = new CachedFolderStats(fileLastWrite, size, size, 1, fileLastWrite, size);
                     _ = Interlocked.Exchange(ref _statsDirty, 1);
                     if (Volatile.Read(ref _activeScanDepth) == 0)
                     {
@@ -573,8 +714,14 @@ public class GameScannerService : IGameScannerService
 
                 DirectoryInfo dirInfo = new(folderPath);
                 DateTime dirLastWrite = dirInfo.LastWriteTimeUtc;
-                if (_folderStatsCache.TryGetValue(key, out CachedFolderStats? cachedDir)
-                    && cachedDir.LastModifiedUtc == dirLastWrite)
+                (int topEntryCount, DateTime topLatestWriteUtc, long topLevelBytes) = ComputeTopLevelSignature(dirInfo, dirLastWrite, cancellationToken);
+
+                if (!bypassStatsCache
+                    && _folderStatsCache.TryGetValue(key, out CachedFolderStats? cachedDir)
+                    && cachedDir.LastModifiedUtc == dirLastWrite
+                    && cachedDir.TopLevelEntryCount == topEntryCount
+                    && cachedDir.TopLevelLatestWriteUtc == topLatestWriteUtc
+                    && cachedDir.TopLevelBytes == topLevelBytes)
                 {
                     return (cachedDir.TotalSize, cachedDir.MaxFileSizeBytes > sizeLimit);
                 }
@@ -599,7 +746,13 @@ public class GameScannerService : IGameScannerService
 
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    _folderStatsCache[key] = new CachedFolderStats(dirLastWrite, totalSize, maxFileSize);
+                    _folderStatsCache[key] = new CachedFolderStats(
+                        dirLastWrite,
+                        totalSize,
+                        maxFileSize,
+                        topEntryCount,
+                        topLatestWriteUtc,
+                        topLevelBytes);
                     _ = Interlocked.Exchange(ref _statsDirty, 1);
                     if (Volatile.Read(ref _activeScanDepth) == 0)
                     {
@@ -615,6 +768,33 @@ public class GameScannerService : IGameScannerService
                 return (0L, false);
             }
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static (int EntryCount, DateTime LatestWriteUtc, long TopLevelBytes) ComputeTopLevelSignature(
+        DirectoryInfo dirInfo,
+        DateTime dirLastWriteUtc,
+        CancellationToken cancellationToken)
+    {
+        int entryCount = 0;
+        DateTime latestWrite = dirLastWriteUtc;
+        long topBytes = 0;
+
+        foreach (FileSystemInfo entry in dirInfo.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            entryCount++;
+            if (entry.LastWriteTimeUtc > latestWrite)
+            {
+                latestWrite = entry.LastWriteTimeUtc;
+            }
+
+            if (entry is FileInfo fi)
+            {
+                topBytes += fi.Length;
+            }
+        }
+
+        return (entryCount, latestWrite, topBytes);
     }
 
     private static string NormalizePath(string path) =>

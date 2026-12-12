@@ -42,6 +42,11 @@ public interface IGameScannerService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Invalidates cached folder size statistics for specific paths, or all paths when <paramref name="paths"/> is <see langword="null"/>.
+    /// </summary>
+    void InvalidateStatsCache(IEnumerable<string>? paths = null) { }
+
+    /// <summary>
     /// Locates a cover image file within a game folder if available.
     /// </summary>
     string? FindCoverImage(string gameFolderPath);

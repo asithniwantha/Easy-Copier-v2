@@ -189,7 +189,7 @@ public static partial class NativeWindowHelper
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(rootElement);
 
-        rootElement.SizeChanged += (s, e) =>
+        void OnSizeChanged(object sender, SizeChangedEventArgs e)
         {
             rootElement.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
 
@@ -204,7 +204,16 @@ public static partial class NativeWindowHelper
             {
                 appWindow.Resize(new Windows.Graphics.SizeInt32(targetWidth, targetHeight));
             }
-        };
+        }
+
+        void OnClosed(object sender, WindowEventArgs e)
+        {
+            rootElement.SizeChanged -= OnSizeChanged;
+            window.Closed -= OnClosed;
+        }
+
+        rootElement.SizeChanged += OnSizeChanged;
+        window.Closed += OnClosed;
     }
 
     /// <summary>

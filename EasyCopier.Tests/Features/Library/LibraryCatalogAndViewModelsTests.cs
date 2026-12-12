@@ -334,4 +334,201 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
         Assert.Contains(secondCatalog.Games, g => g.Name == "AddedGame" && g.TotalBytes == 32);
         Assert.DoesNotContain(secondCatalog.Games, g => g.Name == "RemovedGame");
     }
+
+    [Fact]
+    public async Task ScanLibraryAsync_CancelsInFlightValidationAndPreservesMidScanSettingsEdits()
+    {
+        AppSettings initialSettings = new()
+        {
+            GameSourceFolders = [@"C:\Games"],
+            CurrencySymbol = "Rs."
+        };
+        AppSettings updatedSettings = new()
+        {
+            GameSourceFolders = [@"C:\Games"],
+            CurrencySymbol = "$",
+            EnablePricing = false
+        };
+
+        int loadCount = 0;
+        AppSettings? savedSettings = null;
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(() => Interlocked.Increment(ref loadCount) >= 3 ? updatedSettings : initialSettings);
+        settingsMock.Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>()))
+            .Callback<AppSettings>(s => savedSettings = s)
+            .Returns(Task.CompletedTask);
+
+        TaskCompletionSource validationStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool validationWasCancelled = false;
+        Mock<ILibraryCacheService> cacheMock = new();
+        cacheMock.Setup(c => c.LoadCacheAsync()).ReturnsAsync(new EasyCopier.Features.Library.Models.LibraryCacheSnapshot(
+            EasyCopier.Features.Library.Models.LibraryCacheSnapshot.CurrentSchemaVersion,
+            [], [], [], [], [@"C:\Games"], [], [], [], DateTime.Now, []));
+        cacheMock.Setup(c => c.ValidateCacheAsync(It.IsAny<EasyCopier.Features.Library.Models.LibraryCacheSnapshot>(), It.IsAny<AppSettings>(), It.IsAny<CancellationToken>()))
+            .Returns(async (EasyCopier.Features.Library.Models.LibraryCacheSnapshot _, AppSettings _, CancellationToken ct) =>
+            {
+                validationStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    validationWasCancelled = true;
+                    throw;
+                }
+
+                return new EasyCopier.Features.Library.Models.CacheValidationOutcome(EasyCopier.Features.Library.Models.CacheValidationResult.Valid, []);
+            });
+        cacheMock.Setup(c => c.CreateAndSaveSnapshotAsync(
+                It.IsAny<IEnumerable<GameEntry>>(),
+                It.IsAny<AppSettings>(),
+                It.IsAny<IReadOnlyDictionary<string, EasyCopier.Features.Library.Models.ItemFingerprint>?>(),
+                It.IsAny<IReadOnlyCollection<string>?>()))
+            .ReturnsAsync((string?)null);
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<Action<GameEntry>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(([new GameEntry("Hades", @"C:\Games\Hades", 1024, null, DateTime.UtcNow, false)], [], []));
+
+        using LibraryCatalogService catalog = new(
+            settingsMock.Object,
+            scannerMock.Object,
+            cacheMock.Object,
+            new LibraryFilterService(),
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<LibraryCatalogService>.Instance);
+
+        Task initTask = catalog.InitializeAsync();
+        await validationStarted.Task;
+        await catalog.ScanLibraryAsync();
+        await initTask;
+
+        Assert.True(validationWasCancelled);
+        Assert.NotNull(savedSettings);
+        Assert.Equal("$", savedSettings!.CurrencySymbol);
+        Assert.False(savedSettings.EnablePricing);
+    }
+
+    [Fact]
+    public async Task SelectedCategory_FiltersGamesOnlyAndNeverHidesAppsOrTvAndFilms()
+    {
+        AppSettings settings = new()
+        {
+            AutoScanOnStartup = true,
+            GameSourceFolders = [@"C:\Games"],
+            AppSourceFolders = [@"C:\Apps"],
+            TvAndFilmSourceFolders = [@"C:\Videos"]
+        };
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(settings);
+        settingsMock.Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>())).Returns(Task.CompletedTask);
+
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<Action<GameEntry>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((
+                [
+                    new GameEntry("Baldur", @"C:\Games\Baldur", 100, null, DateTime.UtcNow, false, LibraryCategory.Game, [GameCategory.RPG]),
+                    new GameEntry("Doom", @"C:\Games\Doom", 100, null, DateTime.UtcNow, false, LibraryCategory.Game, [GameCategory.Shooter])
+                ],
+                [new GameEntry("7-Zip", @"C:\Apps\7zip", 50, null, DateTime.UtcNow, false, LibraryCategory.App, [])],
+                [new GameEntry("Dune", @"C:\Videos\Dune.mkv", 500, null, DateTime.UtcNow, false, LibraryCategory.TvAndFilm, [])]));
+
+        Mock<ILibraryCacheService> cacheMock = new();
+        cacheMock.Setup(c => c.LoadCacheAsync()).ReturnsAsync((EasyCopier.Features.Library.Models.LibraryCacheSnapshot?)null);
+
+        using LibraryCatalogService catalog = new(
+            settingsMock.Object,
+            scannerMock.Object,
+            cacheMock.Object,
+            new LibraryFilterService(),
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<LibraryCatalogService>.Instance);
+
+        await catalog.ScanLibraryAsync();
+        catalog.SelectedCategory = GameCategory.RPG;
+
+        Assert.Equal("Baldur", Assert.Single(catalog.Games).Name);
+        Assert.Equal("7-Zip", Assert.Single(catalog.Apps).Name);
+        Assert.Equal("Dune", Assert.Single(catalog.TvAndFilms).Name);
+    }
+
+    [Fact]
+    public async Task VideoDetailsViewModel_SingleFileVideo_PopulatesFileEntryWithoutError()
+    {
+        Mock<IFileSystemService> fsMock = new();
+        fsMock.Setup(f => f.FileExists(@"C:\Videos\Inception.mkv")).Returns(true);
+        fsMock.Setup(f => f.GetFileLength(@"C:\Videos\Inception.mkv")).Returns(5_368_709_120L);
+
+        EasyCopier.Features.Library.Details.VideoDetailsViewModel vm = new(
+            fsMock.Object,
+            Mock.Of<IProcessService>());
+
+        GameEntry singleVideo = new("Inception", @"C:\Videos\Inception.mkv", 5_368_709_120L, null, DateTime.UtcNow, true, LibraryCategory.TvAndFilm);
+        await vm.InitializeAsync(singleVideo);
+
+        Assert.False(vm.IsStatusVisible);
+        EasyCopier.Features.Library.Details.VideoFileInfo info = Assert.Single(vm.Files);
+        Assert.Equal("Inception.mkv", info.Name);
+        Assert.True(info.IsLarge);
+    }
+
+    [Fact]
+    public async Task GameDetailsViewModel_LoadFolderContentsAsync_BoundsConcurrencyAndSupportsCancellation()
+    {
+        string gameRoot = @"C:\Games\LargeGame";
+        string[] subDirs = Enumerable.Range(1, 8).Select(i => Path.Combine(gameRoot, $"Pack{i:00}")).ToArray();
+
+        int activeSizeCalls = 0;
+        int maxObservedConcurrency = 0;
+        TaskCompletionSource firstBatchStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Mock<IFileSystemService> fsMock = new();
+        fsMock.Setup(f => f.DirectoryExists(gameRoot)).Returns(true);
+        fsMock.Setup(f => f.GetDirectories(gameRoot)).Returns(subDirs);
+        fsMock.Setup(f => f.GetFiles(gameRoot)).Returns([Path.Combine(gameRoot, "game.exe")]);
+        fsMock.Setup(f => f.CalculateDirectorySize(It.IsAny<string>())).Returns(() =>
+        {
+            int concurrent = Interlocked.Increment(ref activeSizeCalls);
+            int prev;
+            while (concurrent > (prev = Volatile.Read(ref maxObservedConcurrency)))
+            {
+                _ = Interlocked.CompareExchange(ref maxObservedConcurrency, concurrent, prev);
+            }
+
+            _ = firstBatchStarted.TrySetResult();
+            Thread.Sleep(40);
+            _ = Interlocked.Decrement(ref activeSizeCalls);
+            return 1024L;
+        });
+
+        using GameDetailsViewModel vm = new(CreateSyncDispatcher(), fsMock.Object);
+        await vm.LoadFolderContentsAsync(gameRoot);
+
+        Assert.InRange(maxObservedConcurrency, 1, 4);
+        Assert.Equal(9, vm.FolderContents.Count);
+        Assert.All(vm.FolderContents.Where(i => i.IsFolder), item => Assert.NotEqual("Calculating...", item.SizeFormatted));
+
+        // Verify explicit cancellation interrupts subsequent long-running load cleanly.
+        Mock<IFileSystemService> cancelFsMock = new();
+        cancelFsMock.Setup(f => f.DirectoryExists(gameRoot)).Returns(true);
+        cancelFsMock.Setup(f => f.GetDirectories(gameRoot)).Returns(subDirs);
+        cancelFsMock.Setup(f => f.GetFiles(gameRoot)).Returns([]);
+        cancelFsMock.Setup(f => f.CalculateDirectorySize(It.IsAny<string>())).Returns(() =>
+        {
+            Thread.Sleep(50);
+            return 100L;
+        });
+
+        using GameDetailsViewModel cancelVm = new(CreateSyncDispatcher(), cancelFsMock.Object);
+        using CancellationTokenSource cts = new();
+        Task loadTask = cancelVm.LoadFolderContentsAsync(gameRoot, cts.Token);
+        cancelVm.CancelFolderLoad();
+        await loadTask;
+
+        Assert.False(cancelVm.IsFolderStatusVisible);
+    }
 }

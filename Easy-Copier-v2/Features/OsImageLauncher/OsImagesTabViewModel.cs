@@ -21,12 +21,15 @@ public sealed partial class OsImagesTabViewModel
     : LibraryTabViewModelBase, ISearchableTabViewModel, IRecipient<SettingsChangedMessage>
 {
     private const long Fat32MaxFileSizeBytes = 4_294_967_295L;
+    private const int MaxScanRecursionDepth = 3;
+    private static readonly string[] SupportedImageExtensions = [".iso", ".img"];
 
     private readonly ISettingsService _settingsService;
     private readonly IIsoBootstrapperService _isoBootstrapperService;
     private readonly IDispatcherService _dispatcherService;
     private readonly ILogger<OsImagesTabViewModel> _logger;
     private readonly List<GameEntry> _allOsImages = [];
+    private CancellationTokenSource? _scanCts;
 
     /// <inheritdoc />
     public override LibraryCategory Category => LibraryCategory.OsImage;
@@ -113,25 +116,56 @@ public sealed partial class OsImagesTabViewModel
         IsOsImageSortAscending = !IsOsImageSortAscending;
     }
 
-    /// <summary>Scans configured OS image source folders for <c>.iso</c> disk images.</summary>
+    /// <summary>Scans configured OS image source folders for <c>.iso</c> and <c>.img</c> disk images.</summary>
     [RelayCommand]
     public async Task ScanOsImagesAsync(CancellationToken cancellationToken = default)
     {
+        using CancellationTokenSource currentCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _scanCts, currentCts);
+        if (previous is not null)
+        {
+            try
+            {
+                await previous.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed by completing prior scan.
+            }
+        }
+
+        CancellationToken ct = currentCts.Token;
+
         _ = _dispatcherService.TryEnqueue(() =>
         {
-            IsScanning = true;
-            ScannedItemsCount = 0;
-            OnPropertyChanged(nameof(IsOsImagesEmpty));
+            if (ReferenceEquals(Volatile.Read(ref _scanCts), currentCts))
+            {
+                IsScanning = true;
+                ScannedItemsCount = 0;
+                OnPropertyChanged(nameof(IsOsImagesEmpty));
+            }
         });
 
         try
         {
             AppSettings settings = await _settingsService.LoadSettingsAsync();
+            ct.ThrowIfCancellationRequested();
+
             List<string> folders = settings.OsImageSourceFolders ?? [];
-            List<GameEntry> discovered = await Task.Run(() => ScanFoldersForIsoFiles(folders, cancellationToken), cancellationToken);
+            List<GameEntry> discovered = await Task.Run(() => ScanFoldersForIsoFiles(folders, ct), ct);
+
+            if (!ReferenceEquals(Volatile.Read(ref _scanCts), currentCts) || ct.IsCancellationRequested)
+            {
+                return;
+            }
 
             _ = _dispatcherService.TryEnqueue(() =>
             {
+                if (!ReferenceEquals(Volatile.Read(ref _scanCts), currentCts) || ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 HasConfiguredFolders = folders.Count > 0;
                 _allOsImages.Clear();
                 _allOsImages.AddRange(discovered);
@@ -149,12 +183,19 @@ public sealed partial class OsImagesTabViewModel
         }
         finally
         {
-            _ = _dispatcherService.TryEnqueue(() =>
+            bool isLatest = ReferenceEquals(Interlocked.CompareExchange(ref _scanCts, null, currentCts), currentCts);
+            if (isLatest)
             {
-                IsScanning = false;
-                OnPropertyChanged(nameof(IsOsImagesEmpty));
-                OnPropertyChanged(nameof(EmptyOsImagesMessage));
-            });
+                _ = _dispatcherService.TryEnqueue(() =>
+                {
+                    if (Volatile.Read(ref _scanCts) is null)
+                    {
+                        IsScanning = false;
+                        OnPropertyChanged(nameof(IsOsImagesEmpty));
+                        OnPropertyChanged(nameof(EmptyOsImagesMessage));
+                    }
+                });
+            }
         }
     }
 
@@ -259,14 +300,25 @@ public sealed partial class OsImagesTabViewModel
 
             try
             {
-                foreach (string file in Directory.GetFiles(sourceFolder, "*.iso", SearchOption.TopDirectoryOnly))
+                EnumerationOptions options = new()
+                {
+                    RecurseSubdirectories = true,
+                    MaxRecursionDepth = MaxScanRecursionDepth,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint
+                };
+
+                foreach (string file in Directory.EnumerateFiles(sourceFolder, "*", options))
                 {
                     if (cancellationToken.IsCancellationRequested)
                     {
                         break;
                     }
 
-                    if (!processedPaths.Add(file))
+                    string ext = Path.GetExtension(file);
+                    if (!SupportedImageExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)
+                        || IsInsideExcludedFolder(sourceFolder, file)
+                        || !processedPaths.Add(file))
                     {
                         continue;
                     }
@@ -294,6 +346,50 @@ public sealed partial class OsImagesTabViewModel
         }
 
         return entries;
+    }
+
+    private static bool IsInsideExcludedFolder(string rootFolder, string filePath)
+    {
+        string relativeDir = Path.GetDirectoryName(Path.GetRelativePath(rootFolder, filePath)) ?? string.Empty;
+        if (string.IsNullOrEmpty(relativeDir) || relativeDir == ".")
+        {
+            return false;
+        }
+
+        string[] segments = relativeDir.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string segment in segments)
+        {
+            if (segment[0] == '$'
+                || string.Equals(segment, "recyclebin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segment, "System Volume Information", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            CancellationTokenSource? cts = Interlocked.Exchange(ref _scanCts, null);
+            if (cts is not null)
+            {
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Already disposed by completing scan.
+                }
+            }
+        }
+
+        base.Dispose(disposing);
     }
 }
 

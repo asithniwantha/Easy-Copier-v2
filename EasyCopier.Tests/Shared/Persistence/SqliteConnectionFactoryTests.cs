@@ -68,7 +68,25 @@ public sealed class SqliteConnectionFactoryTests
                 Assert.True(busyTimeout >= 5000);
             }
 
+            using (SqliteCommand syncCmd1 = connection.CreateCommand())
+            {
+                syncCmd1.CommandText = "PRAGMA synchronous;";
+                long syncMode1 = Convert.ToInt64(await syncCmd1.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(1L, syncMode1);
+            }
+
+            // Second connection must also get PRAGMA synchronous = NORMAL (1), not FULL (2).
+            using SqliteConnection secondConnection = await factory.CreateOpenConnectionAsync();
+            using (SqliteCommand syncCmd2 = secondConnection.CreateCommand())
+            {
+                syncCmd2.CommandText = "PRAGMA synchronous;";
+                long syncMode2 = Convert.ToInt64(await syncCmd2.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(1L, syncMode2);
+            }
+
             SqliteConnection.ClearPool(connection);
+            SqliteConnection.ClearPool(secondConnection);
+            factory.CheckpointWal();
         }
         finally
         {

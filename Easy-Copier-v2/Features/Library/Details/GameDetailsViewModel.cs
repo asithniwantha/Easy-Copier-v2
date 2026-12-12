@@ -14,14 +14,18 @@ namespace EasyCopier.Features.Library.Details;
 /// <summary>
 /// ViewModel for displaying detailed folder contents and status information of a game entry.
 /// </summary>
-public partial class GameDetailsViewModel : ObservableObject
+public partial class GameDetailsViewModel : ObservableObject, IDisposable
 {
+    private const int MaxFolderSizeParallelism = 4;
+
     private readonly IDispatcherService _dispatcherService;
     private readonly IFileSystemService _fileSystemService;
     private readonly ISettingsService? _settingsService;
     private readonly IProcessService? _processService;
     private readonly IMessenger? _messenger;
     private GameEntry? _entry;
+    private CancellationTokenSource? _loadCts;
+    private bool _disposed;
 
     /// <summary>Gets the collection of file system items contained in the target game folder.</summary>
     public ObservableCollection<FileSystemItem> FolderContents { get; } = [];
@@ -160,30 +164,112 @@ public partial class GameDetailsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Asynchronously loads directory and file items from the specified folder path.
+    /// Cancels any active asynchronous folder inspection or size computation.
     /// </summary>
-    public Task LoadFolderContentsAsync(string folderPath)
+    public void CancelFolderLoad()
     {
-        FolderContents.Clear();
-        IsFolderStatusVisible = false;
+        CancellationTokenSource? cts = Interlocked.Exchange(ref _loadCts, null);
+        if (cts is null)
+        {
+            return;
+        }
 
         try
         {
-            if (_fileSystemService.DirectoryExists(folderPath))
-            {
-                IOrderedEnumerable<string> dirs = _fileSystemService.GetDirectories(folderPath).OrderBy(d => d);
-                IOrderedEnumerable<string> files = _fileSystemService.GetFiles(folderPath).OrderBy(f => f);
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already completing and disposed by the owning call.
+        }
+    }
 
-                foreach (string dir in dirs)
+    /// <summary>
+    /// Asynchronously loads directory and file items from the specified folder path.
+    /// </summary>
+    public async Task LoadFolderContentsAsync(string folderPath, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        using CancellationTokenSource currentCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationTokenSource? previous = Interlocked.Exchange(ref _loadCts, currentCts);
+        if (previous is not null)
+        {
+            try
+            {
+                await previous.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed by prior execution.
+            }
+        }
+
+        CancellationToken ct = currentCts.Token;
+
+        try
+        {
+            await RunOnUiThreadAsync(() =>
+            {
+                FolderContents.Clear();
+                IsFolderStatusVisible = false;
+            }).ConfigureAwait(false);
+
+            (bool exists, string[] dirs, string[] files) = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!_fileSystemService.DirectoryExists(folderPath))
                 {
-                    FileSystemItem item = new(dir, true);
-                    FolderContents.Add(item);
-                    _ = CalculateFolderSizeAsync(item);
+                    return (false, Array.Empty<string>(), Array.Empty<string>());
                 }
 
-                foreach (string file in files)
+                string[] orderedDirs = _fileSystemService.GetDirectories(folderPath)
+                    .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                ct.ThrowIfCancellationRequested();
+                string[] orderedFiles = _fileSystemService.GetFiles(folderPath)
+                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                return (true, orderedDirs, orderedFiles);
+            }, ct).ConfigureAwait(false);
+
+            if (!ReferenceEquals(Volatile.Read(ref _loadCts), currentCts) || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            List<FileSystemItem> folderItems = new(dirs.Length);
+            List<FileSystemItem> allItems = new(dirs.Length + files.Length);
+            foreach (string dir in dirs)
+            {
+                FileSystemItem folderItem = new(dir, true);
+                folderItems.Add(folderItem);
+                allItems.Add(folderItem);
+            }
+
+            foreach (string file in files)
+            {
+                allItems.Add(new FileSystemItem(file, false));
+            }
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!ReferenceEquals(Volatile.Read(ref _loadCts), currentCts) || ct.IsCancellationRequested)
                 {
-                    FolderContents.Add(new FileSystemItem(file, false));
+                    return;
+                }
+
+                FolderContents.Clear();
+                if (!exists)
+                {
+                    FolderStatusMessage = "Folder not found";
+                    IsFolderStatusVisible = true;
+                    return;
+                }
+
+                foreach (FileSystemItem item in allItems)
+                {
+                    FolderContents.Add(item);
                 }
 
                 if (FolderContents.Count == 0)
@@ -191,47 +277,129 @@ public partial class GameDetailsViewModel : ObservableObject
                     FolderStatusMessage = "Empty folder";
                     IsFolderStatusVisible = true;
                 }
-            }
-            else
+            }).ConfigureAwait(false);
+
+            if (!exists || folderItems.Count == 0 || ct.IsCancellationRequested)
             {
-                FolderStatusMessage = "Folder not found";
-                IsFolderStatusVisible = true;
+                return;
             }
+
+            await Parallel.ForEachAsync(
+                folderItems,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = MaxFolderSizeParallelism,
+                    CancellationToken = ct
+                },
+                (item, token) =>
+                {
+                    CalculateFolderSizeSync(item, token);
+                    return ValueTask.CompletedTask;
+                }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded or closed before completion.
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
         {
-            FolderStatusMessage = $"Error loading folder: {ex.Message}";
-            IsFolderStatusVisible = true;
+            await RunOnUiThreadAsync(() =>
+            {
+                if (ReferenceEquals(Volatile.Read(ref _loadCts), currentCts))
+                {
+                    FolderStatusMessage = $"Error loading folder: {ex.Message}";
+                    IsFolderStatusVisible = true;
+                }
+            }).ConfigureAwait(false);
         }
-
-        return Task.CompletedTask;
+        finally
+        {
+            _ = Interlocked.CompareExchange(ref _loadCts, null, currentCts);
+        }
     }
 
-    private async Task CalculateFolderSizeAsync(FileSystemItem item)
+    private void CalculateFolderSizeSync(FileSystemItem item, CancellationToken cancellationToken)
     {
-        if (!item.IsFolder)
+        if (!item.IsFolder || cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
-        await Task.Run(() =>
+        try
         {
-            try
+            long size = _fileSystemService.CalculateDirectorySize(item.Path);
+            if (!cancellationToken.IsCancellationRequested)
             {
-                long size = _fileSystemService.CalculateDirectorySize(item.Path);
                 _ = _dispatcherService.TryEnqueue(() =>
                 {
                     item.SizeFormatted = FormattingHelpers.FormatBytes(size);
                 });
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignored on cancellation.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+        {
+            if (!cancellationToken.IsCancellationRequested)
             {
                 _ = _dispatcherService.TryEnqueue(() =>
                 {
                     item.SizeFormatted = "Unknown";
                 });
             }
-        }).ConfigureAwait(false);
+        }
+    }
+
+    private Task RunOnUiThreadAsync(Action action)
+    {
+        if (_dispatcherService.HasThreadAccess)
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
+        TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_dispatcherService.TryEnqueue(() =>
+        {
+            try
+            {
+                action();
+                tcs.SetResult();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                tcs.SetException(ex);
+            }
+        }))
+        {
+            tcs.TrySetResult();
+        }
+
+        return tcs.Task;
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (disposing)
+        {
+            CancelFolderLoad();
+        }
+
+        _disposed = true;
     }
 }
 

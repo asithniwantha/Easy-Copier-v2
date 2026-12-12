@@ -78,70 +78,70 @@ Branch: `fix/cycle2-p0-safety`
 
 Branch: `fix/cycle2-p1-reliability`
 
-- [ ] **2.1 Serialize SQLite queue persistence + preserve disconnected-drive batches & `VerificationModeOverride`**
+- [x] **2.1 Serialize SQLite queue persistence + preserve disconnected-drive batches & `VerificationModeOverride`**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/TransferQueueService.cs` (L146, L206, L254, L367, L491–529), `Easy-Copier-v2/Features/TransferQueue/TransferQueueViewModel.cs` (L270–310), `Easy-Copier-v2/Features/TransferQueue/TransferQueuePersistenceService.cs` (L50–60, L78–108)
   - **Problem / Evidence:** `PersistPendingItemSafely` and `RemovePendingItemSafely` fire independent `Task.Run` calls that can reorder (leaving ghost rows in `PendingTransferQueue`). `OfferResumePreviousQueueAsync` calls `ClearAllAsync()` before checking `AvailableDrives`, permanently discarding batches for unplugged drives, and `PendingTransferQueue` omits `VerificationModeOverride`.
   - **Change:** Serialize Save/Remove calls per `TransferQueueService` via a single-reader `Channel<Func<Task>>` (or `SemaphoreSlim`). Remove only resumed/discarded rows via `RemovePendingItemAsync`, keeping disconnected-drive rows persisted, and add a nullable `VerificationModeOverride` column to `PendingTransferQueue`.
   - **Tests:** Add tests in `TransferQueuePersistenceTests` and `TransferQueueViewModelAndServiceTests` verifying rapid `Enqueue` → `CancelItem` leaves 0 rows, disconnected batches survive resume, and `VerificationModeOverride` round-trips.
   - **Done when:** Save/Remove operations never reorder, disconnected batches survive resume, and `VerificationModeOverride` is preserved across restarts.
 
-- [ ] **2.2 Fix `TransferQueueItem` `PropertyChanged`-under-lock & await UI `FinishRun`**
+- [x] **2.2 Fix `TransferQueueItem` `PropertyChanged`-under-lock & await UI `FinishRun`**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/Models/TransferQueueItem.cs` (L286–306, L318–338, L344–353, L387–400, L435–466), `Easy-Copier-v2/Features/TransferQueue/TransferQueueService.cs` (L370–396)
   - **Problem / Evidence:** Mutating `[ObservableProperty]` inside `lock (_stateLock)` fires `PropertyChanged` while holding the lock (lock-order inversion risk). `ProcessItemAsync` calls `PublishBatchCompleted` before `FinishRun` and uses fire-and-forget `RunOnUiThread`, letting the next queued item start before the previous item's UI completion settles.
   - **Change:** Compute state transitions under `_stateLock` and raise property updates/notifications outside the lock; `await RunOnUiThreadAsync` for `FinishRun` in `ProcessItemAsync` before returning.
   - **Tests:** Add a stress test in `TransferQueueStateTests` with concurrent `PropertyChanged` listeners calling `Cancel()`/`GetReservedBytes()` and asserting sequential `FinishRun` completion before the next item starts.
   - **Done when:** No `PropertyChanged` event fires while holding `_stateLock` and `ProcessItemAsync` awaits UI finalization.
 
-- [ ] **2.3 Harden `ShellCopyEngine` (`FOF_NOERRORUI | FOF_NOCONFIRMATION`, `SetOwnerWindow`, >260-char managed fallback)**
+- [x] **2.3 Harden `ShellCopyEngine` (`FOF_NOERRORUI | FOF_NOCONFIRMATION`, `SetOwnerWindow`, >260-char managed fallback)**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/ShellCopyEngine.cs` (L46, L91–107), `Easy-Copier-v2/Features/TransferQueue/TransferBatchProcessor.cs`
   - **Problem / Evidence:** `TryCopy` sets `FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT` without `FOF_NOERRORUI | FOF_NOCONFIRMATION` and never calls `SetOwnerWindow`, allowing native Win32 error dialogs to hang the STA worker thread indefinitely. `SHCreateItemFromParsingName` also fails on paths >260 chars.
   - **Change:** Add `FOF_NOERRORUI | FOF_NOCONFIRMATION` (and `SetOwnerWindow` when elevation is needed), and automatically route paths ≥260 chars to the managed `FileStream` copy path in `TransferBatchProcessor`.
   - **Tests:** Unit test in `TransferBatchProcessorTests` verifying paths ≥260 chars bypass `IShellCopyEngine` and copy via the managed path.
   - **Done when:** Shell operations never hang on modal native error dialogs and >260-char paths copy reliably.
 
-- [ ] **2.4 Dispose WMI objects + cache/P-Invoke cluster size + per-connection SQLite `synchronous=NORMAL` & shutdown WAL checkpoint**
+- [x] **2.4 Dispose WMI objects + cache/P-Invoke cluster size + per-connection SQLite `synchronous=NORMAL` & shutdown WAL checkpoint**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/DriveDiscoveryService.cs` (L330–356, L382–386), `Easy-Copier-v2/Features/TransferQueue/DriveValidationService.cs` (L491–503), `Easy-Copier-v2/Shared/Persistence/SqliteConnectionFactory.cs` (L67–79), `Easy-Copier-v2/App.xaml.cs`
   - **Problem / Evidence:** `ManagementObjectCollection` and `ManagementObject` instances from WMI queries are never disposed, and `ResolveClusterSize` runs an uncached WMI `Win32_Volume` query on every validation. In `SqliteConnectionFactory`, `PRAGMA synchronous = NORMAL` is per-connection in SQLite but gated behind `_walConfigured`, so subsequent connections fall back to `FULL`, and no `PRAGMA wal_checkpoint(TRUNCATE)` runs on shutdown.
   - **Change:** Wrap all `ManagementObjectCollection` and `ManagementObject` instances in `using`; replace `ResolveClusterSize`'s WMI query with a fast `GetDiskFreeSpaceW` P/Invoke (or per-drive cache); move `PRAGMA synchronous = NORMAL;` into the per-connection setup command and call `CheckpointWal()` during `App.DisposeServices()`.
   - **Tests:** Unit test `DriveValidationService` cluster-size caching/fallback via injectable resolver; add a `SqliteConnectionFactoryTests` test opening two connections to a temp file DB and asserting `PRAGMA synchronous` returns `1` (`NORMAL`) on both.
   - **Done when:** Zero undisposed WMI objects remain, validation avoids per-call WMI queries, every SQLite connection uses `synchronous = NORMAL`, and clean shutdown checkpoints the WAL.
 
-- [ ] **2.5 Serialize `DialogService` (`SemaphoreSlim`) + fix `NativeWindowHelper.EnableDynamicResizing` leak**
+- [x] **2.5 Serialize `DialogService` (`SemaphoreSlim`) + fix `NativeWindowHelper.EnableDynamicResizing` leak**
   - **Files:** `Easy-Copier-v2/Shared/Platform/DialogService.cs` (L22–98), `Easy-Copier-v2/Shared/Interop/NativeWindowHelper.cs` (L187–208)
   - **Problem / Evidence:** Concurrent `Show*DialogAsync` calls violate WinUI 3's single-`ContentDialog` rule and throw `COMException`. `NativeWindowHelper.EnableDynamicResizing` attaches a `SizeChanged` lambda capturing `Window` without unsubscribing on `window.Closed`.
   - **Change:** Serialize `ContentDialog.ShowAsync()` in `DialogService` with a `SemaphoreSlim(1, 1)` (or testable `DialogGate`) and unsubscribe `SizeChanged` in `EnableDynamicResizing` on `window.Closed`.
   - **Tests:** Unit test the serialization gate verifying concurrent dialog requests queue cleanly without overlap.
   - **Done when:** Concurrent dialog requests never throw `COMException` and `EnableDynamicResizing` detaches cleanly on close.
 
-- [ ] **2.6 Fix `_folderStatsCache` stale sizes on nested edits + cancel validation on manual scan + stop `LastScanTime` clobbering `AppSettings`**
+- [x] **2.6 Fix `_folderStatsCache` stale sizes on nested edits + cancel validation on manual scan + stop `LastScanTime` clobbering `AppSettings`**
   - **Files:** `Easy-Copier-v2/Features/Library/Scanning/GameScannerService.cs` (L574–580), `Easy-Copier-v2/Features/Library/Scanning/LibraryCacheService.cs` (L334–355, L435–439), `Easy-Copier-v2/Features/Library/LibraryCatalogService.cs` (L248–267, L287–365, L390–398, L418–589)
   - **Problem / Evidence:** `GetFolderStatsAsync` validates cache hits using only root `dirInfo.LastWriteTimeUtc`, which does not change on nested or in-place file edits — causing `RefreshChangedItemsAsync` and manual rescans to re-persist stale `TotalBytes`/`HasLargeFiles`. `ScanLibraryAsync` does not cancel `_validationCancellationTokenSource` (racing on collections/cache), and both `ScanLibraryAsync` and `RefreshChangedItemsAsync` save a stale pre-scan `AppSettings` instance just to update `LastScanTime`.
   - **Change:** Add a `bool bypassStatsCache` (or `InvalidateStatsCache`) parameter on `IGameScannerService`/`ILibraryScannerService` for changed items and manual rescans, and key folder stats on top-level fingerprint (`entryCount + maxTopLevelMtime + topLevelBytes`). Cancel `_validationCancellationTokenSource` at the start of `ScanLibraryAsync` (and vice versa), and reload fresh `AppSettings` immediately before updating `LastScanTime`.
   - **Tests:** Test nested file edits updating `TotalBytes`/`HasLargeFiles` on both incremental refresh and manual rescan; test overlapping `InitializeAsync` + `ScanLibraryAsync` cancellation and preservation of mid-scan settings edits.
   - **Done when:** Nested/in-place edits update sizes reliably, manual scans cancel in-flight validation, and `LastScanTime` updates never revert concurrent settings edits.
 
-- [ ] **2.7 Fix `ParseSteamRequirements` HTML/JSON parsing + scope `SelectedCategory` to Games + single-file `VideoDetailsViewModel`**
+- [x] **2.7 Fix `ParseSteamRequirements` HTML/JSON parsing + scope `SelectedCategory` to Games + single-file `VideoDetailsViewModel`**
   - **Files:** `Easy-Copier-v2/Features/Library/Metadata/GameInfoDownloadService.Requirements.cs` (L44–122), `Easy-Copier-v2/Features/Library/LibraryCatalogService.cs` (L84–88, L126–158, L218–222, L794–809), `Easy-Copier-v2/Features/Library/Tabs/TvAndFilmsTabViewModel.cs` (L68, L101), `Easy-Copier-v2/Features/Library/Details/VideoDetailsViewModel.cs` (L177–195)
   - **Problem / Evidence:** (a) `ParseSteamRequirements` strips `<br>`/`<li>` to `""` (collapsing specs into `CPU`), lets `DirectX` overwrite `GPU` and `Storage: 70 GB` overwrite `RAM`, and throws on `"pc_requirements": []`. (b) Shared `SelectedCategory` leaks Games genre filtering into Apps and TvAndFilms. (c) `VideoDetailsViewModel.LoadFiles` checks `DirectoryExists` and shows `"Folder not found"` for every single-file video.
   - **Change:** Guard `pcReqs.ValueKind == JsonValueKind.Object`, convert `<br>`/`</li>`/`</p>` to `\n` + `WebUtility.HtmlDecode` before stripping tags, and parse explicit key prefixes with `TryAdd`. Scope `SelectedCategory` strictly to Games (`GamesSelectedCategory`) and remove it from `ApplyAppsFilter`/`ApplyTvAndFilmsFilter`. Support single-file paths (`FileExists`) in `VideoDetailsViewModel.LoadFiles`.
   - **Tests:** Unit tests with verbatim Steam HTML/JSON fixtures (including `"pc_requirements": []`); `LibraryCatalogService` test verifying Games category filter never hides Apps or TvAndFilms; `VideoDetailsViewModel` test with a single-file `GameEntry`.
   - **Done when:** Real Steam payloads parse cleanly, Games category filter is isolated, and single-file videos display file info in Details.
 
-- [ ] **2.8 Fix `ThumbnailService` COM RCW leak, `SIIGBF_THUMBNAILONLY`, atomic cache writes, and `DuplicateManagerWindow` CTS leak + cross-category/repack grouping**
+- [x] **2.8 Fix `ThumbnailService` COM RCW leak, `SIIGBF_THUMBNAILONLY`, atomic cache writes, and `DuplicateManagerWindow` CTS leak + cross-category/repack grouping**
   - **Files:** `Easy-Copier-v2/Features/Library/Scanning/ThumbnailService.cs` (L45–166), `Easy-Copier-v2/Features/Library/Duplicates/DuplicateManagerWindow.xaml.cs` (L30), `Easy-Copier-v2/Features/Library/Duplicates/DuplicateManagerViewModel.cs` (L609–613), `Easy-Copier-v2/Features/Library/Scanning/LibraryScannerService.cs` (L123–142)
   - **Problem / Evidence:** (a) `ThumbnailService` never releases `IShellItem` COM RCWs, omits `SIIGBF_THUMBNAILONLY` (caching generic VLC/WMP icons instead of falling back to WinRT/FFmpeg), writes `.jpg` non-atomically without per-key deduplication, and leaves `memoryStream.Position` at EOF after `GetVideoThumbnail` (plus fails on <5s clips). (b) `DuplicateManagerWindow.Closed` never calls `ViewModel.Dispose()` and `Dispose()` doesn't cancel `_scanCts`; `GetDuplicateGroupsAsync` groups across all 4 categories by raw `Name` (colliding movie `"Avatar"` with game `"Avatar"` while missing FitGirl/DODI repacks).
   - **Change:** Release `shellItem` in `finally`; add `SIIGBF_THUMBNAILONLY`; write thumbnails to `.tmp` + atomic `File.Move` with per-key deduplication; rewind `memoryStream.Position = 0` and fall back to `0f` for short clips. Cancel + dispose `_scanCts` on `DuplicateManagerWindow.Closed`; group duplicates by `(Category, NormalizedTitle)` using `GameTitleSanitizer.CleanTitle` for Games and reuse `ILibraryCatalogService` snapshot when loaded.
   - **Tests:** Test atomic thumbnail write/dedup/short-clip fallback; unit test `GetDuplicateGroupsAsync` verifying cross-category items don't collide and repack variants are grouped.
   - **Done when:** Zero Shell RCW leaks, unsupported codecs fall back cleanly, no partial `.jpg` cache files occur, closing `DuplicateManagerWindow` cancels scans, and duplicate grouping is category-safe and repack-aware.
 
-- [ ] **2.9 Fix UI bugs: `FlyoutService` `Border` context menu no-op, `MainPage` completion `InfoBar` visibility/drive target, `SettingsWindow` unsaved-changes guard, `PdfReportWriter` currency/EnablePricing**
+- [x] **2.9 Fix UI bugs: `FlyoutService` `Border` context menu no-op, `MainPage` completion `InfoBar` visibility/drive target, `SettingsWindow` unsaved-changes guard, `PdfReportWriter` currency/EnablePricing**
   - **Files:** `Easy-Copier-v2/Features/Shell/Contracts/FlyoutService.cs` (L25–31), `Easy-Copier-v2/Features/Shell/MainPage.xaml` (L106–120), `Easy-Copier-v2/Features/Shell/ShellViewModel.cs` (L594–642, L780–798), `Easy-Copier-v2/Features/Settings/SettingsWindow.xaml(.cs)` (L17–19, L118–124), `Easy-Copier-v2/Features/History/PdfReportWriter.cs` (L101, L218, L283–286), `Easy-Copier-v2/Features/History/ReportService.cs` (L86–104)
   - **Problem / Evidence:** (a) `FlyoutService.HandleOpenFolderClick` checks `sender is Button`, so right-click/`Shift+F10` from `Border` silently no-ops. (b) `MainPage.xaml` gates the completion `InfoBar` action panel on `NotificationCanOpenDrive` instead of `NotificationHasActions`, and `OnTransferBatchCompleted` uses `SelectedDrive` instead of the completed batch's `TargetDriveLetter` and hardcodes `canViewHistory: true`. (c) `SettingsWindow` closes on `Esc`/`X` without prompting when `HasUnsavedChanges` is true. (d) `PdfReportWriter` hardcodes `"Rs "` and ignores `EnablePricing`.
   - **Change:** Accept `FrameworkElement { DataContext: GameEntry }` (or `GameEntry` overload) in `FlyoutService`; add `NotificationHasActions` and unify completion banner handling around `TransferBatchCompletedMessage`; hook `AppWindow.Closing` and `Esc` in `SettingsWindow` to prompt Save/Discard/Cancel; pass currency symbol and `EnablePricing` into `PdfReportWriter`.
   - **Tests & Manual check:** Headless tests for `FlyoutService`, `ShellViewModel` (`NotificationHasActions` + accurate `TargetDriveLetter`), and `PdfReportWriter` (custom currency + `EnablePricing = false`). Manual check: `Shift+F10` → Open folder, `SettingsWindow` Esc/X prompt.
   - **Done when:** All 4 UI bugs are fixed and verified by unit tests and manual checks.
 
-- [ ] **2.10 Fix `release.yml` code signing (`HAS_SIGN_CERT` job-level env + `vpk --signParams`) and Velopack delta updates (`vpk download github`, pinned `vpk`, `SHA256SUMS.txt`)**
+- [x] **2.10 Fix `release.yml` code signing (`HAS_SIGN_CERT` job-level env + `vpk --signParams`) and Velopack delta updates (`vpk download github`, pinned `vpk`, `SHA256SUMS.txt`)**
   - **Files:** `.github/workflows/release.yml` (L49–113)
   - **Problem / Evidence:** `sign_prep` checks `if: env.HAS_SIGN_CERT == 'true'` while defining `HAS_SIGN_CERT` in that same step's `env:` (always evaluates to `""`, permanently skipping signing), and doesn't pass `--signParams` to `vpk pack` (leaving `.dll` and `Update.exe` unsigned). `vpk pack` also runs without `vpk download github`, breaking `*-delta.nupkg` updates and overwriting `releases.win.json`; `vpk` is unpinned and `SHA256SUMS.txt` is omitted.
   - **Change:** Move `HAS_SIGN_CERT` to job-level `env:`; pass `--signParams` to `vpk pack`; pin `vpk` tool version; run `vpk download github` before `vpk pack` (allowing non-zero on first release); upload `Releases/*-delta.nupkg` and `SHA256SUMS.txt` in `softprops/action-gh-release`.
@@ -153,35 +153,35 @@ Branch: `fix/cycle2-p1-reliability`
 
 Branch: `perf/cycle2-p2-perf`
 
-- [ ] **3.1 Smooth sub-file verification progress inside folders**
+- [x] **3.1 Smooth sub-file verification progress inside folders**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/VerificationService.cs` (L285), `Easy-Copier-v2/Features/TransferQueue/TransferBatchProcessor.cs` (L886–904, L923–933)
   - **Problem / Evidence:** `VerifyWorkListAsync` passes `progress: null` to `CompareFilesInParallelAsync`, so verifying a 50 GB archive inside a folder stalls at 0% for minutes until the file finishes.
   - **Change:** Pass a sub-file `IProgress<double>` scaled by `size / totalBytes` into `CompareFilesInParallelAsync` (throttled to ~150 ms) so large-file verification updates smoothly.
   - **Tests:** Add a test in `DriveValidationAndVerificationTests` verifying intermediate progress callbacks fire during multi-chunk file verification inside a directory.
   - **Done when:** Verification progress advances continuously for large files inside directories.
 
-- [ ] **3.2 Parallel root-file scanning, nested TV `Season *` thumbnails, async `GameDetailsViewModel`, and `OsImagesTabViewModel` scan cancellation + nested `.iso`/`.img` + details actions**
+- [x] **3.2 Parallel root-file scanning, nested TV `Season *` thumbnails, async `GameDetailsViewModel`, and `OsImagesTabViewModel` scan cancellation + nested `.iso`/`.img` + details actions**
   - **Files:** `Easy-Copier-v2/Features/Library/Scanning/GameScannerService.cs` (L160–175, L515), `Easy-Copier-v2/Features/Library/Details/GameDetailsViewModel.cs` (L165–235), `Easy-Copier-v2/Features/OsImageLauncher/OsImagesTabViewModel.cs` (L118–159, L193–200, L262), `Easy-Copier-v2/Features/OsImageLauncher/OsImageDetailsViewModel.cs` (L111–128)
   - **Problem / Evidence:** Root files scan 1-by-1 sequentially (blocking flat movie folders for minutes), TV `Season *` subfolders miss thumbnails, `GameDetailsViewModel.LoadFolderContentsAsync` enumerates synchronously on the UI thread with unbounded `Task.Run`, and `OsImagesTabViewModel` lacks CTS cancellation, misses nested `.iso`/`.img` files, and lacks Rufus/Queue actions in details.
   - **Change:** Parallelize root-file scanning with `Parallel.ForEachAsync` (and decouple thumbnail hydration); allow 1-level nested `Season *` video lookup; make `GameDetailsViewModel.LoadFolderContentsAsync` async with bounded parallelism (`SemaphoreSlim(4)`) and cancellation; add `CancelAndReplaceTokenSource` + nested `.iso`/`.img` discovery in `OsImagesTabViewModel` and `OpenInRufusCommand`/`AddToQueueCommand` in `OsImageDetailsViewModel`.
   - **Tests:** Test parallel root-file scan + `Season 1` thumbnail discovery, `GameDetailsViewModel` cancellation, and overlapping `OsImagesTabViewModel` scan cancellation + nested `.iso`/`.img` discovery.
   - **Done when:** Root files scan in parallel, TV `Season *` folders get thumbnails, `GameDetailsFlyout` never blocks the UI thread, and OS image scans cancel cleanly with nested discovery and details actions.
 
-- [ ] **3.3 Deduplicate Steam API calls in `GameInfoDownloadService` + 15s per-request timeout + `IsExcludedFolder` + batched `negative_cache.json`**
+- [x] **3.3 Deduplicate Steam API calls in `GameInfoDownloadService` + 15s per-request timeout + `IsExcludedFolder` + batched `negative_cache.json`**
   - **Files:** `Easy-Copier-v2/Features/Library/Metadata/GameInfoDownloadService.cs` (L99, L145–166, L237–247, L554–596, L671–731), `GameInfoDownloadService.Categories.cs` (L48–101), `GameInfoDownloadService.Covers.cs` (L257, L327)
   - **Problem / Evidence:** `ProcessGameAsync` resolves `FetchSteamAppIdAsync` up to 3 times and `appdetails` twice per game; `SendThrottledGetAsync` holds per-host semaphores for the full 100s timeout; excluded system folders (`$RECYCLE.BIN`) are scraped; `RecordNegativeResult` rewrites `negative_cache.json` synchronously per miss; `DownloadCategoriesAsync` writes `Uncategorized` on network failure.
   - **Change:** Resolve `steamAppId` and `appdetails` JSON once per game in `ProcessGameAsync` and pass to Requirements/Covers/Categories; apply a 15s per-request timeout; filter `IsExcludedFolder`; batch-flush `negative_cache.json` once per batch; skip writing `Uncategorized` on network failure.
   - **Tests:** Mock `HttpMessageHandler` in `MetadataResilienceTests` asserting ≤1 `SearchApps` + ≤1 `appdetails` call per game, excluded folders skipped, and `negative_cache.json` written once per batch.
   - **Done when:** Steam API calls per game drop by ~65%, per-request timeouts prevent 100s stalls, and `negative_cache.json` flushes once per batch.
 
-- [ ] **3.4 Fix `PathToImageSourceConverter` aspect ratio / UI-thread `File.Exists`, live pricing refresh on cards, and High Contrast `AutoSuggestBoxSearchBehavior` + secondary window `<TitleBar>` chrome**
+- [x] **3.4 Fix `PathToImageSourceConverter` aspect ratio / UI-thread `File.Exists`, live pricing refresh on cards, and High Contrast `AutoSuggestBoxSearchBehavior` + secondary window `<TitleBar>` chrome**
   - **Files:** `Easy-Copier-v2/Shared/UI/Converters/PathToImageSourceConverter.cs` (L19–26), `Easy-Copier-v2/Shared/UI/Converters/GameSizeToPriceConverter.cs` (L25–29), `Easy-Copier-v2/Features/Shell/Contracts/LibraryCardControl.xaml(.cs)`, `Easy-Copier-v2/Features/Shell/Contracts/AutoSuggestBoxSearchBehavior.cs` (L15–16, L81–87), `SettingsWindow.xaml`, `HistoryWindow.xaml`, `AboutWindow.xaml`, `SmartAdderHistoryWindow.xaml`
   - **Problem / Evidence:** Setting both `DecodePixelWidth` and `DecodePixelHeight` squashes 16:9/1:1 covers; `File.Exists` runs on UI thread during scrolling. `GameSizeToPriceConverter` calls service locator twice per card and doesn't live-refresh on `SettingsChangedMessage`. `AutoSuggestBoxSearchBehavior` hardcodes an amber brush in High Contrast, and 4 secondary windows use legacy Win32 title bars.
   - **Change:** Set only `DecodePixelWidth` and remove UI-thread `File.Exists` (relying on Step 1.4's `ImageFailed` fallback for missing/corrupt covers); refresh card pricing via a cached observable pricing snapshot on `SettingsChangedMessage`; use a theme resource in `AutoSuggestBoxSearchBehavior` (skipping override in High Contrast); standardize `<TitleBar>` + Mica chrome across secondary windows.
   - **Manual check:** Verify 16:9 thumbnails unstretched, corrupt cover fallback, live pricing toggle, and Light/Dark/High Contrast parity across all 5 windows.
   - **Done when:** Covers preserve aspect ratio and fall back cleanly, pricing updates live, and all 5 windows respect High Contrast and modern title bar chrome.
 
-- [ ] **3.5 Remove `NReco.VideoConverter` (25.8 MB) + `System.Drawing.Common` + unused MSIX tile PNGs**
+- [x] **3.5 Remove `NReco.VideoConverter` (25.8 MB) + `System.Drawing.Common` + unused MSIX tile PNGs**
   - **Files:** `Easy-Copier-v2/Easy-Copier-v2.csproj` (L13, L37, L41, L44), `Directory.Packages.props` (L17, L21, L24), `Easy-Copier-v2/Features/Library/Scanning/ThumbnailService.cs`, `Easy-Copier-v2/Assets/` (9 Store tile PNGs)
   - **Problem / Evidence:** `NReco.VideoConverter` embeds a 25.83 MB outdated FFmpeg binary used only as a 3rd-tier fallback; `System.Drawing.Common` is used only for GDI+ conversion in `ThumbnailService`; 9 unused MSIX Store tile PNGs are copied into an unpackaged Velopack app.
   - **Change:** Replace `System.Drawing.Common` with WinRT `Windows.Graphics.Imaging.BitmapEncoder`/`SoftwareBitmap`, replace `NReco.VideoConverter` with optional user-PATH `ffmpeg` (or `Windows.Media.Editing.MediaClip` frame extraction), and remove unused MSIX tile PNGs.
@@ -263,7 +263,7 @@ Branch: `chore/cycle2-p4-hygiene`
 | Phase | Theme | Status |
 | :-- | :-- | :-- |
 | 1 | P0 Data Safety, Queue Correctness & Crash Fixes | ☑ |
-| 2 | P1 Reliability, Interop, Library & UI Bug Fixes | ☐ |
-| 3 | P2 Performance, Scalability & Bundle Slimdown | ☐ |
+| 2 | P1 Reliability, Interop, Library & UI Bug Fixes | ☑ |
+| 3 | P2 Performance, Scalability & Bundle Slimdown | ☑ |
 | 4 | P3 High-Value Copy-Shop Product Features & Localization | ☐ |
 | 5 | P4 Cleanup, Rule of Three & Test Hygiene | ☐ |

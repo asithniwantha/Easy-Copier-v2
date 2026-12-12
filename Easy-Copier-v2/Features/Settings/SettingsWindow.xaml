@@ -12,14 +12,26 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid x:Name="SettingsRoot">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
-        </Grid.KeyboardAccelerators>
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
+
+        <TitleBar x:Name="AppTitleBar" Title="Easy Copier - Settings">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.ico"/>
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <Grid x:Name="SettingsRoot" Grid.Row="1">
+            <Grid.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
+            </Grid.KeyboardAccelerators>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
         <NavigationView x:Name="SettingsNav"
                         PaneDisplayMode="Left"
@@ -118,6 +130,7 @@
                 </StackPanel>
             </Grid>
         </Border>
+        </Grid>
     </Grid>
 </Window>
 
