@@ -139,6 +139,68 @@ public sealed class TransferQueueStateTests
     }
 
     [Fact]
+    public void TryBeginRun_RejectsStaleGenerationAfterCancelAndRetry()
+    {
+        using TransferQueueItem item = new(
+            TransferQueueTestFactory.CreateItems("Sample"),
+            TransferQueueTestFactory.CreateDrive(),
+            DestinationRoot,
+            totalPrice: 0);
+
+        long initialGeneration = item.RunGeneration;
+        Assert.Equal(1L, initialGeneration);
+
+        Assert.True(item.Cancel());
+        Assert.True(item.TryResetForRetry(failedFilesOnly: false, out long retryGeneration));
+        Assert.Equal(2L, retryGeneration);
+        Assert.Equal(retryGeneration, item.RunGeneration);
+
+        Assert.False(item.TryBeginRun(initialGeneration));
+        Assert.Equal(TransferQueueItemStatus.Queued, item.Status);
+        Assert.True(item.TryBeginRun(retryGeneration));
+        Assert.Equal(TransferQueueItemStatus.InProgress, item.Status);
+    }
+
+    [Fact]
+    public async Task CancelThenRetry_WithInterveningItem_SkipsStaleEntryAndRunsInRetryOrder()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+        RemovableDrive drive = TransferQueueTestFactory.CreateDrive();
+
+        TransferQueueItem first = service.Enqueue(TransferQueueTestFactory.CreateItems("First"), drive, DestinationRoot);
+        ControllableTransferService.PendingTransfer firstPending = await transfer.WaitForTransferAsync();
+
+        TransferQueueItem second = service.Enqueue(TransferQueueTestFactory.CreateItems("Second"), drive, DestinationRoot);
+        TransferQueueItem third = service.Enqueue(TransferQueueTestFactory.CreateItems("Third"), drive, DestinationRoot);
+
+        service.CancelItem(second);
+        Assert.Equal(TransferQueueItemStatus.Cancelled, second.Status);
+
+        service.RetryItem(second);
+        Assert.Equal(TransferQueueItemStatus.Queued, second.Status);
+
+        List<string> executionOrder = [];
+        firstPending.Succeed();
+        executionOrder.Add(firstPending.Request.Items[0].Game.Name);
+        await WaitForStatusAsync(first, TransferQueueItemStatus.Completed);
+
+        ControllableTransferService.PendingTransfer nextPending = await transfer.WaitForTransferAsync();
+        executionOrder.Add(nextPending.Request.Items[0].Game.Name);
+        nextPending.Succeed();
+        await WaitForStatusAsync(third, TransferQueueItemStatus.Completed);
+
+        ControllableTransferService.PendingTransfer retriedPending = await transfer.WaitForTransferAsync();
+        executionOrder.Add(retriedPending.Request.Items[0].Game.Name);
+        retriedPending.Succeed();
+        await WaitForStatusAsync(second, TransferQueueItemStatus.Completed);
+
+        await Task.Delay(150);
+        Assert.Equal(["First", "Third", "Second"], executionOrder);
+        Assert.Equal(3, transfer.CallCount);
+    }
+
+    [Fact]
     public async Task Retry_WhileInProgress_IsIgnored()
     {
         ControllableTransferService transfer = new();

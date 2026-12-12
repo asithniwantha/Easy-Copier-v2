@@ -20,6 +20,8 @@ namespace EasyCopier.Features.TransferQueue;
 /// </summary>
 public sealed class TransferQueueService : ITransferQueueService, IDisposable
 {
+    private readonly record struct QueuedWorkItem(TransferQueueItem Item, long Generation);
+
     private readonly IFileTransferService _fileTransferService;
     private readonly ILogger<TransferQueueService> _logger;
     private readonly IDispatcherService _dispatcherService;
@@ -27,8 +29,8 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     private readonly IBatchNotificationService _batchNotificationService;
     private readonly IMessenger _messenger;
     private readonly ITransferQueuePersistenceService? _persistenceService;
-    private readonly Channel<TransferQueueItem> _channel = Channel.CreateUnbounded<TransferQueueItem>();
-    private readonly ConcurrentDictionary<string, Channel<TransferQueueItem>> _driveChannels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Channel<QueuedWorkItem> _channel = Channel.CreateUnbounded<QueuedWorkItem>();
+    private readonly ConcurrentDictionary<string, Channel<QueuedWorkItem>> _driveChannels = new(StringComparer.OrdinalIgnoreCase);
 
     private AppSettings? _cachedSettings;
     private int _isDisposed;
@@ -81,6 +83,17 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     {
         if (message.IsConnected)
         {
+            string driveRoot = NormalizeDriveKey(message.DriveLetter);
+            if (!string.IsNullOrEmpty(driveRoot))
+            {
+                if (!driveRoot.EndsWith('\\', StringComparison.Ordinal))
+                {
+                    driveRoot += "\\";
+                }
+
+                _ = Task.Run(() => TransferBatchProcessor.RecoverOrphanedSwapArtifacts(driveRoot, _logger));
+            }
+
             return;
         }
 
@@ -146,7 +159,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             PersistPendingItemSafely(item);
         }
 
-        _ = _channel.Writer.TryWrite(item);
+        _ = _channel.Writer.TryWrite(new QueuedWorkItem(item, item.RunGeneration));
 
         _logger.LogInformation(
             "Enqueued {Mode}transfer of {Count} item(s) to {Drive} (queue depth: {Depth})",
@@ -247,50 +260,51 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         RunOnUiThread(() =>
         {
-            if (item.TryResetForRetry(failedFilesOnly))
+            if (item.TryResetForRetry(failedFilesOnly, out long newGeneration))
             {
                 if (!item.IsDryRun)
                 {
                     PersistPendingItemSafely(item);
                 }
 
-                _ = _channel.Writer.TryWrite(item);
+                _ = _channel.Writer.TryWrite(new QueuedWorkItem(item, newGeneration));
             }
         });
     }
 
     private async Task ProcessQueueAsync()
     {
-        await foreach (TransferQueueItem item in _channel.Reader.ReadAllAsync())
+        await foreach (QueuedWorkItem workItem in _channel.Reader.ReadAllAsync())
         {
-            string driveKey = NormalizeDriveKey(item.TargetDrive.DriveLetter);
-            Channel<TransferQueueItem> driveChannel = _driveChannels.GetOrAdd(driveKey, key =>
+            string driveKey = NormalizeDriveKey(workItem.Item.TargetDrive.DriveLetter);
+            Channel<QueuedWorkItem> driveChannel = _driveChannels.GetOrAdd(driveKey, key =>
             {
-                Channel<TransferQueueItem> channel = Channel.CreateUnbounded<TransferQueueItem>();
+                Channel<QueuedWorkItem> channel = Channel.CreateUnbounded<QueuedWorkItem>();
                 _ = Task.Run(() => ProcessDriveQueueAsync(key, channel));
                 return channel;
             });
 
-            _ = driveChannel.Writer.TryWrite(item);
+            _ = driveChannel.Writer.TryWrite(workItem);
         }
     }
 
-    private async Task ProcessDriveQueueAsync(string driveKey, Channel<TransferQueueItem> driveChannel)
+    private async Task ProcessDriveQueueAsync(string driveKey, Channel<QueuedWorkItem> driveChannel)
     {
-        await foreach (TransferQueueItem item in driveChannel.Reader.ReadAllAsync())
+        await foreach (QueuedWorkItem workItem in driveChannel.Reader.ReadAllAsync())
         {
-            await ProcessItemSafelyAsync(item);
+            await ProcessItemSafelyAsync(workItem);
         }
 
         _ = _driveChannels.TryRemove(driveKey, out _);
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Worker boundary: an unexpected failure must fail only this item and never end the drive's consumer loop.")]
-    private async Task ProcessItemSafelyAsync(TransferQueueItem item)
+    private async Task ProcessItemSafelyAsync(QueuedWorkItem workItem)
     {
+        TransferQueueItem item = workItem.Item;
         try
         {
-            await ProcessItemAsync(item);
+            await ProcessItemAsync(workItem);
         }
         catch (Exception ex)
         {
@@ -306,11 +320,12 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure of a single transfer is converted into a failed outcome for that item.")]
-    private async Task ProcessItemAsync(TransferQueueItem item)
+    private async Task ProcessItemAsync(QueuedWorkItem workItem)
     {
+        TransferQueueItem item = workItem.Item;
         bool started = await RunOnUiThreadAsync(() =>
         {
-            if (!item.TryBeginRun())
+            if (!item.TryBeginRun(workItem.Generation))
             {
                 return false;
             }
@@ -323,7 +338,12 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         if (!started)
         {
-            _logger.LogInformation("Queue item {Id} is no longer waiting to run (status {Status}); skipping.", item.Id, item.Status);
+            _logger.LogInformation(
+                "Queue item {Id} (generation {Generation}) is no longer waiting to run (current generation {CurrentGeneration}, status {Status}); skipping.",
+                item.Id,
+                workItem.Generation,
+                item.RunGeneration,
+                item.Status);
             return;
         }
 
@@ -539,7 +559,7 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         _batchNotificationService.BatchCompleted -= OnNotificationBatchCompleted;
         _messenger.UnregisterAll(this);
         _ = _channel.Writer.TryComplete();
-        foreach (Channel<TransferQueueItem> driveChannel in _driveChannels.Values)
+        foreach (Channel<QueuedWorkItem> driveChannel in _driveChannels.Values)
         {
             _ = driveChannel.Writer.TryComplete();
         }

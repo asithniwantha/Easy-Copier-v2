@@ -101,5 +101,6 @@ public sealed record SafeDeletionResult(
     int SucceededCount,
     int FailedCount,
     long RecoveredBytes,
-    IReadOnlyList<string> Errors);
+    IReadOnlyList<string> Errors,
+    IReadOnlyList<string>? SucceededPaths = null);
 

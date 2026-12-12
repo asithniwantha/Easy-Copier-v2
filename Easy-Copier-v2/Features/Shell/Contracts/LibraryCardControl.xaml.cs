@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 
@@ -30,6 +31,7 @@ public sealed partial class LibraryCardControl : UserControl
         ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm"
     };
 
+    private readonly LibraryCoverPresentationState _coverState = new();
     private CancellationTokenSource? _previewCts;
     private MediaPlayerElement? _previewElement;
 
@@ -77,18 +79,38 @@ public sealed partial class LibraryCardControl : UserControl
     {
         InitializeComponent();
 
+        if (CoverImage is not null)
+        {
+            _ = CoverImage.RegisterPropertyChangedCallback(Image.SourceProperty, (_, _) => ReconcileCoverSource());
+        }
+
         DataContextChanged += (_, _) =>
         {
             if (DataContext is GameEntry entry)
             {
-                Entry = entry;
+                if (_coverState.OnCoverPathAssigned(entry.CoverImagePath))
+                {
+                    ApplyCoverVisualState();
+                }
+
+                if (!ReferenceEquals(Entry, entry))
+                {
+                    Entry = entry;
+                }
+
                 UpdateAccessibleName(entry);
-                CoverImage?.Opacity = 0.0;
-                CoverSkeleton?.Opacity = 1.0;
+                if (IsLoaded)
+                {
+                    ReconcileCoverSource();
+                }
             }
         };
 
-        Loaded += (_, _) => ApplyCardDensity();
+        Loaded += (_, _) =>
+        {
+            ApplyCardDensity();
+            ReconcileCoverSource();
+        };
         Unloaded += (_, _) => StopPreview();
     }
 
@@ -96,7 +118,17 @@ public sealed partial class LibraryCardControl : UserControl
     {
         if (d is LibraryCardControl control)
         {
-            control.UpdateAccessibleName(e.NewValue as GameEntry);
+            GameEntry? entry = e.NewValue as GameEntry;
+            if (control._coverState.OnCoverPathAssigned(entry?.CoverImagePath))
+            {
+                control.ApplyCoverVisualState();
+            }
+
+            control.UpdateAccessibleName(entry);
+            if (control.IsLoaded)
+            {
+                control.ReconcileCoverSource();
+            }
         }
     }
 
@@ -141,12 +173,45 @@ public sealed partial class LibraryCardControl : UserControl
 
     private void CoverImage_ImageOpened(object sender, RoutedEventArgs e)
     {
-        if (sender is Image img)
+        _coverState.OnImageOpened();
+        ApplyCoverVisualState();
+    }
+
+    private void CoverImage_ImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        _coverState.OnImageFailed();
+        ApplyCoverVisualState();
+    }
+
+    private void ReconcileCoverSource()
+    {
+        bool hasSource = CoverImage?.Source is not null;
+        bool isAlreadyDecoded = CoverImage?.Source is BitmapImage { PixelWidth: > 0 };
+        _coverState.ReconcileSourceAfterBind(hasSource, isAlreadyDecoded);
+        ApplyCoverVisualState();
+    }
+
+    private void ApplyCoverVisualState()
+    {
+        if (CoverImage is not null)
         {
-            img.Opacity = 1.0;
+            CoverImage.Opacity = _coverState.ImageOpacity;
         }
 
-        CoverSkeleton?.Opacity = 0.0;
+        if (CoverSkeleton is not null)
+        {
+            CoverSkeleton.Visibility = _coverState.Phase == LibraryCoverVisualPhase.FallbackIcon
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            CoverSkeleton.Opacity = _coverState.SkeletonOpacity;
+        }
+
+        if (FallbackIcon is not null)
+        {
+            FallbackIcon.Visibility = _coverState.ShowFallbackIcon
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
     }
 
     private void OpenFolderButton_Click(object sender, RoutedEventArgs e) =>

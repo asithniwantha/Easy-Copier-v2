@@ -75,7 +75,7 @@ public class SafeDeletionService : ISafeDeletionService
 
         if (targets.Count == 0)
         {
-            return Task.FromResult(new SafeDeletionResult(0, 0, 0, []));
+            return Task.FromResult(new SafeDeletionResult(0, 0, 0, [], []));
         }
 
         TaskCompletionSource<SafeDeletionResult> tcs = new();
@@ -86,6 +86,7 @@ public class SafeDeletionService : ISafeDeletionService
             int failed = 0;
             long recoveredBytes = 0;
             List<string> errors = [];
+            List<string> succeededPaths = [];
 
             try
             {
@@ -101,6 +102,7 @@ public class SafeDeletionService : ISafeDeletionService
                         {
                             succeeded++;
                             recoveredBytes += bytes;
+                            succeededPaths.Add(path);
                         }
                         else
                         {
@@ -118,7 +120,7 @@ public class SafeDeletionService : ISafeDeletionService
                     progress?.Report((double)(i + 1) / targets.Count * 100.0);
                 }
 
-                tcs.SetResult(new SafeDeletionResult(succeeded, failed, recoveredBytes, errors));
+                tcs.SetResult(new SafeDeletionResult(succeeded, failed, recoveredBytes, errors, succeededPaths));
             }
             catch (OperationCanceledException)
             {

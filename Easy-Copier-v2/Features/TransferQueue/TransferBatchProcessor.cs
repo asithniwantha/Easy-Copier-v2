@@ -13,12 +13,21 @@ using Microsoft.Extensions.Logging;
 namespace EasyCopier.Features.TransferQueue;
 
 /// <summary>
+/// Summary of orphaned swap artifacts repaired or cleaned in a destination folder.
+/// </summary>
+public readonly record struct SwapRecoveryReport(
+    int RestoredBackups,
+    int DeletedOldBackups,
+    int DeletedTempCopies);
+
+/// <summary>
 /// Runs a transfer batch item by item on the calling (STA) thread. Contains all conflict handling, verification and
 /// cancellation rules, and talks to the Windows Shell only through <see cref="IShellCopyEngine"/> so it can be tested headlessly.
 /// </summary>
 public sealed class TransferBatchProcessor
 {
-    private const string TempSuffix = ".ec-tmp";
+    internal const string TempSuffix = ".ec-tmp";
+    internal const string OldBackupSuffix = ".ec-old";
     private const int MergeBufferSize = 1024 * 1024;
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(150);
 
@@ -27,6 +36,7 @@ public sealed class TransferBatchProcessor
     private readonly IVerificationService _verificationService;
     private readonly IShellCopyEngine _copyEngine;
     private readonly Func<string, SourceTreeSnapshot> _sourceTreeEnumerator;
+    private readonly Action<string, string> _pathMover;
 
     private enum StepOutcome
     {
@@ -50,7 +60,7 @@ public sealed class TransferBatchProcessor
         ISettingsService settingsService,
         IVerificationService verificationService,
         IShellCopyEngine copyEngine)
-        : this(logger, settingsService, verificationService, copyEngine, EnumerateSourceTree)
+        : this(logger, settingsService, verificationService, copyEngine, EnumerateSourceTree, null)
     {
     }
 
@@ -62,7 +72,8 @@ public sealed class TransferBatchProcessor
         ISettingsService settingsService,
         IVerificationService verificationService,
         IShellCopyEngine copyEngine,
-        Func<string, SourceTreeSnapshot> sourceTreeEnumerator)
+        Func<string, SourceTreeSnapshot> sourceTreeEnumerator,
+        Action<string, string>? pathMover = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(settingsService);
@@ -75,6 +86,103 @@ public sealed class TransferBatchProcessor
         _verificationService = verificationService;
         _copyEngine = copyEngine;
         _sourceTreeEnumerator = sourceTreeEnumerator;
+        _pathMover = pathMover ?? MovePath;
+    }
+
+    private static void MovePath(string sourcePath, string destinationPath)
+    {
+        if (Directory.Exists(sourcePath))
+        {
+            Directory.Move(sourcePath, destinationPath);
+        }
+        else
+        {
+            File.Move(sourcePath, destinationPath);
+        }
+    }
+
+    /// <summary>
+    /// Repairs or removes orphaned <c>.ec-old</c> and <c>.ec-tmp</c> artifacts left behind by an interrupted Replace swap.
+    /// </summary>
+    public static SwapRecoveryReport RecoverOrphanedSwapArtifacts(string folderPath, ILogger? logger = null)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+        {
+            return default;
+        }
+
+        int restoredBackups = 0;
+        int deletedOldBackups = 0;
+        int deletedTempCopies = 0;
+
+        try
+        {
+            foreach (string backupPath in Directory.EnumerateFileSystemEntries(folderPath, "*" + OldBackupSuffix, SearchOption.TopDirectoryOnly))
+            {
+                if (!backupPath.EndsWith(OldBackupSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string originalPath = backupPath[..^OldBackupSuffix.Length];
+                try
+                {
+                    if (!PathExists(originalPath))
+                    {
+                        MovePath(backupPath, originalPath);
+                        restoredBackups++;
+                        logger?.LogInformation("Restored interrupted replacement backup {Backup} to {Original}", backupPath, originalPath);
+                    }
+                    else
+                    {
+                        DeleteFileSystemEntry(backupPath);
+                        deletedOldBackups++;
+                        logger?.LogInformation("Removed leftover replacement backup {Backup}", backupPath);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+                {
+                    logger?.LogWarning(ex, "Could not recover leftover backup {Backup}", backupPath);
+                }
+            }
+
+            foreach (string tempPath in Directory.EnumerateFileSystemEntries(folderPath, "*" + TempSuffix, SearchOption.TopDirectoryOnly))
+            {
+                if (!tempPath.EndsWith(TempSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    DeleteFileSystemEntry(tempPath);
+                    deletedTempCopies++;
+                    logger?.LogInformation("Removed orphaned temporary copy {Temp}", tempPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+                {
+                    logger?.LogWarning(ex, "Could not remove orphaned temporary copy {Temp}", tempPath);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+        {
+            logger?.LogWarning(ex, "Could not enumerate swap recovery artifacts in {Folder}", folderPath);
+        }
+
+        return new SwapRecoveryReport(restoredBackups, deletedOldBackups, deletedTempCopies);
+    }
+
+    private static void DeleteFileSystemEntry(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, recursive: true);
+        }
+        else if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
     }
 
     /// <summary>
@@ -126,10 +234,15 @@ public sealed class TransferBatchProcessor
 
         try
         {
-            if (!request.IsDryRun && !Directory.Exists(request.DestinationPath))
+            if (!request.IsDryRun)
             {
-                _ = Directory.CreateDirectory(request.DestinationPath);
-                _logger.LogInformation("Created destination directory: {Path}", request.DestinationPath);
+                if (!Directory.Exists(request.DestinationPath))
+                {
+                    _ = Directory.CreateDirectory(request.DestinationPath);
+                    _logger.LogInformation("Created destination directory: {Path}", request.DestinationPath);
+                }
+
+                _ = RecoverOrphanedSwapArtifacts(request.DestinationPath, _logger);
             }
 
             AppSettings settings = _settingsService.LoadSettingsSync();
@@ -513,8 +626,11 @@ public sealed class TransferBatchProcessor
         IProgress<TransferProgress>? progress,
         CancellationToken cancellationToken)
     {
-        string tempName = Path.GetFileName(destPath) + TempSuffix;
+        string destName = Path.GetFileName(destPath);
+        string tempName = destName + TempSuffix;
         string tempPath = Path.Combine(destFolder, tempName);
+        string backupName = destName + OldBackupSuffix;
+        string backupPath = Path.Combine(destFolder, backupName);
 
         if (PathExists(tempPath))
         {
@@ -522,6 +638,15 @@ public sealed class TransferBatchProcessor
             if (PathExists(tempPath))
             {
                 return new StepResult(StepOutcome.Failed, $"Could not clear leftover temporary copy '{tempName}'; the original was kept.");
+            }
+        }
+
+        if (PathExists(backupPath))
+        {
+            TryDeletePartial(backupPath);
+            if (PathExists(backupPath))
+            {
+                return new StepResult(StepOutcome.Failed, $"Could not clear leftover backup '{backupName}'; the original was kept.");
             }
         }
 
@@ -542,28 +667,45 @@ public sealed class TransferBatchProcessor
                 : verificationFailure;
         }
 
-        // The new copy is complete and verified, so the swap below runs to the end even if the user cancels now.
-        if (!_copyEngine.TryDelete(destPath))
-        {
-            TryDeletePartial(tempPath);
-            return new StepResult(StepOutcome.Failed, "Could not remove the existing destination; the original was kept.");
-        }
-
+        // Phase A: move the original destination aside before promoting the verified replacement.
         try
         {
-            if (Directory.Exists(tempPath))
-            {
-                Directory.Move(tempPath, destPath);
-            }
-            else
-            {
-                File.Move(tempPath, destPath);
-            }
+            _pathMover(destPath, backupPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
         {
-            _logger.LogError(ex, "Could not rename {Temp} to {Dest}", tempPath, destPath);
-            return new StepResult(StepOutcome.Failed, $"The new copy is complete but could not be renamed; it is available as '{tempName}'. {ex.Message}");
+            _logger.LogError(ex, "Could not move existing destination {Dest} aside to {Backup}", destPath, backupPath);
+            TryDeletePartial(tempPath);
+            return new StepResult(StepOutcome.Failed, $"Could not move the existing destination aside; the original was kept. {ex.Message}");
+        }
+
+        // Phase B: promote the verified temp copy into place, rolling back the original if promotion fails.
+        try
+        {
+            _pathMover(tempPath, destPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+        {
+            _logger.LogError(ex, "Could not promote {Temp} to {Dest}; attempting rollback from {Backup}", tempPath, destPath, backupPath);
+            try
+            {
+                _pathMover(backupPath, destPath);
+                TryDeletePartial(tempPath);
+                return new StepResult(StepOutcome.Failed, $"Could not swap the new copy into place; the original was restored. {ex.Message}");
+            }
+            catch (Exception rollbackEx) when (rollbackEx is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
+            {
+                _logger.LogError(rollbackEx, "Rollback of {Backup} to {Dest} also failed; preserving backup and {Temp}", backupPath, destPath, tempPath);
+                return new StepResult(
+                    StepOutcome.Failed,
+                    $"Could not swap the new copy into place or restore the original automatically; both '{backupName}' and '{tempName}' were preserved. {ex.Message}");
+            }
+        }
+
+        // Phase C: verified replacement is live at destPath; best-effort delete of backup without rolling back.
+        if (!_copyEngine.TryDelete(backupPath))
+        {
+            _logger.LogWarning("Verified replacement is live at {Dest}, but leftover backup {Backup} could not be deleted now and will be cleaned on next recovery.", destPath, backupPath);
         }
 
         return new StepResult(StepOutcome.Succeeded, BytesCopied: game.TotalBytes);

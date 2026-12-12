@@ -59,6 +59,13 @@ public sealed partial class DuplicateManagerWindow : Window
         }
     }
 
+    private void DeletionErrorInfoBar_CloseButtonClick(
+        Microsoft.UI.Xaml.Controls.InfoBar sender,
+        object args)
+    {
+        ViewModel.DismissDeletionErrors();
+    }
+
     private void EscapeAccelerator_Invoked(
         Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
         Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)

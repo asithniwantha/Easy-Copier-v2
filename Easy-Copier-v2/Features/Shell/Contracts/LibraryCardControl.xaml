@@ -76,7 +76,8 @@
                     <Border x:Name="CoverSkeleton"
                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                             CornerRadius="6"
-                            Visibility="{x:Bind Entry.HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            Opacity="0"
+                            Visibility="Collapsed">
                         <Border.OpacityTransition>
                             <ScalarTransition Duration="0:0:0.2"/>
                         </Border.OpacityTransition>
@@ -86,14 +87,16 @@
                            Stretch="UniformToFill"
                            Opacity="0"
                            ImageOpened="CoverImage_ImageOpened"
+                           ImageFailed="CoverImage_ImageFailed"
                            Visibility="{x:Bind Entry.HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                         <Image.OpacityTransition>
                             <ScalarTransition Duration="0:0:0.2"/>
                         </Image.OpacityTransition>
                     </Image>
-                    <FontIcon Glyph="{x:Bind Entry.FallbackGlyph, Mode=OneWay}" FontSize="48" Opacity="0.35"
+                    <FontIcon x:Name="FallbackIcon"
+                              Glyph="{x:Bind Entry.FallbackGlyph, Mode=OneWay}" FontSize="48" Opacity="0.35"
                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Visibility="{x:Bind Entry.HasNoCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                              Visibility="Collapsed"/>
                     <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
