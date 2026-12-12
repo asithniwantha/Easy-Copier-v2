@@ -9,7 +9,7 @@ namespace EasyCopier.Features.Shell.Contracts;
 /// </summary>
 public sealed partial class LibraryListRowControl : UserControl
 {
-    private static readonly GameSizeToPriceConverter PriceConverter = new();
+    private bool _pricingSubscribed;
 
     public static readonly DependencyProperty EntryProperty =
         DependencyProperty.Register(
@@ -21,6 +21,13 @@ public sealed partial class LibraryListRowControl : UserControl
     public static readonly DependencyProperty AccessibleRowNameProperty =
         DependencyProperty.Register(
             nameof(AccessibleRowName),
+            typeof(string),
+            typeof(LibraryListRowControl),
+            new PropertyMetadata(string.Empty));
+
+    public static readonly DependencyProperty FormattedPriceProperty =
+        DependencyProperty.Register(
+            nameof(FormattedPrice),
             typeof(string),
             typeof(LibraryListRowControl),
             new PropertyMetadata(string.Empty));
@@ -39,6 +46,13 @@ public sealed partial class LibraryListRowControl : UserControl
         private set => SetValue(AccessibleRowNameProperty, value);
     }
 
+    /// <summary>Gets the formatted price text for this row.</summary>
+    public string FormattedPrice
+    {
+        get => (string)GetValue(FormattedPriceProperty);
+        private set => SetValue(FormattedPriceProperty, value);
+    }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryListRowControl"/> class.
     /// </summary>
@@ -50,8 +64,32 @@ public sealed partial class LibraryListRowControl : UserControl
         {
             if (DataContext is GameEntry entry)
             {
-                Entry = entry;
-                UpdateAccessibleName(entry);
+                if (!ReferenceEquals(Entry, entry))
+                {
+                    Entry = entry;
+                }
+
+                RefreshPricing(entry);
+            }
+        };
+
+        Loaded += (_, _) =>
+        {
+            if (!_pricingSubscribed)
+            {
+                GameSizeToPriceConverter.PricingSettingsChanged += OnPricingSettingsChanged;
+                _pricingSubscribed = true;
+            }
+
+            RefreshPricing(Entry);
+        };
+
+        Unloaded += (_, _) =>
+        {
+            if (_pricingSubscribed)
+            {
+                GameSizeToPriceConverter.PricingSettingsChanged -= OnPricingSettingsChanged;
+                _pricingSubscribed = false;
             }
         };
     }
@@ -60,16 +98,61 @@ public sealed partial class LibraryListRowControl : UserControl
     {
         if (d is LibraryListRowControl control)
         {
-            control.UpdateAccessibleName(e.NewValue as GameEntry);
+            GameEntry? entry = e.NewValue as GameEntry;
+            control.ResetRowCoverFallback(entry);
+            control.RefreshPricing(entry);
         }
     }
 
-    private void UpdateAccessibleName(GameEntry? entry)
+    private void OnPricingSettingsChanged(object? sender, EventArgs e) => RefreshPricing(Entry);
+
+    private void RefreshPricing(GameEntry? entry)
     {
-        string? priceText = entry is not null && entry.Category == LibraryCategory.Game
-            ? PriceConverter.Convert(entry.TotalBytes, typeof(string), null!, string.Empty) as string
-            : null;
-        AccessibleRowName = GameEntry.BuildAccessibleName(entry, priceText);
+        string priceText = entry is not null && entry.Category == LibraryCategory.Game
+            ? GameSizeToPriceConverter.FormatPriceForBytes(entry.TotalBytes)
+            : string.Empty;
+        FormattedPrice = priceText;
+        AccessibleRowName = GameEntry.BuildAccessibleName(entry, string.IsNullOrEmpty(priceText) ? null : priceText);
+    }
+
+    private void ResetRowCoverFallback(GameEntry? entry)
+    {
+        bool hasCover = entry?.HasCover == true;
+        if (CoverImage is not null)
+        {
+            CoverImage.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (FallbackIcon is not null)
+        {
+            FallbackIcon.Visibility = hasCover ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    private void CoverImage_ImageOpened(object sender, RoutedEventArgs e)
+    {
+        if (CoverImage is not null)
+        {
+            CoverImage.Visibility = Visibility.Visible;
+        }
+
+        if (FallbackIcon is not null)
+        {
+            FallbackIcon.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void CoverImage_ImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (CoverImage is not null)
+        {
+            CoverImage.Visibility = Visibility.Collapsed;
+        }
+
+        if (FallbackIcon is not null)
+        {
+            FallbackIcon.Visibility = Visibility.Visible;
+        }
     }
 
     private void OpenFolderButton_Click(object sender, RoutedEventArgs e) =>

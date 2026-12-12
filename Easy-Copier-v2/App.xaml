@@ -20,6 +20,7 @@
                     <StaticResource x:Key="AppWarningBrush" ResourceKey="SystemFillColorCautionBrush" />
                     <StaticResource x:Key="AppErrorBrush" ResourceKey="SystemFillColorCriticalBrush" />
                     <StaticResource x:Key="PriceTextBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                    <SolidColorBrush x:Key="SearchHighlightBrush" Color="#3CFFC107" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="Transparent" />
@@ -28,6 +29,7 @@
                     <StaticResource x:Key="AppWarningBrush" ResourceKey="SystemFillColorCautionBrush" />
                     <StaticResource x:Key="AppErrorBrush" ResourceKey="SystemFillColorCriticalBrush" />
                     <StaticResource x:Key="PriceTextBrush" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                    <SolidColorBrush x:Key="SearchHighlightBrush" Color="#3CFFC107" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -36,6 +38,7 @@
                     <SolidColorBrush x:Key="AppWarningBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="AppErrorBrush" Color="{ThemeResource SystemColorHotlightColor}" />
                     <SolidColorBrush x:Key="PriceTextBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SearchHighlightBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

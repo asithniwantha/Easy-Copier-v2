@@ -25,7 +25,6 @@ public sealed partial class LibraryCardControl : UserControl
     private const double CompactCardWidth = 164;
     private const double CompactCardHeight = 230;
 
-    private static readonly GameSizeToPriceConverter PriceConverter = new();
     private static readonly HashSet<string> PreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm"
@@ -34,6 +33,7 @@ public sealed partial class LibraryCardControl : UserControl
     private readonly LibraryCoverPresentationState _coverState = new();
     private CancellationTokenSource? _previewCts;
     private MediaPlayerElement? _previewElement;
+    private bool _pricingSubscribed;
 
     public static readonly DependencyProperty EntryProperty =
         DependencyProperty.Register(
@@ -45,6 +45,13 @@ public sealed partial class LibraryCardControl : UserControl
     public static readonly DependencyProperty AccessibleCardNameProperty =
         DependencyProperty.Register(
             nameof(AccessibleCardName),
+            typeof(string),
+            typeof(LibraryCardControl),
+            new PropertyMetadata(string.Empty));
+
+    public static readonly DependencyProperty FormattedPriceProperty =
+        DependencyProperty.Register(
+            nameof(FormattedPrice),
             typeof(string),
             typeof(LibraryCardControl),
             new PropertyMetadata(string.Empty));
@@ -66,6 +73,12 @@ public sealed partial class LibraryCardControl : UserControl
     {
         get => (string)GetValue(AccessibleCardNameProperty);
         private set => SetValue(AccessibleCardNameProperty, value);
+    }
+
+    public string FormattedPrice
+    {
+        get => (string)GetValue(FormattedPriceProperty);
+        private set => SetValue(FormattedPriceProperty, value);
     }
 
     /// <summary>Gets or sets a value indicating whether the card uses compact sizing.</summary>
@@ -98,7 +111,7 @@ public sealed partial class LibraryCardControl : UserControl
                     Entry = entry;
                 }
 
-                UpdateAccessibleName(entry);
+                RefreshPricing(entry);
                 if (IsLoaded)
                 {
                     ReconcileCoverSource();
@@ -108,10 +121,26 @@ public sealed partial class LibraryCardControl : UserControl
 
         Loaded += (_, _) =>
         {
+            if (!_pricingSubscribed)
+            {
+                GameSizeToPriceConverter.PricingSettingsChanged += OnPricingSettingsChanged;
+                _pricingSubscribed = true;
+            }
+
             ApplyCardDensity();
+            RefreshPricing(Entry);
             ReconcileCoverSource();
         };
-        Unloaded += (_, _) => StopPreview();
+        Unloaded += (_, _) =>
+        {
+            if (_pricingSubscribed)
+            {
+                GameSizeToPriceConverter.PricingSettingsChanged -= OnPricingSettingsChanged;
+                _pricingSubscribed = false;
+            }
+
+            StopPreview();
+        };
     }
 
     private static void OnEntryPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -124,7 +153,7 @@ public sealed partial class LibraryCardControl : UserControl
                 control.ApplyCoverVisualState();
             }
 
-            control.UpdateAccessibleName(entry);
+            control.RefreshPricing(entry);
             if (control.IsLoaded)
             {
                 control.ReconcileCoverSource();
@@ -151,12 +180,15 @@ public sealed partial class LibraryCardControl : UserControl
         CardBorder.Height = IsCompact ? CompactCardHeight : NormalCardHeight;
     }
 
-    private void UpdateAccessibleName(GameEntry? entry)
+    private void OnPricingSettingsChanged(object? sender, EventArgs e) => RefreshPricing(Entry);
+
+    private void RefreshPricing(GameEntry? entry)
     {
-        string? priceText = entry is not null && entry.Category == LibraryCategory.Game
-            ? PriceConverter.Convert(entry.TotalBytes, typeof(string), null!, string.Empty) as string
-            : null;
-        AccessibleCardName = GameEntry.BuildAccessibleName(entry, priceText);
+        string priceText = entry is not null && entry.Category == LibraryCategory.Game
+            ? GameSizeToPriceConverter.FormatPriceForBytes(entry.TotalBytes)
+            : string.Empty;
+        FormattedPrice = priceText;
+        AccessibleCardName = GameEntry.BuildAccessibleName(entry, string.IsNullOrEmpty(priceText) ? null : priceText);
     }
 
     private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)

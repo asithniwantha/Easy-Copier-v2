@@ -34,11 +34,9 @@
     <PackageReference Include="Microsoft.Extensions.Logging" />
     <PackageReference Include="Microsoft.WindowsAppSDK" />
     <PackageReference Include="Microsoft.Xaml.Behaviors.WinUI.Managed" />
-    <PackageReference Include="NReco.VideoConverter" />
     <PackageReference Include="Serilog.Extensions.Logging" />
     <PackageReference Include="Serilog.Sinks.Debug" />
     <PackageReference Include="Serilog.Sinks.File" />
-    <PackageReference Include="System.Drawing.Common" />
     <PackageReference Include="System.IO.Hashing" />
     <PackageReference Include="System.Management" />
     <PackageReference Include="System.Windows.Extensions" />

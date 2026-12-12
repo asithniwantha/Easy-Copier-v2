@@ -355,7 +355,7 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
     }
 
     [Fact]
-    public void SaveImageAtomically_WritesValidJpegWithoutLeavingTempFiles()
+    public async Task SaveImageAtomically_WritesValidJpegWithoutLeavingTempFiles()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -365,12 +365,101 @@ public sealed class LibraryServiceAndSanitizerTests : IDisposable
         string cacheDir = Path.Combine(_tempRoot, "ThumbOut");
         string targetPath = Path.Combine(cacheDir, "sample.jpg");
 
-        using System.Drawing.Bitmap bmp = new(4, 4);
-        ThumbnailService.SaveImageAtomically(bmp, targetPath);
+        byte[] bgraPixels = new byte[4 * 4 * 4];
+        for (int i = 0; i < bgraPixels.Length; i += 4)
+        {
+            bgraPixels[i] = 0x40;     // B
+            bgraPixels[i + 1] = 0x80; // G
+            bgraPixels[i + 2] = 0xC0; // R
+            bgraPixels[i + 3] = 0xFF; // A
+        }
+
+        await ThumbnailService.SaveBgraPixelsAsJpegAtomicallyAsync(bgraPixels, 4, 4, targetPath);
 
         Assert.True(File.Exists(targetPath));
-        Assert.True(new FileInfo(targetPath).Length > 0);
+        byte[] written = await File.ReadAllBytesAsync(targetPath);
+        Assert.True(written.Length > 3);
+        Assert.Equal(0xFF, written[0]);
+        Assert.Equal(0xD8, written[1]);
+        Assert.Equal(0xFF, written[2]);
         Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task ResolveExecutableOnPath_FindsExistingExecutableAndReturnsNullWhenMissing()
+    {
+        string binDir = Path.Combine(_tempRoot, "FakeBin");
+        _ = Directory.CreateDirectory(binDir);
+        string exePath = Path.Combine(binDir, "ffmpeg.exe");
+        await File.WriteAllTextAsync(exePath, string.Empty);
+
+        string? found = ThumbnailService.ResolveExecutableOnPath("ffmpeg.exe", $"invalid|dir{Path.PathSeparator}{binDir}");
+        string? missing = ThumbnailService.ResolveExecutableOnPath("ffmpeg.exe", Path.Combine(_tempRoot, "NonExistentDir"));
+
+        Assert.Equal(exePath, found);
+        Assert.Null(missing);
+    }
+
+    [Fact]
+    public async Task GameScannerService_ScansRootFilesInParallelAndDiscoversSeasonSubfolderThumbnail()
+    {
+        string tvRoot = Path.Combine(_tempRoot, "TvRoot");
+        string showDir = Path.Combine(tvRoot, "Severance");
+        string seasonDir = Path.Combine(showDir, "Season 1");
+        _ = Directory.CreateDirectory(seasonDir);
+
+        string[] rootMovies =
+        [
+            Path.Combine(tvRoot, "MovieA.mp4"),
+            Path.Combine(tvRoot, "MovieB.mp4"),
+            Path.Combine(tvRoot, "MovieC.mp4"),
+            Path.Combine(tvRoot, "MovieD.mp4")
+        ];
+        foreach (string movie in rootMovies)
+        {
+            await File.WriteAllTextAsync(movie, "video");
+        }
+
+        string episodeFile = Path.Combine(seasonDir, "S01E01.mkv");
+        await File.WriteAllTextAsync(episodeFile, "episode");
+
+        int active = 0;
+        int maxActive = 0;
+        Mock<IThumbnailService> thumbMock = new();
+        thumbMock
+            .Setup(t => t.ExtractThumbnailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string src, string cacheDir, CancellationToken ct) =>
+            {
+                _ = cacheDir;
+                int current = Interlocked.Increment(ref active);
+                int prev;
+                while (current > (prev = Volatile.Read(ref maxActive)))
+                {
+                    _ = Interlocked.CompareExchange(ref maxActive, current, prev);
+                }
+
+                try
+                {
+                    await Task.Delay(50, ct);
+                    return src + ".jpg";
+                }
+                finally
+                {
+                    _ = Interlocked.Decrement(ref active);
+                }
+            });
+
+        GameScannerService scanner = new(NullLogger<GameScannerService>.Instance, thumbMock.Object);
+        IReadOnlyList<GameEntry> entries = await scanner.ScanLibraryAsync(
+            [tvRoot],
+            LibraryCategory.TvAndFilm,
+            videoExtensions: ".mp4,.mkv",
+            maxDegreeOfParallelism: 4);
+
+        Assert.True(maxActive >= 2, $"Expected parallel root file scans >= 2, observed {maxActive}.");
+        GameEntry? showEntry = entries.FirstOrDefault(e => e.Name == "Severance");
+        Assert.NotNull(showEntry);
+        Assert.Equal(episodeFile + ".jpg", showEntry.CoverImagePath);
     }
 }
 

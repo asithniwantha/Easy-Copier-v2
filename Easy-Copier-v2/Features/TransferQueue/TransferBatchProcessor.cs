@@ -1211,11 +1211,16 @@ public sealed class TransferBatchProcessor
         return ToStepFailure(result, cancellationToken);
     }
 
-    private static Progress<double> CreateVerifyProgress(IProgress<TransferProgress>? progress) =>
-        new(p => progress?.Report(new TransferProgress(
-            Percentage: p,
+    private static VerifyProgressAdapter? CreateVerifyProgress(IProgress<TransferProgress>? progress) =>
+        progress is null ? null : new VerifyProgressAdapter(progress);
+
+    private sealed class VerifyProgressAdapter(IProgress<TransferProgress> inner) : IProgress<double>
+    {
+        public void Report(double value) => inner.Report(new TransferProgress(
+            Percentage: value,
             SpeedText: "Verifying...",
-            RemainingTimeText: $"{Math.Round(p)}%")));
+            RemainingTimeText: $"{Math.Round(value)}%"));
+    }
 
     private StepResult? ToStepFailure(VerificationResult result, CancellationToken cancellationToken)
     {

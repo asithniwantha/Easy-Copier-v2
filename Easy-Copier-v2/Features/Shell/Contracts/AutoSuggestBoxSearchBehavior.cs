@@ -1,8 +1,9 @@
-using Microsoft.UI;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Xaml.Interactivity;
+using Windows.UI.ViewManagement;
 
 namespace EasyCopier.Features.Shell.Contracts;
 
@@ -12,9 +13,6 @@ namespace EasyCopier.Features.Shell.Contracts;
 /// </summary>
 public sealed class AutoSuggestBoxSearchBehavior : Behavior<AutoSuggestBox>
 {
-    private static readonly SolidColorBrush SearchHighlightBrush =
-        new(ColorHelper.FromArgb(0x3C, 0xFF, 0xC1, 0x07));
-
     public static readonly DependencyProperty SearchableViewModelProperty =
         DependencyProperty.Register(
             nameof(SearchableViewModel),
@@ -78,12 +76,14 @@ public sealed class AutoSuggestBoxSearchBehavior : Behavior<AutoSuggestBox>
             return;
         }
 
-        if (!string.IsNullOrEmpty(text))
+        if (!string.IsNullOrEmpty(text)
+            && !IsHighContrastActive()
+            && TryResolveHighlightBrush(out Brush? highlightBrush))
         {
-            AssociatedObject.Resources["TextControlBackground"] = SearchHighlightBrush;
-            AssociatedObject.Resources["TextControlBackgroundPointerOver"] = SearchHighlightBrush;
-            AssociatedObject.Resources["TextControlBackgroundFocused"] = SearchHighlightBrush;
-            AssociatedObject.Background = SearchHighlightBrush;
+            AssociatedObject.Resources["TextControlBackground"] = highlightBrush;
+            AssociatedObject.Resources["TextControlBackgroundPointerOver"] = highlightBrush;
+            AssociatedObject.Resources["TextControlBackgroundFocused"] = highlightBrush;
+            AssociatedObject.Background = highlightBrush;
         }
         else
         {
@@ -91,6 +91,38 @@ public sealed class AutoSuggestBoxSearchBehavior : Behavior<AutoSuggestBox>
             _ = AssociatedObject.Resources.Remove("TextControlBackgroundPointerOver");
             _ = AssociatedObject.Resources.Remove("TextControlBackgroundFocused");
             AssociatedObject.ClearValue(Control.BackgroundProperty);
+        }
+    }
+
+    private bool TryResolveHighlightBrush(out Brush? brush)
+    {
+        if (AssociatedObject?.Resources?.TryGetValue("SearchHighlightBrush", out object? localRes) == true
+            && localRes is Brush localBrush)
+        {
+            brush = localBrush;
+            return true;
+        }
+
+        if (Application.Current?.Resources?.TryGetValue("SearchHighlightBrush", out object? appRes) == true
+            && appRes is Brush appBrush)
+        {
+            brush = appBrush;
+            return true;
+        }
+
+        brush = null;
+        return false;
+    }
+
+    private static bool IsHighContrastActive()
+    {
+        try
+        {
+            return new AccessibilitySettings().HighContrast;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            return false;
         }
     }
 }

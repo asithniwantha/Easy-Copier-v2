@@ -13,19 +13,31 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
-        </Grid.KeyboardAccelerators>
-        <Grid.Resources>
-            <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
-        </Grid.Resources>
-
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
+
+        <TitleBar x:Name="AppTitleBar" Title="Calculation History">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/AppIcon.ico"/>
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <Grid Grid.Row="1">
+            <Grid.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
+            </Grid.KeyboardAccelerators>
+            <Grid.Resources>
+                <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            </Grid.Resources>
+
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0"
                    Text="Calculation History"
@@ -99,6 +111,7 @@
                     Style="{StaticResource AccentButtonStyle}"
                     MinWidth="100"/>
         </Border>
+        </Grid>
     </Grid>
 </Window>
 

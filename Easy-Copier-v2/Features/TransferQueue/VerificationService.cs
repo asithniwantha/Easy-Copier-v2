@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Security;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Configuration;
@@ -12,15 +13,23 @@ namespace EasyCopier.Features.TransferQueue;
 public sealed class VerificationService : IVerificationService
 {
     private const int ChunkBufferSize = 1024 * 1024;
+    private static readonly TimeSpan DefaultProgressReportInterval = TimeSpan.FromMilliseconds(150);
     private readonly ILogger<VerificationService> _logger;
+    private readonly TimeSpan _progressReportInterval;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VerificationService"/> class.
     /// </summary>
     public VerificationService(ILogger<VerificationService> logger)
+        : this(logger, DefaultProgressReportInterval)
+    {
+    }
+
+    internal VerificationService(ILogger<VerificationService> logger, TimeSpan progressReportInterval)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _progressReportInterval = progressReportInterval < TimeSpan.Zero ? TimeSpan.Zero : progressReportInterval;
     }
 
     /// <inheritdoc />
@@ -166,7 +175,7 @@ public sealed class VerificationService : IVerificationService
         }
     }
 
-    private static async Task<VerificationResult> VerifySingleFileAsync(
+    private async Task<VerificationResult> VerifySingleFileAsync(
         string sourceFile,
         string destinationFile,
         CopyVerificationMode mode,
@@ -195,7 +204,20 @@ public sealed class VerificationService : IVerificationService
             return new VerificationResult(true);
         }
 
-        bool matches = await CompareFilesInParallelAsync(sourceFile, destinationFile, srcInfo.Length, progress, cancellationToken);
+        Stopwatch progressClock = Stopwatch.StartNew();
+        TimeSpan lastReport = -_progressReportInterval;
+        IProgress<double>? throttledProgress = progress is null
+            ? null
+            : new SynchronousProgress<double>(pct =>
+            {
+                if (_progressReportInterval <= TimeSpan.Zero || progressClock.Elapsed - lastReport >= _progressReportInterval)
+                {
+                    lastReport = progressClock.Elapsed;
+                    progress.Report(Math.Min(100.0, pct));
+                }
+            });
+
+        bool matches = await CompareFilesInParallelAsync(sourceFile, destinationFile, srcInfo.Length, throttledProgress, cancellationToken);
 
         progress?.Report(100.0);
 
@@ -249,6 +271,8 @@ public sealed class VerificationService : IVerificationService
         List<string> failedRelativePaths = [];
         long totalBytes = workList.Sum(w => w.Size);
         long processedBytes = 0;
+        Stopwatch progressClock = Stopwatch.StartNew();
+        TimeSpan lastReport = -_progressReportInterval;
 
         foreach ((string srcPath, string dstPath, string relPath, long size) in workList)
         {
@@ -274,15 +298,30 @@ public sealed class VerificationService : IVerificationService
             if (mode == CopyVerificationMode.QuickSizeAndCount)
             {
                 processedBytes += size;
-                if (totalBytes > 0)
+                if (progress is not null && totalBytes > 0
+                    && (_progressReportInterval <= TimeSpan.Zero || progressClock.Elapsed - lastReport >= _progressReportInterval))
                 {
-                    progress?.Report((double)processedBytes / totalBytes * 100.0);
+                    lastReport = progressClock.Elapsed;
+                    progress.Report(Math.Min(100.0, (double)processedBytes / totalBytes * 100.0));
                 }
 
                 continue;
             }
 
-            bool matches = await CompareFilesInParallelAsync(srcPath, dstPath, size, null, cancellationToken);
+            long baseBytes = processedBytes;
+            IProgress<double>? subFileProgress = progress is not null && totalBytes > 0 && size > 0
+                ? new SynchronousProgress<double>(filePct =>
+                {
+                    if (_progressReportInterval <= TimeSpan.Zero || progressClock.Elapsed - lastReport >= _progressReportInterval)
+                    {
+                        lastReport = progressClock.Elapsed;
+                        double overallPct = Math.Min(100.0, (baseBytes + (size * (filePct / 100.0))) / totalBytes * 100.0);
+                        progress.Report(overallPct);
+                    }
+                })
+                : null;
+
+            bool matches = await CompareFilesInParallelAsync(srcPath, dstPath, size, subFileProgress, cancellationToken);
             if (!matches)
             {
                 mismatchedFiles.Add($"{relPath} (content mismatch)");
@@ -290,9 +329,11 @@ public sealed class VerificationService : IVerificationService
             }
 
             processedBytes += size;
-            if (totalBytes > 0)
+            if (progress is not null && totalBytes > 0
+                && (_progressReportInterval <= TimeSpan.Zero || progressClock.Elapsed - lastReport >= _progressReportInterval))
             {
-                progress?.Report((double)processedBytes / totalBytes * 100.0);
+                lastReport = progressClock.Elapsed;
+                progress.Report(Math.Min(100.0, (double)processedBytes / totalBytes * 100.0));
             }
         }
 
@@ -412,5 +453,10 @@ public sealed class VerificationService : IVerificationService
             ArrayPool<byte>.Shared.Return(srcBuf);
             ArrayPool<byte>.Shared.Return(dstBuf);
         }
+    }
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 }

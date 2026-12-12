@@ -1,11 +1,15 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.History;
 using EasyCopier.Features.Shell;
 using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Features.SmartAdder;
+using EasyCopier.Shared.Configuration;
+using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Persistence;
 using EasyCopier.Shared.Platform;
+using EasyCopier.Shared.UI.Converters;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -165,6 +169,16 @@ public partial class App : Application
             IFlyoutService flyoutService = Services.GetRequiredService<IFlyoutService>();
             FlyoutHelper.Initialize(flyoutService);
 
+            ISettingsService settingsService = Services.GetRequiredService<ISettingsService>();
+            GameSizeToPriceConverter.UpdatePricingSnapshot(settingsService.LoadSettingsSync());
+            IMessenger messenger = Services.GetRequiredService<IMessenger>();
+            IDispatcherService dispatcher = Services.GetRequiredService<IDispatcherService>();
+            messenger.Register<App, SettingsChangedMessage>(this, (_, _) =>
+            {
+                AppSettings updated = settingsService.LoadSettingsSync();
+                _ = dispatcher.TryEnqueue(() => GameSizeToPriceConverter.UpdatePricingSnapshot(updated));
+            });
+
             ShellViewModel shellViewModel = Services.GetRequiredService<ShellViewModel>();
             if (!isToastSupported || !_notificationsRegistered)
             {
@@ -286,6 +300,7 @@ public partial class App : Application
 
         if (_serviceProvider is not null)
         {
+            _serviceProvider.GetService<IMessenger>()?.UnregisterAll(this);
             _serviceProvider.GetService<ISqliteConnectionFactory>()?.CheckpointWal();
         }
 
