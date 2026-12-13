@@ -28,6 +28,23 @@ public class LibraryFilterService : ILibraryFilterService
     }
 
     /// <inheritdoc />
+    public IEnumerable<GameEntry> FilterByRecentlyAdded(
+        IEnumerable<GameEntry> entries,
+        RecentlyAddedFilter filter,
+        DateTime? referenceNow = null)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        if (filter == RecentlyAddedFilter.All)
+        {
+            return entries;
+        }
+
+        DateTime cutoff = (referenceNow ?? DateTime.Now).AddDays(-(int)filter);
+        return entries.Where(g => g.DateCreated >= cutoff);
+    }
+
+    /// <inheritdoc />
     public IEnumerable<GameEntry> SortTvAndFilms(IEnumerable<GameEntry> entries, TvAndFilmsSortOption sortOption, bool isAscending)
     {
         ArgumentNullException.ThrowIfNull(entries);

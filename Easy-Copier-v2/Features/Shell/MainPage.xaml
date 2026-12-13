@@ -8,6 +8,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:libraryTabs="using:EasyCopier.Features.Library.Tabs"
     xmlns:osImages="using:EasyCopier.Features.OsImageLauncher"
+    xmlns:sharedConfig="using:EasyCopier.Shared.Configuration"
     xmlns:sharedModels="using:EasyCopier.Shared.Models"
     xmlns:smartAdder="using:EasyCopier.Features.SmartAdder"
     xmlns:transferModels="using:EasyCopier.Features.TransferQueue.Models"
@@ -181,6 +182,64 @@
                         <AppBarButton x:Uid="MainDeselectAllButton" Icon="ClearSelection" Label="Deselect All" Command="{x:Bind ViewModel.ClearSelectionCommand}"
                                       ToolTipService.ToolTip="Deselect all selected items (Ctrl+Shift+A)" />
                     </CommandBar>
+
+                    <Button x:Name="BundlesDropDownButton"
+                            AutomationProperties.Name="Order presets and bundles"
+                            ToolTipService.ToolTip="Save and reuse customer order bundles">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE8F1;" FontSize="14" />
+                            <TextBlock x:Uid="MainBundlesButtonText" Text="Bundles" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout>
+                                <StackPanel Spacing="10" Width="280">
+                                    <TextBlock x:Uid="BundlesFlyoutTitle" Text="Customer Order Bundles" FontWeight="SemiBold" />
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0"
+                                                 PlaceholderText="Bundle name..."
+                                                 Text="{x:Bind ViewModel.NewPresetName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Bundle name" />
+                                        <Button Grid.Column="1"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                Command="{x:Bind ViewModel.SaveSelectionAsPresetCommand}"
+                                                Content="Save" />
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{x:Bind ViewModel.SavedPresets, Mode=OneWay}"
+                                                  Visibility="{x:Bind ViewModel.HasSavedPresets, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="sharedConfig:OrderPreset">
+                                                <Grid Margin="0,2" ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0"
+                                                            HorizontalAlignment="Stretch"
+                                                            HorizontalContentAlignment="Left"
+                                                            Command="{Binding ViewModel.ApplyPresetCommand, ElementName=RootPage}"
+                                                            CommandParameter="{x:Bind}">
+                                                        <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                                    </Button>
+                                                    <Button Grid.Column="1"
+                                                            Style="{StaticResource SubtleButtonStyle}"
+                                                            Command="{Binding ViewModel.DeletePresetCommand, ElementName=RootPage}"
+                                                            CommandParameter="{x:Bind}"
+                                                            ToolTipService.ToolTip="Delete bundle"
+                                                            AutomationProperties.Name="Delete bundle">
+                                                        <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                                    </Button>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -192,6 +251,10 @@
                         <AppBarButton x:Uid="MainSettingsButton" Icon="Setting" Label="Settings" Command="{x:Bind ViewModel.OpenSettingsCommand}"
                                       ToolTipService.ToolTip="Open settings (Ctrl+,)" />
                         <CommandBar.SecondaryCommands>
+                            <AppBarButton x:Uid="MainCopyReceiptButton" Icon="Document" Label="Copy Receipt" Command="{x:Bind ViewModel.CopySelectionReceiptCommand}"
+                                          ToolTipService.ToolTip="Copy itemized customer receipt for selected items" />
+                            <AppBarButton x:Uid="MainCopyCatalogButton" Icon="List" Label="Copy Catalog List" Command="{x:Bind ViewModel.CopyCatalogListCommand}"
+                                          ToolTipService.ToolTip="Copy shareable catalog price list" />
                             <AppBarButton x:Uid="MainAboutButton" Icon="Help" Label="About" Command="{x:Bind ViewModel.OpenAboutCommand}"
                                           ToolTipService.ToolTip="About Easy Copier" />
                         </CommandBar.SecondaryCommands>
@@ -280,7 +343,12 @@
                 </SplitView.Content>
 
                 <SplitView.Pane>
-                    <Border x:Name="ActionCenterBorder" Style="{StaticResource ActionPanelStyle}" HorizontalAlignment="Stretch">
+                    <Border x:Name="ActionCenterBorder"
+                            Style="{StaticResource ActionPanelStyle}"
+                            HorizontalAlignment="Stretch"
+                            AllowDrop="True"
+                            DragOver="ActionCenter_DragOver"
+                            Drop="ActionCenter_Drop">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -846,6 +914,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
                             <Grid Grid.Column="0"
@@ -864,13 +933,39 @@
                             </Grid>
 
                             <Button Grid.Column="1" MinWidth="32" MinHeight="32" Padding="8" Margin="0,0,4,0" VerticalAlignment="Stretch"
+                                    Visibility="{x:Bind ViewModel.TransferQueueViewModel.HasMultipleDrives, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    AutomationProperties.Name="Copy to multiple drives"
+                                    ToolTipService.ToolTip="Copy to multiple drives">
+                                <FontIcon Glyph="&#xE958;" FontSize="14" />
+                                <Button.Flyout>
+                                    <Flyout>
+                                        <StackPanel Spacing="8" Width="260">
+                                            <TextBlock Text="Broadcast to Multiple Drives" FontWeight="SemiBold" />
+                                            <ItemsControl ItemsSource="{x:Bind ViewModel.TransferQueueViewModel.BroadcastDrives, Mode=OneWay}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="transferModels:SelectableBroadcastDrive">
+                                                        <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                                                                  Content="{x:Bind DisplayLabel}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <Button Style="{StaticResource AccentButtonStyle}"
+                                                    HorizontalAlignment="Stretch"
+                                                    Command="{x:Bind ViewModel.BroadcastSelectedGamesCommand}"
+                                                    Content="Queue to Selected Drives" />
+                                        </StackPanel>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+
+                            <Button Grid.Column="2" MinWidth="32" MinHeight="32" Padding="8" Margin="0,0,4,0" VerticalAlignment="Stretch"
                                     Command="{x:Bind ViewModel.RunBatchPreflightCommand}"
                                     AutomationProperties.Name="Run full transfer preflight check"
                                     ToolTipService.ToolTip="Run full transfer preflight check (space, conflicts, paths)">
                                 <FontIcon Glyph="&#xE9D9;" FontSize="14" />
                             </Button>
 
-                            <Button Grid.Column="2" MinWidth="32" MinHeight="32" Padding="8" VerticalAlignment="Stretch"
+                            <Button Grid.Column="3" MinWidth="32" MinHeight="32" Padding="8" VerticalAlignment="Stretch"
                                     Command="{x:Bind ViewModel.TransferQueueViewModel.SelectCustomDestinationCommand}"
                                     IsEnabled="{x:Bind ViewModel.TransferQueueViewModel.HasSelectedDrive, Mode=OneWay}"
                                     AutomationProperties.Name="Define destination folder"

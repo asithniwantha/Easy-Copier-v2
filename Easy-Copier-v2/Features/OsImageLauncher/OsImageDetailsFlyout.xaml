@@ -109,6 +109,70 @@
                 </StackPanel>
             </StackPanel>
 
+            <!-- SHA-256 Verification Section -->
+            <StackPanel Spacing="6" Padding="0,4,0,0">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Uid="OsImageComputeSha256Button"
+                            Command="{x:Bind ViewModel.ComputeSha256Command}"
+                            Content="Verify SHA-256" />
+                    <Button x:Uid="OsImageCancelSha256Button"
+                            Command="{x:Bind ViewModel.ComputeSha256CancelCommand}"
+                            Visibility="{x:Bind ViewModel.IsComputingSha256, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                            Content="Cancel" />
+                    <Button x:Uid="OsImageCopySha256Button"
+                            Command="{x:Bind ViewModel.CopySha256Command}"
+                            Visibility="{x:Bind ViewModel.HasComputedSha256, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                            Content="Copy SHA-256" />
+                </StackPanel>
+
+                <ProgressBar Value="{x:Bind ViewModel.Sha256ProgressPercent, Mode=OneWay}"
+                             Maximum="100"
+                             Visibility="{x:Bind ViewModel.IsComputingSha256, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                <TextBox PlaceholderText="Expected SHA-256 checksum (optional)..."
+                         Text="{x:Bind ViewModel.ExpectedSha256, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         AutomationProperties.Name="Expected SHA-256 checksum" />
+
+                <TextBlock Text="{x:Bind ViewModel.ComputedSha256, Mode=OneWay}"
+                           Visibility="{x:Bind ViewModel.HasComputedSha256, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                           FontFamily="Consolas"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           IsTextSelectionEnabled="True" />
+
+                <TextBlock Text="{x:Bind ViewModel.Sha256VerificationText, Mode=OneWay}"
+                           Visibility="{x:Bind ViewModel.IsSha256VerifiedMatch, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                           Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                           Style="{ThemeResource CaptionTextBlockStyle}" />
+
+                <TextBlock Text="{x:Bind ViewModel.Sha256VerificationText, Mode=OneWay}"
+                           Visibility="{x:Bind ViewModel.HasSha256Mismatch, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                           Style="{ThemeResource CaptionTextBlockStyle}" />
+            </StackPanel>
+
+            <!-- Ventoy Multi-Boot USB Section -->
+            <StackPanel Spacing="6"
+                        Visibility="{x:Bind ViewModel.HasVentoyDrives, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                <TextBlock x:Uid="OsImageVentoyHeader" Text="Ventoy Multi-Boot USB" FontWeight="SemiBold" Style="{ThemeResource CaptionTextBlockStyle}" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox Grid.Column="0"
+                              HorizontalAlignment="Stretch"
+                              ItemsSource="{x:Bind ViewModel.VentoyDrives, Mode=OneWay}"
+                              SelectedItem="{x:Bind ViewModel.SelectedVentoyDrive, Mode=TwoWay}"
+                              DisplayMemberPath="DisplayName"
+                              AutomationProperties.Name="Select Ventoy USB drive" />
+                    <Button Grid.Column="1"
+                            x:Uid="OsImageCopyToVentoyButton"
+                            Command="{x:Bind ViewModel.CopyToVentoyCommand}"
+                            Content="Send to Ventoy" />
+                </Grid>
+            </StackPanel>
+
             <TextBlock Text="{x:Bind ViewModel.ActionMessage, Mode=OneWay}"
                        Visibility="{x:Bind ViewModel.HasActionMessage, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"

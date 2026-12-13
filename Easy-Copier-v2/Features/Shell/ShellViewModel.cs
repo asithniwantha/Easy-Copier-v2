@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Text.Json;
@@ -36,6 +37,8 @@ public sealed partial class ShellViewModel
     private readonly ISettingsService _settingsService;
     private readonly IUpdateService _updateService;
     private readonly IDispatcherService _dispatcherService;
+    private readonly IClipboardService? _clipboardService;
+    private readonly IFileSystemService? _fileSystemService;
 
     private CancellationTokenSource? _notificationCancellationTokenSource;
     private Timer? _updateCheckTimer;
@@ -66,6 +69,15 @@ public sealed partial class ShellViewModel
 
     /// <summary>Gets the floating SmartAdder calculator ViewModel.</summary>
     public SmartAdderViewModel SmartAdderViewModel { get; }
+
+    /// <summary>Gets the saved customer order presets / bundles.</summary>
+    public ObservableCollection<OrderPreset> SavedPresets { get; } = [];
+
+    /// <summary>Gets whether any saved order presets exist.</summary>
+    public bool HasSavedPresets => SavedPresets.Count > 0;
+
+    [ObservableProperty]
+    public partial string NewPresetName { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string GlobalNotificationTitle { get; set; } = string.Empty;
@@ -261,7 +273,9 @@ public sealed partial class ShellViewModel
         OsImagesTabViewModel osImagesTabViewModel,
         TransferQueueViewModel transferQueueViewModel,
         SmartAdderViewModel smartAdderViewModel,
-        IMessenger messenger)
+        IMessenger messenger,
+        IClipboardService? clipboardService = null,
+        IFileSystemService? fileSystemService = null)
         : base(messenger)
     {
         ArgumentNullException.ThrowIfNull(logger);
@@ -283,6 +297,8 @@ public sealed partial class ShellViewModel
         _settingsService = settingsService;
         _updateService = updateService;
         _dispatcherService = dispatcherService;
+        _clipboardService = clipboardService;
+        _fileSystemService = fileSystemService;
 
         SelectionCoordinator = selectionCoordinator;
         LibraryCatalog = libraryCatalog;
@@ -300,6 +316,7 @@ public sealed partial class ShellViewModel
         OsImagesTabViewModel.PropertyChanged += OnOsImagesTabViewModelPropertyChanged;
 
         RefreshBatchPreflight();
+        SyncSavedPresetsFromSettings(_settingsService.LoadSettingsSync());
         IsActive = true;
     }
 
@@ -313,6 +330,7 @@ public sealed partial class ShellViewModel
             Volatile.Write(ref recipient._cachedSettings, null);
             recipient.PostToUi(() =>
             {
+                recipient.SyncSavedPresetsFromSettings(recipient.GetCachedSettings());
                 recipient.OnPropertyChanged(nameof(IsPricingEnabled));
                 recipient.OnPropertyChanged(nameof(SelectedGamesTotalPrice));
                 recipient.OnPropertyChanged(nameof(FormattedSelectedGamesTotalPrice));
@@ -330,7 +348,10 @@ public sealed partial class ShellViewModel
     {
         SelectionCoordinator.SetActiveTab(IsOsImagesTabActive);
         CopySelectedGamesCommand.NotifyCanExecuteChanged();
+        BroadcastSelectedGamesCommand.NotifyCanExecuteChanged();
         RunBatchPreflightCommand.NotifyCanExecuteChanged();
+        SaveSelectionAsPresetCommand.NotifyCanExecuteChanged();
+        CopySelectionReceiptCommand.NotifyCanExecuteChanged();
         RefreshBatchPreflight();
         OnPropertyChanged(nameof(AddToQueueTooltip));
     }
@@ -357,6 +378,10 @@ public sealed partial class ShellViewModel
             TransferQueueViewModel.InitializeAsync(),
             LibraryCatalog.InitializeAsync(),
             OsImagesTabViewModel.ScanOsImagesAsync()).ConfigureAwait(false);
+
+        AppSettings latestSettings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+        Volatile.Write(ref _cachedSettings, latestSettings);
+        PostToUi(() => SyncSavedPresetsFromSettings(latestSettings));
     }
 
     /// <summary>Scans both standard libraries and OS image folders.</summary>
@@ -397,12 +422,327 @@ public sealed partial class ShellViewModel
         Messenger.Send(new EnqueueTransferRequestMessage(items, selectedDrive.DriveLetter));
     }
 
+    /// <summary>Broadcasts the active library selection to all checked multi-drive targets.</summary>
+    [RelayCommand(CanExecute = nameof(CanBroadcastGames))]
+    private Task BroadcastSelectedGamesAsync()
+    {
+        IReadOnlyList<GameEntry> selectedEntries = SelectionCoordinator.SelectedEntries;
+        if (selectedEntries.Count == 0 || IsOsImagesTabActive)
+        {
+            return Task.CompletedTask;
+        }
+
+        List<RemovableDrive> targets = TransferQueueViewModel.BroadcastDrives
+            .Where(d => d.IsSelected)
+            .Select(d => d.Drive)
+            .ToList();
+        return TransferQueueViewModel.EnqueueToMultipleDrivesAsync(selectedEntries, targets);
+    }
+
+    private bool CanBroadcastGames() =>
+        !IsOsImagesTabActive
+        && SelectionCoordinator.HasSelection
+        && TransferQueueViewModel.HasSelectedBroadcastDrives;
+
     /// <summary>Runs a full preflight capacity, conflict, and compatibility check on the active selection.</summary>
     [RelayCommand(CanExecute = nameof(CanCopyGames))]
     private Task RunBatchPreflightAsync()
     {
         return TransferQueueViewModel.RunFullPreflightAsync(SelectionCoordinator.SelectedEntries);
     }
+
+    private bool CanSavePreset() => !IsOsImagesTabActive && SelectionCoordinator.HasSelection;
+
+    /// <summary>Saves the active library selection as a reusable customer order preset.</summary>
+    [RelayCommand(CanExecute = nameof(CanSavePreset))]
+    private async Task SaveSelectionAsPresetAsync(string? presetName)
+    {
+        IReadOnlyList<GameEntry> selected = SelectionCoordinator.SelectedEntries;
+        if (selected.Count == 0 || IsOsImagesTabActive)
+        {
+            return;
+        }
+
+        string effectiveName = string.IsNullOrWhiteSpace(presetName)
+            ? NewPresetName.Trim()
+            : presetName.Trim();
+
+        if (string.IsNullOrWhiteSpace(effectiveName))
+        {
+            effectiveName = $"Bundle {SavedPresets.Count + 1}";
+        }
+
+        List<string> paths = selected
+            .Select(e => e.FolderPath)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+        settings.OrderPresets ??= [];
+        settings.OrderPresets.RemoveAll(p => string.Equals(p.Name, effectiveName, StringComparison.OrdinalIgnoreCase));
+        settings.OrderPresets.Add(new OrderPreset(effectiveName, paths));
+        await _settingsService.SaveSettingsAsync(settings).ConfigureAwait(false);
+        Volatile.Write(ref _cachedSettings, settings);
+
+        PostToUi(() =>
+        {
+            SyncSavedPresetsFromSettings(settings);
+            NewPresetName = string.Empty;
+            StatusMessage = $"Saved bundle '{effectiveName}' ({paths.Count} item(s)).";
+        });
+    }
+
+    /// <summary>Applies a saved order preset to the active library selection.</summary>
+    [RelayCommand]
+    private void ApplyPreset(OrderPreset? preset)
+    {
+        if (preset is null || preset.ItemPaths.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<string> targetPaths = new(
+            preset.ItemPaths.Select(NormalizeSelectionPath),
+            StringComparer.OrdinalIgnoreCase);
+
+        List<GameEntry> matchedGames = LibraryCatalog.Games
+            .Where(e => targetPaths.Contains(NormalizeSelectionPath(e.FolderPath)))
+            .ToList();
+        List<GameEntry> matchedApps = LibraryCatalog.Apps
+            .Where(e => targetPaths.Contains(NormalizeSelectionPath(e.FolderPath)))
+            .ToList();
+        List<GameEntry> matchedTv = LibraryCatalog.TvAndFilms
+            .Where(e => targetPaths.Contains(NormalizeSelectionPath(e.FolderPath)))
+            .ToList();
+
+        SelectionCoordinator.ClearAll();
+
+        if (matchedGames.Count > 0)
+        {
+            SelectionCoordinator.SetCategorySelection(LibraryCategory.Game, matchedGames);
+        }
+
+        if (matchedApps.Count > 0)
+        {
+            SelectionCoordinator.SetCategorySelection(LibraryCategory.App, matchedApps);
+        }
+
+        if (matchedTv.Count > 0)
+        {
+            SelectionCoordinator.SetCategorySelection(LibraryCategory.TvAndFilm, matchedTv);
+        }
+
+        int totalMatched = matchedGames.Count + matchedApps.Count + matchedTv.Count;
+        if (totalMatched == 0)
+        {
+            StatusMessage = $"Bundle '{preset.Name}' matched no loaded library items.";
+            return;
+        }
+
+        if (matchedGames.Count > 0 && matchedApps.Count == 0 && matchedTv.Count == 0)
+        {
+            CurrentTabIndex = (int)LibraryTabIndex.Games;
+        }
+        else if (matchedApps.Count > 0 && matchedGames.Count == 0 && matchedTv.Count == 0)
+        {
+            CurrentTabIndex = (int)LibraryTabIndex.Apps;
+        }
+        else if (matchedTv.Count > 0 && matchedGames.Count == 0 && matchedApps.Count == 0)
+        {
+            CurrentTabIndex = (int)LibraryTabIndex.TvAndFilms;
+        }
+
+        StatusMessage = $"Applied bundle '{preset.Name}' ({totalMatched} item(s) selected).";
+    }
+
+    /// <summary>Deletes a saved order preset from settings.</summary>
+    [RelayCommand]
+    private async Task DeletePresetAsync(OrderPreset? preset)
+    {
+        if (preset is null)
+        {
+            return;
+        }
+
+        AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+        if (settings.OrderPresets is null)
+        {
+            return;
+        }
+
+        int removed = settings.OrderPresets.RemoveAll(p => string.Equals(p.Name, preset.Name, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+        {
+            return;
+        }
+
+        await _settingsService.SaveSettingsAsync(settings).ConfigureAwait(false);
+        Volatile.Write(ref _cachedSettings, settings);
+        PostToUi(() =>
+        {
+            SyncSavedPresetsFromSettings(settings);
+            StatusMessage = $"Removed bundle '{preset.Name}'.";
+        });
+    }
+
+    private bool CanCopyReceipt() => !IsOsImagesTabActive && SelectionCoordinator.HasSelection;
+
+    /// <summary>Formats and copies an itemized customer receipt for the active library selection.</summary>
+    [RelayCommand(CanExecute = nameof(CanCopyReceipt))]
+    private void CopySelectionReceipt()
+    {
+        IReadOnlyList<GameEntry> selected = SelectionCoordinator.SelectedEntries;
+        if (selected.Count == 0 || IsOsImagesTabActive)
+        {
+            return;
+        }
+
+        AppSettings settings = GetCachedSettings();
+        string? driveLabel = TransferQueueViewModel.SelectedDrive?.DriveLetter;
+        string receipt = CustomerReceiptFormatter.FormatReceipt(
+            selected.Select(e => (e.Name, e.TotalBytes, FormattingHelpers.CalculatePrice(e.TotalBytes, settings))),
+            driveLabel,
+            DateTimeOffset.Now);
+
+        _clipboardService?.SetText(receipt);
+        StatusMessage = $"Copied customer receipt ({selected.Count} item(s)) to clipboard.";
+    }
+
+    /// <summary>Formats and copies the active library tab catalog list for WhatsApp/customer sharing.</summary>
+    [RelayCommand]
+    private void CopyCatalogList()
+    {
+        AppSettings settings = GetCachedSettings();
+        IEnumerable<GameEntry> source = CurrentTabIndex switch
+        {
+            (int)LibraryTabIndex.Apps => LibraryCatalog.Apps,
+            (int)LibraryTabIndex.TvAndFilms => LibraryCatalog.TvAndFilms,
+            _ => LibraryCatalog.Games
+        };
+
+        List<GameEntry> list = source.ToList();
+        if (list.Count == 0)
+        {
+            list = LibraryCatalog.GetCachedCoreSnapshot().ToList();
+        }
+
+        string title = CurrentTabIndex switch
+        {
+            (int)LibraryTabIndex.Apps => "Easy Copier Apps Catalog",
+            (int)LibraryTabIndex.TvAndFilms => "Easy Copier Films & TV Catalog",
+            _ => "Easy Copier Games Catalog"
+        };
+
+        string catalogText = CustomerReceiptFormatter.FormatCatalogList(
+            list.Select(e => (e.Name, e.TotalBytes, FormattingHelpers.CalculatePrice(e.TotalBytes, settings))),
+            title);
+
+        _clipboardService?.SetText(catalogText);
+        StatusMessage = $"Copied catalog list ({list.Count} title(s)) to clipboard.";
+    }
+
+    /// <summary>Queues external files or folders dropped onto the Action Center panel.</summary>
+    public async Task EnqueueExternalPathsAsync(IEnumerable<string> droppedPaths)
+    {
+        ArgumentNullException.ThrowIfNull(droppedPaths);
+
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        RemovableDrive? selectedDrive = TransferQueueViewModel.SelectedDrive;
+        if (selectedDrive is null)
+        {
+            StatusMessage = "Select a target USB drive before dropping files or folders.";
+            return;
+        }
+
+        AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+        Volatile.Write(ref _cachedSettings, settings);
+
+        List<TransferSourceItem> items = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string rawPath in droppedPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                continue;
+            }
+
+            string trimmed = rawPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!seen.Add(trimmed))
+            {
+                continue;
+            }
+
+            bool isDir = _fileSystemService?.DirectoryExists(trimmed) ?? Directory.Exists(trimmed);
+            bool isFile = !isDir && (_fileSystemService?.FileExists(trimmed) ?? File.Exists(trimmed));
+            if (!isDir && !isFile)
+            {
+                continue;
+            }
+
+            long sizeBytes;
+            bool hasLargeFiles;
+            if (isDir)
+            {
+                sizeBytes = _fileSystemService?.CalculateDirectorySize(trimmed) ?? 0L;
+                hasLargeFiles = _fileSystemService?.EnumerateFilesRelative(trimmed)
+                    .Any(f => f.Length > FormattingHelpers.Fat32MaxFileSizeBytes) ?? false;
+            }
+            else
+            {
+                sizeBytes = _fileSystemService?.GetFileLength(trimmed) ?? new FileInfo(trimmed).Length;
+                hasLargeFiles = sizeBytes > FormattingHelpers.Fat32MaxFileSizeBytes;
+            }
+
+            string displayName = Path.GetFileName(trimmed);
+            if (string.IsNullOrWhiteSpace(displayName))
+            {
+                displayName = trimmed;
+            }
+
+            int price = FormattingHelpers.CalculatePrice(sizeBytes, settings);
+            items.Add(new TransferSourceItem(displayName, trimmed, sizeBytes, price, hasLargeFiles));
+        }
+
+        if (items.Count == 0)
+        {
+            PostToUi(() => StatusMessage = "No valid files or folders found in drop.");
+            return;
+        }
+
+        _ = Messenger.Send(new EnqueueTransferRequestMessage(items, selectedDrive.DriveLetter));
+        PostToUi(() => StatusMessage = $"Queued {items.Count} dropped item(s) to {selectedDrive.DriveLetter}.");
+    }
+
+    private void SyncSavedPresetsFromSettings(AppSettings? settings)
+    {
+        SavedPresets.Clear();
+        if (settings?.OrderPresets is not null)
+        {
+            foreach (OrderPreset preset in settings.OrderPresets)
+            {
+                if (!string.IsNullOrWhiteSpace(preset.Name))
+                {
+                    SavedPresets.Add(preset);
+                }
+            }
+        }
+
+        OnPropertyChanged(nameof(HasSavedPresets));
+    }
+
+    private static string NormalizeSelectionPath(string path)
+        => path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
     private AppSettings GetCachedSettings()
     {
@@ -756,7 +1096,10 @@ public sealed partial class ShellViewModel
         OnPropertyChanged(nameof(HasSelectedGames));
         RefreshBatchPreflight();
         CopySelectedGamesCommand.NotifyCanExecuteChanged();
+        BroadcastSelectedGamesCommand.NotifyCanExecuteChanged();
         RunBatchPreflightCommand.NotifyCanExecuteChanged();
+        SaveSelectionAsPresetCommand.NotifyCanExecuteChanged();
+        CopySelectionReceiptCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(ShowFitBadge));
         OnPropertyChanged(nameof(AddToQueueTooltip));
     }
@@ -799,6 +1142,10 @@ public sealed partial class ShellViewModel
                 break;
             case nameof(TransferQueueViewModel.StatusMessage) when !string.IsNullOrEmpty(TransferQueueViewModel.StatusMessage):
                 StatusMessage = TransferQueueViewModel.StatusMessage;
+                break;
+            case nameof(TransferQueueViewModel.SelectedBroadcastCount):
+            case nameof(TransferQueueViewModel.HasSelectedBroadcastDrives):
+                BroadcastSelectedGamesCommand.NotifyCanExecuteChanged();
                 break;
         }
     }

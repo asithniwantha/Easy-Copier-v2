@@ -216,4 +216,66 @@
   <data name="OpenLogsFolderButtonText.Text" xml:space="preserve">
 	<value>Open Logs Folder</value>
   </data>
+  <data name="ExportDiagZipButtonText.Text" xml:space="preserve">
+	<value>Export Diagnostic Zip</value>
+  </data>
+  <data name="LogsDebugModeCard.Header" xml:space="preserve">
+	<value>Verbose Debug Logging</value>
+  </data>
+  <data name="LogsDebugModeCard.Description" xml:space="preserve">
+	<value>Temporarily enable Debug-level diagnostic entries in the active log file</value>
+  </data>
+  <data name="LogsCacheMaintenanceCard.Header" xml:space="preserve">
+	<value>Library Cache Maintenance</value>
+  </data>
+  <data name="LogsCacheMaintenanceCard.Description" xml:space="preserve">
+	<value>Delete orphaned game metadata folders and unused extracted video thumbnails</value>
+  </data>
+  <data name="CleanOrphanCachesButton.Content" xml:space="preserve">
+	<value>Clean orphaned metadata &amp; thumbnails</value>
+  </data>
+  <data name="LogsRecentOutputHeader.Text" xml:space="preserve">
+	<value>Recent Log Output</value>
+  </data>
+  <data name="RefreshLogTailButton.Content" xml:space="preserve">
+	<value>Refresh</value>
+  </data>
+
+  <!-- Order Bundles, Receipts, Library Filters & OS Image Verification -->
+  <data name="MainBundlesButtonText.Text" xml:space="preserve">
+	<value>Bundles</value>
+  </data>
+  <data name="BundlesFlyoutTitle.Text" xml:space="preserve">
+	<value>Customer Order Bundles</value>
+  </data>
+  <data name="MainCopyReceiptButton.Label" xml:space="preserve">
+	<value>Copy Receipt</value>
+  </data>
+  <data name="MainCopyCatalogButton.Label" xml:space="preserve">
+	<value>Copy Catalog List</value>
+  </data>
+  <data name="GamesCategoryLabel.Text" xml:space="preserve">
+	<value>Category:</value>
+  </data>
+  <data name="GamesAddedLabel.Text" xml:space="preserve">
+	<value>Added:</value>
+  </data>
+  <data name="HistoryCopyReceiptButtonText.Text" xml:space="preserve">
+	<value>Copy Customer Receipt</value>
+  </data>
+  <data name="OsImageComputeSha256Button.Content" xml:space="preserve">
+	<value>Verify SHA-256</value>
+  </data>
+  <data name="OsImageCancelSha256Button.Content" xml:space="preserve">
+	<value>Cancel</value>
+  </data>
+  <data name="OsImageCopySha256Button.Content" xml:space="preserve">
+	<value>Copy SHA-256</value>
+  </data>
+  <data name="OsImageVentoyHeader.Text" xml:space="preserve">
+	<value>Ventoy Multi-Boot USB</value>
+  </data>
+  <data name="OsImageCopyToVentoyButton.Content" xml:space="preserve">
+	<value>Send to Ventoy</value>
+  </data>
 </root>

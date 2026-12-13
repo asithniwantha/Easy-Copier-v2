@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using EasyCopier.Shared.Platform;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.Library.Scanning;
@@ -22,6 +24,14 @@ public static class GameMetadataStorage
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "EasyCopier",
         "metadata");
+
+    /// <summary>
+    /// Gets the default root directory for extracted video thumbnails.
+    /// </summary>
+    public static string DefaultThumbnailsRootPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "EasyCopier",
+        "Thumbnails");
 
     /// <summary>
     /// Computes the deterministic SHA-256 hex folder hash for <paramref name="gameFolderPath"/>.
@@ -110,5 +120,164 @@ public static class GameMetadataStorage
                 return legacyPath;
             }
         }
+    }
+
+    /// <summary>
+    /// Deletes orphaned metadata folders and extracted thumbnail files that no longer map to any active entry path.
+    /// </summary>
+    public static LibraryCacheCleanupResult CleanOrphanedCaches(
+        IEnumerable<string> validEntryPaths,
+        IEnumerable<string>? validThumbnailFilePaths = null,
+        string? metadataRootPath = null,
+        string? thumbnailsRootPath = null,
+        ILogger? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(validEntryPaths);
+
+        string effectiveMetadataRoot = string.IsNullOrWhiteSpace(metadataRootPath) ? DefaultRootPath : metadataRootPath;
+        string effectiveThumbRoot = string.IsNullOrWhiteSpace(thumbnailsRootPath) ? DefaultThumbnailsRootPath : thumbnailsRootPath;
+
+        HashSet<string> validFolderHashes = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> validThumbnailNames = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string rawPath in validEntryPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                _ = validFolderHashes.Add(GetFolderHash(rawPath));
+
+                if (File.Exists(rawPath))
+                {
+                    _ = validThumbnailNames.Add($"{ThumbnailCacheKey.ComputeForFile(rawPath)}.jpg");
+                }
+                else if (Directory.Exists(rawPath))
+                {
+                    EnumerationOptions enumOpts = new()
+                    {
+                        RecurseSubdirectories = true,
+                        MaxRecursionDepth = 2,
+                        IgnoreInaccessible = true
+                    };
+                    foreach (string file in Directory.EnumerateFiles(rawPath, "*.*", enumOpts))
+                    {
+                        _ = validThumbnailNames.Add($"{ThumbnailCacheKey.ComputeForFile(file)}.jpg");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+            {
+                logger?.LogDebug(ex, "Skipped cache GC key computation for {Path}", rawPath);
+            }
+        }
+
+        if (validThumbnailFilePaths is not null)
+        {
+            foreach (string thumbPath in validThumbnailFilePaths)
+            {
+                if (!string.IsNullOrWhiteSpace(thumbPath))
+                {
+                    string fileName = Path.GetFileName(thumbPath);
+                    if (!string.IsNullOrEmpty(fileName))
+                    {
+                        _ = validThumbnailNames.Add(fileName);
+                    }
+                }
+            }
+        }
+
+        int deletedFolders = 0;
+        int deletedThumbs = 0;
+        long reclaimedBytes = 0;
+
+        if (Directory.Exists(effectiveMetadataRoot))
+        {
+            foreach (string dir in Directory.EnumerateDirectories(effectiveMetadataRoot, "*", SearchOption.TopDirectoryOnly))
+            {
+                string folderName = Path.GetFileName(dir);
+                if (!IsSha256HexName(folderName) || validFolderHashes.Contains(folderName))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    long dirBytes = MeasureDirectoryBytesSafe(dir);
+                    Directory.Delete(dir, recursive: true);
+                    deletedFolders++;
+                    reclaimedBytes += dirBytes;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                    logger?.LogDebug(ex, "Failed removing orphaned metadata folder {Folder}", dir);
+                }
+            }
+        }
+
+        if (Directory.Exists(effectiveThumbRoot))
+        {
+            foreach (string thumbFile in Directory.EnumerateFiles(effectiveThumbRoot, "*.jpg", SearchOption.TopDirectoryOnly))
+            {
+                string fileName = Path.GetFileName(thumbFile);
+                if (validThumbnailNames.Contains(fileName))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    long len = new FileInfo(thumbFile).Length;
+                    File.Delete(thumbFile);
+                    deletedThumbs++;
+                    reclaimedBytes += len;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                    logger?.LogDebug(ex, "Failed removing orphaned thumbnail file {File}", thumbFile);
+                }
+            }
+        }
+
+        return new LibraryCacheCleanupResult(deletedFolders, deletedThumbs, reclaimedBytes);
+    }
+
+    private static bool IsSha256HexName(string name)
+    {
+        if (name.Length != 64)
+        {
+            return false;
+        }
+
+        foreach (char ch in name)
+        {
+            if (!char.IsAsciiHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static long MeasureDirectoryBytesSafe(string directory)
+    {
+        long total = 0;
+        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                total += new FileInfo(file).Length;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                // Ignore transient locked files during measurement.
+            }
+        }
+
+        return total;
     }
 }

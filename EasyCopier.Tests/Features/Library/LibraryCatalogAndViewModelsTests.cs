@@ -531,4 +531,126 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
 
         Assert.False(cancelVm.IsFolderStatusVisible);
     }
+
+    [Fact]
+    public async Task GameDetailsViewModel_EditCoverAndCategory_UpdatesFilesAndLiveCatalog()
+    {
+        string gameFolder = Path.Combine(_tempRoot, "Games", "Hades");
+        string customSourceCover = Path.Combine(_tempRoot, "custom-cover.jpg");
+        string customMetaRoot = Path.Combine(_tempRoot, "metadata");
+        _ = Directory.CreateDirectory(gameFolder);
+        await File.WriteAllBytesAsync(customSourceCover, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(new AppSettings { GameSourceFolders = [Path.Combine(_tempRoot, "Games")] });
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        GameEntry initialEntry = new("Hades", gameFolder, 5_000_000_000L, null, DateTime.UtcNow, true, LibraryCategory.Game, [GameCategory.Uncategorized]);
+        Mock<ILibraryScannerService> scannerMock = new();
+        scannerMock.Setup(s => s.ScanCoreLibrariesAsync(It.IsAny<AppSettings>(), It.IsAny<IProgress<string>?>(), It.IsAny<Action<GameEntry>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(([initialEntry], Array.Empty<GameEntry>(), Array.Empty<GameEntry>()));
+
+        Mock<ILibraryCacheService> cacheMock = new();
+        cacheMock.Setup(c => c.LoadCacheAsync()).ReturnsAsync((LibraryCacheSnapshot?)null);
+        cacheMock.Setup(c => c.CreateAndSaveSnapshotAsync(It.IsAny<IEnumerable<GameEntry>>(), It.IsAny<AppSettings>(), It.IsAny<IReadOnlyDictionary<string, ItemFingerprint>?>(), It.IsAny<IReadOnlyCollection<string>?>()))
+            .ReturnsAsync((string?)null);
+
+        using LibraryCatalogService catalog = new(
+            settingsMock.Object,
+            scannerMock.Object,
+            cacheMock.Object,
+            new LibraryFilterService(),
+            CreateSyncDispatcher(),
+            new WeakReferenceMessenger(),
+            NullLogger<LibraryCatalogService>.Instance);
+
+        await catalog.ScanLibraryAsync();
+
+        Mock<IFilePickerService> pickerMock = new();
+        pickerMock.Setup(p => p.PickOpenFileAsync(It.IsAny<IList<string>>())).ReturnsAsync(customSourceCover);
+
+        using GameDetailsViewModel detailsVm = new(
+            CreateSyncDispatcher(),
+            new FileSystemService(),
+            settingsMock.Object,
+            Mock.Of<IProcessService>(),
+            new WeakReferenceMessenger(),
+            pickerMock.Object,
+            catalog,
+            customMetaRoot);
+
+        detailsVm.Initialize(initialEntry);
+        await detailsVm.PickCustomCoverCommand.ExecuteAsync(null);
+        detailsVm.SelectedEditableCategory = GameCategory.RPG;
+        await detailsVm.SaveCategoryCommand.ExecuteAsync(null);
+
+        string expectedCoverPath = GameMetadataStorage.GetCoverPath(gameFolder, customMetaRoot);
+        Assert.True(File.Exists(expectedCoverPath));
+        Assert.Equal("RPG", detailsVm.CategoryText);
+
+        GameEntry live = Assert.Single(catalog.Games);
+        Assert.Equal(expectedCoverPath, live.CoverImagePath);
+        Assert.Equal([GameCategory.RPG], live.Categories);
+    }
+
+    [Fact]
+    public async Task GameMetadataStorage_CleanOrphanedCaches_RemovesOnlyOrphanedFoldersAndThumbnails()
+    {
+        string activeGameDir = Path.Combine(_tempRoot, "Games", "Active");
+        string orphanGameDir = Path.Combine(_tempRoot, "Games", "Orphan");
+        string activeVideo = Path.Combine(_tempRoot, "Videos", "Active.mp4");
+        string orphanVideo = Path.Combine(_tempRoot, "Videos", "Orphan.mp4");
+        string metaRoot = Path.Combine(_tempRoot, "MetaRoot");
+        string thumbRoot = Path.Combine(_tempRoot, "ThumbRoot");
+
+        _ = Directory.CreateDirectory(activeGameDir);
+        _ = Directory.CreateDirectory(orphanGameDir);
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(activeVideo)!);
+        _ = Directory.CreateDirectory(metaRoot);
+        _ = Directory.CreateDirectory(thumbRoot);
+        await File.WriteAllBytesAsync(activeVideo, [1, 2, 3]);
+        await File.WriteAllBytesAsync(orphanVideo, [4, 5, 6, 7]);
+
+        string activeMetaCover = GameMetadataStorage.GetCoverPath(activeGameDir, metaRoot);
+        string orphanMetaCover = GameMetadataStorage.GetCoverPath(orphanGameDir, metaRoot);
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(activeMetaCover)!);
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(orphanMetaCover)!);
+        await File.WriteAllBytesAsync(activeMetaCover, new byte[10]);
+        await File.WriteAllBytesAsync(orphanMetaCover, new byte[25]);
+        await File.WriteAllTextAsync(Path.Combine(metaRoot, "negative_cache.json"), "{}");
+
+        string activeThumb = Path.Combine(thumbRoot, $"{ThumbnailCacheKey.ComputeForFile(activeVideo)}.jpg");
+        string orphanThumb = Path.Combine(thumbRoot, $"{ThumbnailCacheKey.ComputeForFile(orphanVideo)}.jpg");
+        await File.WriteAllBytesAsync(activeThumb, new byte[12]);
+        await File.WriteAllBytesAsync(orphanThumb, new byte[30]);
+
+        LibraryCacheCleanupResult result = GameMetadataStorage.CleanOrphanedCaches(
+            [activeGameDir, activeVideo],
+            metadataRootPath: metaRoot,
+            thumbnailsRootPath: thumbRoot);
+
+        Assert.Equal(1, result.DeletedMetadataFolders);
+        Assert.Equal(1, result.DeletedThumbnailFiles);
+        Assert.Equal(55L, result.ReclaimedBytes);
+        Assert.True(File.Exists(activeMetaCover));
+        Assert.True(File.Exists(activeThumb));
+        Assert.True(File.Exists(Path.Combine(metaRoot, "negative_cache.json")));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(orphanMetaCover)!));
+        Assert.False(File.Exists(orphanThumb));
+    }
+
+    [Fact]
+    public void LibraryFilterService_FilterByRecentlyAdded_Filters7And30DayWindows()
+    {
+        LibraryFilterService filterService = new();
+        DateTime now = new(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
+        GameEntry recent = new("Recent", @"C:\Games\Recent", 100, null, now.AddDays(-2), false);
+        GameEntry twoWeeks = new("TwoWeeks", @"C:\Games\TwoWeeks", 100, null, now.AddDays(-14), false);
+        GameEntry old = new("Old", @"C:\Games\Old", 100, null, now.AddDays(-45), false);
+        GameEntry[] all = [recent, twoWeeks, old];
+
+        Assert.Equal(3, filterService.FilterByRecentlyAdded(all, RecentlyAddedFilter.All, now).Count());
+        Assert.Equal(["Recent"], filterService.FilterByRecentlyAdded(all, RecentlyAddedFilter.Last7Days, now).Select(e => e.Name).ToArray());
+        Assert.Equal(["Recent", "TwoWeeks"], filterService.FilterByRecentlyAdded(all, RecentlyAddedFilter.Last30Days, now).Select(e => e.Name).ToArray());
+    }
 }

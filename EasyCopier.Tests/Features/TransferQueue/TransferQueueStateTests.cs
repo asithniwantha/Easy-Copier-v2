@@ -253,7 +253,8 @@ public sealed class TransferQueueStateTests
         TransferQueueItem running = service.Enqueue(TransferQueueTestFactory.CreateItems("Running"), driveE, DestinationRoot);
         ControllableTransferService.PendingTransfer runningPending = await transfer.WaitForTransferAsync();
         TransferQueueItem waiting = service.Enqueue(TransferQueueTestFactory.CreateItems("Waiting"), driveE, DestinationRoot);
-        TransferQueueItem other = service.Enqueue(TransferQueueTestFactory.CreateItems("Other"), driveF, DestinationRoot);
+        TransferItem otherSourceItem = new(new EasyCopier.Features.Shell.Contracts.GameEntry("Other", @"C:\Games\Other", 1024, null, DateTime.UtcNow, false));
+        TransferQueueItem other = service.Enqueue([otherSourceItem], driveF, DestinationRoot);
         ControllableTransferService.PendingTransfer otherPending = await transfer.WaitForTransferAsync();
 
         _ = messenger.Send(new EasyCopier.Shared.Messages.DriveConnectionChangedMessage("E:", false, 0, 0));
@@ -343,5 +344,32 @@ public sealed class TransferQueueStateTests
 
         Assert.True(firstFinishedOnUi);
         Assert.False(secondStartedBeforeFirstSettled);
+    }
+
+    [Fact]
+    public async Task SameSourceVolumeTransfersToDifferentDrives_RespectSourceConcurrencyCap()
+    {
+        ControllableTransferService transfer = new();
+        using TransferQueueService service = TransferQueueTestFactory.CreateService(transfer);
+
+        EasyCopier.Features.Shell.Contracts.GameEntry g1 = new("G1", @"D:\Games\G1", 1024, null, DateTime.UtcNow, false);
+        EasyCopier.Features.Shell.Contracts.GameEntry g2 = new("G2", @"D:\Games\G2", 1024, null, DateTime.UtcNow, false);
+
+        TransferQueueItem driveE = service.Enqueue([new TransferItem(g1)], TransferQueueTestFactory.CreateDrive("E:"), @"E:\");
+        TransferQueueItem driveF = service.Enqueue([new TransferItem(g2)], TransferQueueTestFactory.CreateDrive("F:"), @"F:\");
+
+        ControllableTransferService.PendingTransfer firstPending = await transfer.WaitForTransferAsync();
+        await Task.Delay(50);
+
+        // Second drive pulls from the same D:\ source volume, so it must stay Queued until the first finishes.
+        Assert.Equal(TransferQueueItemStatus.Queued, driveF.Status);
+
+        firstPending.Succeed();
+
+        ControllableTransferService.PendingTransfer secondPending = await transfer.WaitForTransferAsync();
+        secondPending.Succeed();
+
+        await WaitForStatusAsync(driveE, TransferQueueItemStatus.Completed);
+        await WaitForStatusAsync(driveF, TransferQueueItemStatus.Completed);
     }
 }

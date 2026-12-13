@@ -578,4 +578,57 @@ public sealed class TransferBatchProcessorTests : IDisposable
         Assert.True(File.Exists(copiedFile));
         Assert.Equal("managed-long-path-ok", File.ReadAllText(copiedFile));
     }
+
+    [Fact]
+    public void ManagedCopyEngine_NormalCopyFailure_PopulatesFailedRelativePathsForTargetedRetry()
+    {
+        string source = CreateSource(
+            "ManagedGame",
+            ("good.bin", "healthy-data"),
+            (@"sub\broken.bin", "corrupt-source"));
+
+        Mock<ISettingsService> settings = new();
+        settings.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings
+        {
+            VerificationMode = CopyVerificationMode.None,
+            UseManagedCopyEngine = true
+        });
+
+        ManagedCopyEngine managedEngine = new(
+            NullLogger<ManagedCopyEngine>.Instance,
+            (srcFile, dstFile, ct) =>
+            {
+                if (ct.IsCancellationRequested || srcFile.EndsWith("broken.bin", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                _ = System.IO.Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+                File.Copy(srcFile, dstFile, true);
+                return true;
+            });
+
+        TransferBatchProcessor processor = new(
+            NullLogger<TransferBatchProcessor>.Instance,
+            settings.Object,
+            new VerificationService(NullLogger<VerificationService>.Instance),
+            _engine,
+            TransferBatchProcessor.EnumerateSourceTree,
+            null,
+            managedEngine);
+
+        TransferOutcome outcome = processor.Process(
+            Request(Item("ManagedGame", source, CopyAction.Default, bytes: 26)),
+            null,
+            CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.NotNull(outcome.ItemResults);
+        TransferCompletedItemDescriptor result = Assert.Single(outcome.ItemResults);
+        Assert.NotNull(result.FailedRelativePaths);
+        string failedRel = Assert.Single(result.FailedRelativePaths);
+        Assert.Equal(@"sub\broken.bin", failedRel);
+        Assert.True(File.Exists(Path.Combine(DestRoot, "ManagedGame", "good.bin")));
+        Assert.False(File.Exists(Path.Combine(DestRoot, "ManagedGame", "sub", "broken.bin")));
+    }
 }

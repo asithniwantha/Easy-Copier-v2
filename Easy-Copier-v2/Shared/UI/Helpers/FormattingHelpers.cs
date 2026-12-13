@@ -9,6 +9,11 @@ namespace EasyCopier.Shared.UI.Helpers;
 public static class FormattingHelpers
 {
     /// <summary>
+    /// Maximum single-file size supported by the FAT32 file system (4 GiB minus 1 byte).
+    /// </summary>
+    public const long Fat32MaxFileSizeBytes = 4_294_967_295L;
+
+    /// <summary>
     /// Formats a byte size into a human-readable string with units (e.g., KB, MB, GB, TB).
     /// </summary>
     /// <param name="bytes">The size in bytes to format.</param>

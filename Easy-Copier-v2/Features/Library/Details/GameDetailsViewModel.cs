@@ -3,11 +3,13 @@ using System.Security;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using EasyCopier.Features.Library.Scanning;
 using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Platform;
 using EasyCopier.Shared.UI.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EasyCopier.Features.Library.Details;
 
@@ -23,12 +25,19 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
     private readonly ISettingsService? _settingsService;
     private readonly IProcessService? _processService;
     private readonly IMessenger? _messenger;
+    private readonly IFilePickerService? _filePickerService;
+    private readonly ILibraryCatalogService? _libraryCatalogService;
+    private readonly string? _customMetadataRootPath;
     private GameEntry? _entry;
     private CancellationTokenSource? _loadCts;
     private bool _disposed;
 
     /// <summary>Gets the collection of file system items contained in the target game folder.</summary>
     public ObservableCollection<FileSystemItem> FolderContents { get; } = [];
+
+    /// <summary>Gets the selectable game categories for inline metadata editing.</summary>
+    public IReadOnlyList<GameCategory> EditableCategories { get; } =
+        Enum.GetValues<GameCategory>().Where(c => c != GameCategory.All).ToArray();
 
     [ObservableProperty]
     public partial string Title { get; set; } = string.Empty;
@@ -78,21 +87,52 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial bool IsFolderStatusVisible { get; set; }
 
+    [ObservableProperty]
+    public partial GameCategory SelectedEditableCategory { get; set; } = GameCategory.Uncategorized;
+
+    [ObservableProperty]
+    public partial string MetadataEditStatus { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasMetadataEditStatus { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanEditCategories { get; set; }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="GameDetailsViewModel"/> class.
     /// </summary>
+    [ActivatorUtilitiesConstructor]
     public GameDetailsViewModel(
         IDispatcherService dispatcherService,
         IFileSystemService fileSystemService,
         ISettingsService? settingsService = null,
         IProcessService? processService = null,
-        IMessenger? messenger = null)
+        IMessenger? messenger = null,
+        IFilePickerService? filePickerService = null,
+        ILibraryCatalogService? libraryCatalogService = null)
+        : this(dispatcherService, fileSystemService, settingsService, processService, messenger, filePickerService, libraryCatalogService, null)
+    {
+    }
+
+    internal GameDetailsViewModel(
+        IDispatcherService dispatcherService,
+        IFileSystemService fileSystemService,
+        ISettingsService? settingsService,
+        IProcessService? processService,
+        IMessenger? messenger,
+        IFilePickerService? filePickerService,
+        ILibraryCatalogService? libraryCatalogService,
+        string? customMetadataRootPath)
     {
         _dispatcherService = dispatcherService ?? throw new ArgumentNullException(nameof(dispatcherService));
         _fileSystemService = fileSystemService ?? throw new ArgumentNullException(nameof(fileSystemService));
         _settingsService = settingsService;
         _processService = processService;
         _messenger = messenger;
+        _filePickerService = filePickerService;
+        _libraryCatalogService = libraryCatalogService;
+        _customMetadataRootPath = customMetadataRootPath;
     }
 
     /// <summary>Populates item metadata and pricing summary for the details view.</summary>
@@ -111,16 +151,105 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
         CategoryText = entry.Categories is { Count: > 0 }
             ? string.Join(", ", entry.Categories)
             : string.Empty;
+        CanEditCategories = entry.Category == LibraryCategory.Game;
+        SelectedEditableCategory = entry.Categories is { Count: > 0 } ? entry.Categories[0] : GameCategory.Uncategorized;
         HasLargeFiles = entry.HasLargeFiles;
         CopyPathButtonText = "Copy path";
         QueueActionMessage = string.Empty;
         HasQueueActionMessage = false;
+        MetadataEditStatus = string.Empty;
+        HasMetadataEditStatus = false;
 
         AppSettings settings = _settingsService?.LoadSettingsSync() ?? new AppSettings();
         ShowPrice = settings.EnablePricing && entry.Category == LibraryCategory.Game;
         FormattedPrice = ShowPrice
             ? FormattingHelpers.FormatPrice(FormattingHelpers.CalculatePrice(entry.TotalBytes, settings), settings)
             : string.Empty;
+    }
+
+    /// <summary>Opens a file picker to assign a custom cover image and updates the live library catalog.</summary>
+    [RelayCommand]
+    private async Task PickCustomCoverAsync()
+    {
+        if (_filePickerService is null || string.IsNullOrWhiteSpace(FolderPath))
+        {
+            return;
+        }
+
+        string? picked = await _filePickerService.PickOpenFileAsync((string[])[".jpg", ".jpeg", ".png", ".webp"]);
+        if (string.IsNullOrWhiteSpace(picked) || !_fileSystemService.FileExists(picked))
+        {
+            return;
+        }
+
+        try
+        {
+            string targetCoverPath = GameMetadataStorage.GetCoverPath(FolderPath, _customMetadataRootPath);
+            string? parentDir = Path.GetDirectoryName(targetCoverPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                _ = Directory.CreateDirectory(parentDir);
+            }
+
+            string tempPath = $"{targetCoverPath}.{Guid.NewGuid():N}.tmp";
+            File.Copy(picked, tempPath, overwrite: true);
+            File.Move(tempPath, targetCoverPath, overwrite: true);
+
+            CoverImagePath = targetCoverPath;
+            HasCover = true;
+            HasNoCover = false;
+
+            if (_libraryCatalogService is not null)
+            {
+                _ = await _libraryCatalogService.UpdateEntryMetadataAsync(FolderPath, targetCoverPath, newCategories: null);
+            }
+
+            MetadataEditStatus = "Updated cover image.";
+            HasMetadataEditStatus = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
+        {
+            MetadataEditStatus = $"Could not update cover: {ex.Message}";
+            HasMetadataEditStatus = true;
+        }
+    }
+
+    /// <summary>Saves the selected category for this game to centralized metadata and updates the live catalog.</summary>
+    [RelayCommand]
+    private async Task SaveCategoryAsync()
+    {
+        if (!CanEditCategories || string.IsNullOrWhiteSpace(FolderPath))
+        {
+            return;
+        }
+
+        try
+        {
+            string catPath = GameMetadataStorage.GetCategoriesPath(FolderPath, _customMetadataRootPath);
+            string? parentDir = Path.GetDirectoryName(catPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                _ = Directory.CreateDirectory(parentDir);
+            }
+
+            GameCategory chosen = SelectedEditableCategory;
+            await File.WriteAllLinesAsync(catPath, (string[])[chosen.ToString()]);
+            GameCategory[] updatedCategories = [chosen];
+            CategoryText = chosen.ToString();
+
+            if (_libraryCatalogService is not null)
+            {
+                _ = await _libraryCatalogService.UpdateEntryMetadataAsync(FolderPath, newCoverImagePath: null, updatedCategories);
+            }
+
+            MetadataEditStatus = $"Saved category: {chosen}.";
+            HasMetadataEditStatus = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
+        {
+            MetadataEditStatus = $"Could not save category: {ex.Message}";
+            HasMetadataEditStatus = true;
+        }
     }
 
     [RelayCommand]

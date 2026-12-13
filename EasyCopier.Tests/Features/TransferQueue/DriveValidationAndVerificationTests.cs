@@ -226,5 +226,49 @@ public sealed class DriveValidationAndVerificationTests : IDisposable
     {
         public void Report(double value) => onReport(value);
     }
+
+    [Fact]
+    public async Task SourceChecksumCache_And_VerificationService_SkipSourceReadsOnUnchangedFilesAndInvalidateOnEdit()
+    {
+        string dbPath = Path.Combine(_tempRoot, "checksums.db");
+        string srcFile = Path.Combine(_tempRoot, "source.bin");
+        string dstFile1 = Path.Combine(_tempRoot, "dest1.bin");
+        string dstFile2 = Path.Combine(_tempRoot, "dest2.bin");
+
+        byte[] payload = Enumerable.Range(0, 8192).Select(i => (byte)(i % 251)).ToArray();
+        await File.WriteAllBytesAsync(srcFile, payload);
+        await File.WriteAllBytesAsync(dstFile1, payload);
+        await File.WriteAllBytesAsync(dstFile2, payload);
+
+        EasyCopier.Shared.Persistence.SqliteConnectionFactory factory = new($"Data Source={dbPath};Pooling=False", dbPath);
+        using SourceChecksumCacheService cache = new(factory, NullLogger<SourceChecksumCacheService>.Instance);
+        VerificationService service = new(NullLogger<VerificationService>.Instance, cache);
+
+        // First verification: cache miss -> reads source once and caches its digest.
+        VerificationResult first = await service.VerifyCopyAsync(srcFile, dstFile1, CopyVerificationMode.FastXxHash64);
+        Assert.True(first.IsSuccess);
+        Assert.Equal(1, service.SourceFileReadsPerformed);
+
+        // Second verification to another drive: cache hit -> reads destination ONLY (0 additional source reads).
+        VerificationResult second = await service.VerifyCopyAsync(srcFile, dstFile2, CopyVerificationMode.FastXxHash64);
+        Assert.True(second.IsSuccess);
+        Assert.Equal(1, service.SourceFileReadsPerformed);
+
+        // Corrupt destination -> still caught using cached source digest without reading source.
+        byte[] corruptDst = [.. payload];
+        corruptDst[128] ^= 0xFF;
+        await File.WriteAllBytesAsync(dstFile2, corruptDst);
+        VerificationResult corruptFail = await service.VerifyCopyAsync(srcFile, dstFile2, CopyVerificationMode.FastXxHash64);
+        Assert.False(corruptFail.IsSuccess);
+        Assert.Equal(1, service.SourceFileReadsPerformed);
+
+        // Modify source timestamp/length -> invalidates cache and forces fresh source read.
+        byte[] updatedPayload = Enumerable.Range(0, 9000).Select(i => (byte)(i % 241)).ToArray();
+        await File.WriteAllBytesAsync(srcFile, updatedPayload);
+        await File.WriteAllBytesAsync(dstFile1, updatedPayload);
+        VerificationResult updatedPass = await service.VerifyCopyAsync(srcFile, dstFile1, CopyVerificationMode.FastXxHash64);
+        Assert.True(updatedPass.IsSuccess);
+        Assert.Equal(2, service.SourceFileReadsPerformed);
+    }
 }
 

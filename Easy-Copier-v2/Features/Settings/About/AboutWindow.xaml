@@ -64,8 +64,8 @@
                 <Button Command="{x:Bind ViewModel.CopyVersionInfoCommand}"
                         HorizontalAlignment="Stretch" Padding="8,6">
                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                        <FontIcon Glyph="&#xE8C8;" FontSize="14"/>
-                        <TextBlock Text="Copy Version Details"/>
+                        <FontIcon Glyph="{x:Bind ViewModel.CopyButtonGlyph, Mode=OneWay}" FontSize="14"/>
+                        <TextBlock Text="{x:Bind ViewModel.CopyButtonText, Mode=OneWay}"/>
                     </StackPanel>
                 </Button>
 

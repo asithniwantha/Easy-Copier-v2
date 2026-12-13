@@ -45,7 +45,11 @@ public sealed class ShellViewModelTests
         StrongReferenceMessenger Messenger,
         Mock<IWindowService> WindowServiceMock,
         LibrarySelectionCoordinator SelectionCoordinator,
-        TransferQueueViewModel TransferQueueVm) CreateShellSut(IUpdateService? updateService = null, ISettingsService? settingsService = null)
+        TransferQueueViewModel TransferQueueVm) CreateShellSut(
+        IUpdateService? updateService = null,
+        ISettingsService? settingsService = null,
+        IClipboardService? clipboardService = null,
+        IFileSystemService? fileSystemService = null)
     {
         StrongReferenceMessenger messenger = new();
         IDispatcherService dispatcher = CreateSyncDispatcher();
@@ -124,7 +128,9 @@ public sealed class ShellViewModelTests
             osImagesTab,
             transferQueueVm,
             smartAdderVm,
-            messenger);
+            messenger,
+            clipboardService,
+            fileSystemService);
 
         return (shell, messenger, windowServiceMock, selectionCoordinator, transferQueueVm);
     }
@@ -510,6 +516,95 @@ public sealed class ShellViewModelTests
         flyoutService.HandleOpenFolderClick(entry);
 
         processMock.Verify(p => p.OpenInExplorer(@"C:\Games\Hades"), Times.Once);
+    }
+
+    [Fact]
+    public async Task SaveSelectionAsPreset_And_ApplyPreset_PersistsAndRestoresSelection()
+    {
+        AppSettings settings = new();
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(settings);
+        settingsMock.Setup(s => s.LoadSettingsAsync()).ReturnsAsync(() => settings);
+        settingsMock.Setup(s => s.SaveSettingsAsync(It.IsAny<AppSettings>())).Callback<AppSettings>(s => settings = s).Returns(Task.CompletedTask);
+
+        (ShellViewModel shell, _, _, LibrarySelectionCoordinator selection, _) = CreateShellSut(settingsService: settingsMock.Object);
+        using ShellViewModel disposedShell = shell;
+
+        GameEntry hades = new("Hades", @"C:\Games\Hades", 2_000_000_000L, null, DateTime.UtcNow, false);
+        GameEntry doom = new("Doom", @"C:\Games\Doom", 4_000_000_000L, null, DateTime.UtcNow, false);
+        shell.LibraryCatalog.Games.Add(hades);
+        shell.LibraryCatalog.Games.Add(doom);
+
+        selection.SetCategorySelection(LibraryCategory.Game, [hades, doom]);
+        await shell.SaveSelectionAsPresetCommand.ExecuteAsync("Top Picks");
+
+        OrderPreset saved = Assert.Single(shell.SavedPresets);
+        Assert.Equal("Top Picks", saved.Name);
+        Assert.Equal([@"C:\Games\Hades", @"C:\Games\Doom"], saved.ItemPaths);
+
+        selection.ClearAll();
+        Assert.False(shell.HasSelectedGames);
+
+        shell.ApplyPresetCommand.Execute(saved);
+        Assert.Equal(2, selection.SelectedCount);
+        Assert.Equal(["Hades", "Doom"], selection.SelectedEntries.Select(e => e.Name).ToArray());
+
+        await shell.DeletePresetCommand.ExecuteAsync(saved);
+        Assert.Empty(shell.SavedPresets);
+    }
+
+    [Fact]
+    public void CopySelectionReceipt_And_CopyCatalogList_FormatWhatsAppText()
+    {
+        Mock<IClipboardService> clipboardMock = new();
+        string? captured = null;
+        clipboardMock.Setup(c => c.SetText(It.IsAny<string>())).Callback<string>(t => captured = t);
+
+        (ShellViewModel shell, _, _, LibrarySelectionCoordinator selection, TransferQueueViewModel queueVm) =
+            CreateShellSut(clipboardService: clipboardMock.Object);
+        using ShellViewModel disposedShell = shell;
+
+        queueVm.SelectedDrive = new RemovableDrive("E:", "USB", "NTFS", 64_000_000_000L, 32_000_000_000L, 50.0);
+        GameEntry hades = new("Hades", @"C:\Games\Hades", 2L * 1024 * 1024 * 1024, null, DateTime.UtcNow, false);
+        shell.LibraryCatalog.Games.Add(hades);
+        selection.SetCategorySelection(LibraryCategory.Game, [hades]);
+
+        shell.CopySelectionReceiptCommand.Execute(null);
+        Assert.NotNull(captured);
+        Assert.Contains("Easy Copier Receipt", captured, StringComparison.Ordinal);
+        Assert.Contains("Hades", captured, StringComparison.Ordinal);
+        Assert.Contains("Drive: E:", captured, StringComparison.Ordinal);
+
+        shell.CopyCatalogListCommand.Execute(null);
+        Assert.NotNull(captured);
+        Assert.Contains("Easy Copier Games Catalog", captured, StringComparison.Ordinal);
+        Assert.Contains("Hades", captured, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EnqueueExternalPathsAsync_ResolvesFilesAndFoldersAndSendsMessage()
+    {
+        Mock<IFileSystemService> fsMock = new();
+        fsMock.Setup(f => f.DirectoryExists(@"C:\Drop\ModPack")).Returns(true);
+        fsMock.Setup(f => f.CalculateDirectorySize(@"C:\Drop\ModPack")).Returns(5L * 1024 * 1024 * 1024);
+        fsMock.Setup(f => f.EnumerateFilesRelative(@"C:\Drop\ModPack")).Returns([("big.pak", 5L * 1024 * 1024 * 1024)]);
+
+        (ShellViewModel shell, StrongReferenceMessenger messenger, _, _, TransferQueueViewModel queueVm) =
+            CreateShellSut(fileSystemService: fsMock.Object);
+        using ShellViewModel disposedShell = shell;
+
+        queueVm.SelectedDrive = new RemovableDrive("F:", "SHOP", "exFAT", 64_000_000_000L, 32_000_000_000L, 50.0);
+
+        EnqueueTransferRequestMessage? received = null;
+        messenger.Register<EnqueueTransferRequestMessage>(this, (_, msg) => received = msg);
+
+        await shell.EnqueueExternalPathsAsync([@"C:\Drop\ModPack\"]);
+
+        Assert.NotNull(received);
+        Assert.Equal("F:", received!.TargetDriveLetter);
+        TransferSourceItem queued = Assert.Single(received.Items);
+        Assert.Equal("ModPack", queued.Name);
+        Assert.True(queued.HasFat32OversizedFiles);
     }
 }
 
