@@ -23,7 +23,13 @@ public sealed partial class SmartAdderHistoryViewModel : CloseableViewModelBase
     /// Gets or sets a value indicating whether there are no historical records available.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRecords))]
     public partial bool IsEmpty { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether at least one historical record is available.
+    /// </summary>
+    public bool HasRecords => !IsEmpty;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SmartAdderHistoryViewModel"/> class.

@@ -204,7 +204,7 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
     [RelayCommand]
     private void CopyPath()
     {
-        if (ClipboardHelper.CopyText(FilePath))
+        if (_clipboardService?.TrySetText(FilePath) == true)
         {
             CopyPathButtonText = "Copied!";
         }
@@ -339,16 +339,7 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(HasComputedSha256))]
     private void CopySha256()
     {
-        if (string.IsNullOrWhiteSpace(ComputedSha256))
-        {
-            return;
-        }
-
-        bool copied = _clipboardService is not null
-            ? CopyWithService(ComputedSha256)
-            : ClipboardHelper.CopyText(ComputedSha256);
-
-        if (copied)
+        if (_clipboardService?.TrySetText(ComputedSha256) == true)
         {
             ActionMessage = "Copied SHA-256 checksum to clipboard.";
             HasActionMessage = true;
@@ -408,12 +399,6 @@ public sealed partial class OsImageDetailsViewModel : ObservableObject
         }
 
         _ = _dispatcherService.TryEnqueue(() => Sha256ProgressPercent = pct);
-    }
-
-    private bool CopyWithService(string text)
-    {
-        _clipboardService?.SetText(text);
-        return _clipboardService is not null;
     }
 
     private bool? TryCompareSha256()

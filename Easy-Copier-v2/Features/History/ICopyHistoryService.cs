@@ -1,5 +1,4 @@
 using EasyCopier.Features.History.Models;
-using EasyCopier.Shared.Models;
 
 namespace EasyCopier.Features.History;
 

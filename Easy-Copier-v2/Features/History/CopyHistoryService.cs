@@ -4,7 +4,6 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.History.Models;
 using EasyCopier.Shared.Messages;
-using EasyCopier.Shared.Models;
 using EasyCopier.Shared.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;

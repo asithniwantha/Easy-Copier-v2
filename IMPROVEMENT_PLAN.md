@@ -244,13 +244,13 @@ Branch: `feature/cycle2-p3-product`
 
 Branch: `chore/cycle2-p4-hygiene`
 
-- [ ] **5.1 Consolidate `ClipboardHelper` into `IClipboardService`, fix `Shared/` Rule of Three drift, unsubscribe `Program.SecondInstanceActivated`, add `FOFX_RECYCLEONDELETE`, and fix `SmartAdderHistoryWindow` Mica background**
+- [x] **5.1 Consolidate `ClipboardHelper` into `IClipboardService`, fix `Shared/` Rule of Three drift, unsubscribe `Program.SecondInstanceActivated`, add `FOFX_RECYCLEONDELETE`, and fix `SmartAdderHistoryWindow` Mica background**
   - **Files:** `Easy-Copier-v2/Shared/UI/Helpers/ClipboardHelper.cs`, `Easy-Copier-v2/Shared/Platform/IClipboardService.cs`, `Easy-Copier-v2/Shared/UI/Converters/SeverityToInfoBarSeverityConverter.cs`, `Easy-Copier-v2/Shared/UI/Styles.xaml` (L9), single-slice types in `Shared/` (`ShellInterop.cs`, `AudioPlaybackService.cs`, `SharedDomainModels.cs`, `BoolToStringConverter.cs`, `NullToVisibilityConverter.cs`, `GameSizeToPriceConverter.cs`), `Easy-Copier-v2/App.xaml.cs` (L187), `Easy-Copier-v2/Features/Library/Duplicates/SafeDeletionService.cs` (L169–174), `Easy-Copier-v2/Shared/Interop/FileOperationInterop.cs`, `Easy-Copier-v2/Features/SmartAdder/SmartAdderHistoryWindow.xaml` (L16)
   - **Problem / Evidence:** `ClipboardHelper` duplicates `IClipboardService`; 9 types in `Shared/` are used by 0–1 slices; `App.xaml.cs` never unsubscribes `Program.SecondInstanceActivated`; `SafeDeletionService` omits `FOFX_RECYCLEONDELETE` (`0x00080000`); `SmartAdderHistoryWindow.xaml` sets opaque `SolidBackgroundFillColorBaseBrush` over `<MicaBackdrop />` (and can optionally modernize `{Binding}` to `{x:Bind}`).
   - **Change:** Migrate `ClipboardHelper` callers to `IClipboardService` and delete `ClipboardHelper.cs`; remove unused `SeverityToInfoBarSeverityConverter`; relocate single-slice `Shared/` types to their owning slices (or document deliberate `Shared/Platform` exceptions in `.github/copilot-instructions.md`); unsubscribe `Program.SecondInstanceActivated` on `_window.Closed`; add `FOFX_RECYCLEONDELETE` to `FILEOP_FLAGS` and `SafeDeletionService`; remove opaque root `Grid` background in `SmartAdderHistoryWindow.xaml` so Mica shows through.
   - **Done when:** Zero references to `ClipboardHelper` remain, `Shared/` complies with Rule of Three, static events unsubscribe on shutdown, `FOFX_RECYCLEONDELETE` is set, and `SmartAdderHistoryWindow` displays Mica cleanly.
 
-- [ ] **5.2 Fill headless test gaps (`CompositionRoot`, `BatchNotificationService`, `FileOperationProgressSink`, converters) & replace `Task.Delay` test sleeps with deterministic signals**
+- [x] **5.2 Fill headless test gaps (`CompositionRoot`, `BatchNotificationService`, `FileOperationProgressSink`, converters) & replace `Task.Delay` test sleeps with deterministic signals**
   - **Files:** `EasyCopier.Tests/` (`DriveDiscoveryServiceTests.cs`, `TransferQueueStateTests.cs`, `TransferAdvancedFeaturesTests.cs`, `HistoryServiceAndViewModelTests.cs`, `CoverDownloadTests.cs`, plus new test files)
   - **Problem / Evidence:** Zero direct unit tests exist for `CompositionRoot`, `BatchNotificationService`, `FileOperationProgressSink`, `GameRequirementsService`, `BulkObservableCollection`, or `Shared/UI/Converters/*`. Meanwhile 18 `Task.Delay` calls across 10 test files risk CI flakiness.
   - **Change:** Add targeted headless unit tests for `CompositionRoot`, `BatchNotificationService`, `FileOperationProgressSink`, `GameRequirementsService`, `BulkObservableCollection`, and value converters; replace fixed `Task.Delay` synchronization waits with `TaskCompletionSource` signals or `TimeProvider`.
@@ -265,5 +265,5 @@ Branch: `chore/cycle2-p4-hygiene`
 | 1 | P0 Data Safety, Queue Correctness & Crash Fixes | ☑ |
 | 2 | P1 Reliability, Interop, Library & UI Bug Fixes | ☑ |
 | 3 | P2 Performance, Scalability & Bundle Slimdown | ☑ |
-| 4 | P3 High-Value Copy-Shop Product Features & Localization | ☐ |
-| 5 | P4 Cleanup, Rule of Three & Test Hygiene | ☐ |
+| 4 | P3 High-Value Copy-Shop Product Features & Localization | ☑ |
+| 5 | P4 Cleanup, Rule of Three & Test Hygiene | ☑ |

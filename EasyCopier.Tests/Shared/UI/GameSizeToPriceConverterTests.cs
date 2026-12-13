@@ -1,5 +1,5 @@
+using EasyCopier.Features.Shell.Contracts;
 using EasyCopier.Shared.Configuration;
-using EasyCopier.Shared.UI.Converters;
 using Xunit;
 
 namespace EasyCopier.Tests.Shared.UI;

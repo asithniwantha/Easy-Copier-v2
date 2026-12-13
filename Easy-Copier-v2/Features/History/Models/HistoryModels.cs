@@ -180,3 +180,22 @@ public sealed record DashboardStats(
     IReadOnlyList<PeriodTotal> WeeklyTotals,
     IReadOnlyList<TopCopiedItem> TopItems,
     double OverallFailureRate);
+
+/// <summary>
+/// Represents a paginated query result containing a slice of items and total count metadata.
+/// </summary>
+public sealed record PagedResult<T>(
+    IReadOnlyList<T> Items,
+    int TotalCount,
+    int Page,
+    int PageSize)
+{
+    /// <summary>Gets the total number of pages available.</summary>
+    public int TotalPages => PageSize > 0 ? (int)Math.Ceiling((double)TotalCount / PageSize) : 0;
+
+    /// <summary>Gets a value indicating whether there is a subsequent page.</summary>
+    public bool HasNextPage => Page < TotalPages;
+
+    /// <summary>Gets a value indicating whether there is a preceding page.</summary>
+    public bool HasPreviousPage => Page > 1;
+}

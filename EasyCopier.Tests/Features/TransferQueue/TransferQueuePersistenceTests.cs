@@ -98,22 +98,22 @@ public sealed class TransferQueuePersistenceTests : IDisposable
         TransferQueueItem item = service.Enqueue(TransferQueueTestFactory.CreateItems(bytes: 2048), TransferQueueTestFactory.CreateDrive("E:"), @"E:\Games");
         ControllableTransferService.PendingTransfer pending = await transfer.WaitForTransferAsync();
 
-        // Wait briefly for async persistence write while transfer is in progress.
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while ((await persistence.LoadPendingItemsAsync()).Count == 0 && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(20);
-        }
-
+        // Flush the persistence channel so the initial pending row write completes deterministically.
+        await service.FlushPersistenceAsync();
         Assert.Single(await persistence.LoadPendingItemsAsync());
 
-        pending.Succeed();
-
-        deadline = DateTime.UtcNow.AddSeconds(5);
-        while ((item.Status != TransferQueueItemStatus.Completed || (await persistence.LoadPendingItemsAsync()).Count > 0) && DateTime.UtcNow < deadline)
+        TaskCompletionSource completedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        item.PropertyChanged += (_, _) =>
         {
-            await Task.Delay(20);
-        }
+            if (item.Status == TransferQueueItemStatus.Completed)
+            {
+                _ = completedTcs.TrySetResult();
+            }
+        };
+
+        pending.Succeed();
+        await completedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await service.FlushPersistenceAsync();
 
         Assert.Equal(TransferQueueItemStatus.Completed, item.Status);
         Assert.Empty(await persistence.LoadPendingItemsAsync());
@@ -285,18 +285,19 @@ public sealed class TransferQueuePersistenceTests : IDisposable
             service.CancelItem(queued);
         }
 
-        blocker.Succeed();
-        await service.FlushPersistenceAsync();
-
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (transfer.CallCount == 0 || service.QueueItems.Any(i => i.IsActive))
+        TaskCompletionSource idleTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.ItemCompleted += (_, _) =>
         {
-            if (DateTime.UtcNow >= deadline)
+            if (transfer.CallCount > 0 && !service.QueueItems.Any(i => i.IsActive))
             {
-                break;
+                _ = idleTcs.TrySetResult();
             }
+        };
 
-            await Task.Delay(15);
+        blocker.Succeed();
+        if (transfer.CallCount == 0 || service.QueueItems.Any(i => i.IsActive))
+        {
+            await idleTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         await service.FlushPersistenceAsync();

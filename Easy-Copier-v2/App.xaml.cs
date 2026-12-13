@@ -9,7 +9,6 @@ using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
 using EasyCopier.Shared.Persistence;
 using EasyCopier.Shared.Platform;
-using EasyCopier.Shared.UI.Converters;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -199,11 +198,14 @@ public partial class App : Application
             _window = Services.GetRequiredService<MainWindow>();
             MainWindow = _window;
 
-            Program.SecondInstanceActivated += (_, _) => systemTrayService.RestoreMainWindow();
+            EventHandler secondInstanceHandler = (_, _) => systemTrayService.RestoreMainWindow();
+            Program.SecondInstanceActivated += secondInstanceHandler;
 
             _window.Closed += (_, _) =>
             {
                 logger.LogInformation("Easy Copier application shutting down.");
+                Program.SecondInstanceActivated -= secondInstanceHandler;
+                messenger.UnregisterAll(this);
                 systemTrayService.Dispose();
 
                 if (_notificationsRegistered && AppNotificationManager.IsSupported())

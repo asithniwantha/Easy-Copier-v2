@@ -20,6 +20,16 @@ public sealed class AboutViewModelTests
 
         vm.OpenGitHubRepoCommand.Execute(null);
         vm.OpenGitHubIssuesCommand.Execute(null);
+
+        TaskCompletionSource resetTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AboutViewModel.IsCopied) && !vm.IsCopied)
+            {
+                _ = resetTcs.TrySetResult();
+            }
+        };
+
         vm.CopyVersionInfoCommand.Execute(null);
 
         processMock.Verify(p => p.OpenInExplorer("https://github.com/asithniwantha/Easy-Copier-v2"), Times.Once);
@@ -30,7 +40,7 @@ public sealed class AboutViewModelTests
         Assert.Equal("Asith Niwantha", vm.DeveloperInfo);
         Assert.False(string.IsNullOrWhiteSpace(vm.AppVersion));
 
-        await Task.Delay(120);
+        await resetTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(vm.IsCopied);
         Assert.Equal("Copy Version Details", vm.CopyButtonText);
     }

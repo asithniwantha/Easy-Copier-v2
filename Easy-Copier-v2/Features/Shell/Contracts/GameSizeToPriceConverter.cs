@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 
-namespace EasyCopier.Shared.UI.Converters;
+namespace EasyCopier.Features.Shell.Contracts;
 
 /// <summary>
 /// Converts a byte size into a formatted price string based on user settings or size brackets.

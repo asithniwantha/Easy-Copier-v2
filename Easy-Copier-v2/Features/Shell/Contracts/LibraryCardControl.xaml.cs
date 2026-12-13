@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using EasyCopier.Shared.UI.Converters;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;

@@ -142,21 +142,34 @@ public sealed class SettingsChangedMessagingTests : IDisposable
         settingsVm.GameSourceFolders.Add(gameFolder);
         settingsVm.OsImageSourceFolders.Add(isoFolder);
 
-        await settingsVm.SaveAndCloseCommand.ExecuteAsync(null);
-
-        // 1. Price update immediately propagates to selection aggregates
-        Assert.Equal(225, selectionCoordinator.SelectedTotalPrice);
-
-        // 2. LibraryCatalog receives SettingsChangedMessage(SourcePathsUpdated: true) and scans new folders
-        AppSettings scannedSettings = await catalogScannedWithSettings.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Contains(gameFolder, scannedSettings.GameSourceFolders);
-        Assert.Single(catalog.Games);
-
-        // 3. OsImagesTabViewModel receives SettingsChangedMessage(SourcePathsUpdated: true) and discovers the ISO
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (osImagesVm.OsImages.Count == 0 && DateTime.UtcNow < deadline)
+        TaskCompletionSource isoDiscoveredTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler onIsoChanged = (_, _) =>
         {
-            await Task.Delay(20);
+            if (osImagesVm.OsImages.Count > 0)
+            {
+                _ = isoDiscoveredTcs.TrySetResult();
+            }
+        };
+        osImagesVm.OsImages.CollectionChanged += onIsoChanged;
+
+        try
+        {
+            await settingsVm.SaveAndCloseCommand.ExecuteAsync(null);
+
+            // 1. Price update immediately propagates to selection aggregates
+            Assert.Equal(225, selectionCoordinator.SelectedTotalPrice);
+
+            // 2. LibraryCatalog receives SettingsChangedMessage(SourcePathsUpdated: true) and scans new folders
+            AppSettings scannedSettings = await catalogScannedWithSettings.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains(gameFolder, scannedSettings.GameSourceFolders);
+            Assert.Single(catalog.Games);
+
+            // 3. OsImagesTabViewModel receives SettingsChangedMessage(SourcePathsUpdated: true) and discovers the ISO
+            await isoDiscoveredTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            osImagesVm.OsImages.CollectionChanged -= onIsoChanged;
         }
 
         GameEntry discoveredIso = Assert.Single(osImagesVm.OsImages);
