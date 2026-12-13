@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.TransferQueue;
 using EasyCopier.Features.TransferQueue.Models;
@@ -9,15 +10,33 @@ public sealed class TransferQueueStateTests
 {
     private static async Task WaitForStatusAsync(TransferQueueItem item, TransferQueueItemStatus expected)
     {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline)
+        if (item.Status == expected)
+        {
+            return;
+        }
+
+        TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Handler(object? _, PropertyChangedEventArgs __)
+        {
+            if (item.Status == expected)
+            {
+                _ = tcs.TrySetResult();
+            }
+        }
+
+        item.PropertyChanged += Handler;
+        try
         {
             if (item.Status == expected)
             {
                 return;
             }
 
-            await Task.Delay(10);
+            await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            item.PropertyChanged -= Handler;
         }
 
         Assert.Equal(expected, item.Status);
@@ -134,8 +153,13 @@ public sealed class TransferQueueStateTests
         secondPending.Succeed();
         await WaitForStatusAsync(second, TransferQueueItemStatus.Completed);
 
-        await Task.Delay(150);
-        Assert.Equal(2, transfer.CallCount);
+        // Drain the drive channel with a trailing sentinel item to verify no stale duplicate entry executes.
+        TransferQueueItem sentinel = service.Enqueue(TransferQueueTestFactory.CreateItems("Sentinel"), drive, DestinationRoot);
+        ControllableTransferService.PendingTransfer sentinelPending = await transfer.WaitForTransferAsync();
+        Assert.Equal("Sentinel", sentinelPending.Request.Items[0].Game.Name);
+        sentinelPending.Succeed();
+        await WaitForStatusAsync(sentinel, TransferQueueItemStatus.Completed);
+        Assert.Equal(3, transfer.CallCount);
     }
 
     [Fact]
@@ -195,9 +219,13 @@ public sealed class TransferQueueStateTests
         retriedPending.Succeed();
         await WaitForStatusAsync(second, TransferQueueItemStatus.Completed);
 
-        await Task.Delay(150);
+        TransferQueueItem sentinel = service.Enqueue(TransferQueueTestFactory.CreateItems("Sentinel"), drive, DestinationRoot);
+        ControllableTransferService.PendingTransfer sentinelPending = await transfer.WaitForTransferAsync();
+        Assert.Equal("Sentinel", sentinelPending.Request.Items[0].Game.Name);
+        sentinelPending.Succeed();
+        await WaitForStatusAsync(sentinel, TransferQueueItemStatus.Completed);
         Assert.Equal(["First", "Third", "Second"], executionOrder);
-        Assert.Equal(3, transfer.CallCount);
+        Assert.Equal(4, transfer.CallCount);
     }
 
     [Fact]
@@ -361,8 +389,12 @@ public sealed class TransferQueueStateTests
         ControllableTransferService.PendingTransfer firstPending = await transfer.WaitForTransferAsync();
         await Task.Delay(50);
 
-        // Second drive pulls from the same D:\ source volume, so it must stay Queued until the first finishes.
-        Assert.Equal(TransferQueueItemStatus.Queued, driveF.Status);
+        // Second drive pulls from the same D:\ source volume, so whichever didn't win the source gate stays Queued until the first finishes.
+        TransferQueueItem waitingItem = string.Equals(firstPending.Request.TargetDrive.DriveLetter, "E:", StringComparison.OrdinalIgnoreCase)
+            ? driveF
+            : driveE;
+        Assert.Equal(TransferQueueItemStatus.Queued, waitingItem.Status);
+        Assert.Equal(1, transfer.CallCount);
 
         firstPending.Succeed();
 

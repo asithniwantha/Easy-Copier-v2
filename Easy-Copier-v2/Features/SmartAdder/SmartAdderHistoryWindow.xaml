@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:converters="using:EasyCopier.Shared.UI.Converters"
+    xmlns:local="using:EasyCopier.Features.SmartAdder"
     mc:Ignorable="d"
     Title="Calculation History">
 
@@ -29,9 +29,6 @@
             <Grid.KeyboardAccelerators>
                 <KeyboardAccelerator Key="Escape" Invoked="EscapeAccelerator_Invoked"/>
             </Grid.KeyboardAccelerators>
-            <Grid.Resources>
-                <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
-            </Grid.Resources>
 
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -45,10 +42,10 @@
                    Margin="20,20,20,12"/>
 
         <Grid Grid.Row="1" Margin="16,0,16,0">
-            <ListView ItemsSource="{Binding Records}"
+            <ListView ItemsSource="{x:Bind ViewModel.Records}"
                       SelectionMode="None"
                       AutomationProperties.Name="Smart Adder calculation history"
-                      Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                      Visibility="{x:Bind ViewModel.HasRecords, Mode=OneWay}">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="Padding" Value="0"/>
@@ -57,7 +54,7 @@
                     </Style>
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
-                    <DataTemplate>
+                    <DataTemplate x:DataType="local:SmartAdderHistoryEntryViewModel">
                         <Button HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Left"
                                 Padding="12,10"
@@ -67,13 +64,13 @@
                                 CornerRadius="6">
                             <Button.Flyout>
                                 <Flyout Placement="Right">
-                                    <ListView ItemsSource="{Binding Entries}"
+                                    <ListView ItemsSource="{x:Bind Entries}"
                                               SelectionMode="None"
                                               MaxHeight="220"
                                               Width="80">
                                         <ListView.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding}" FontSize="14" HorizontalAlignment="Center"/>
+                                            <DataTemplate x:DataType="x:Double">
+                                                <TextBlock Text="{x:Bind}" FontSize="14" HorizontalAlignment="Center"/>
                                             </DataTemplate>
                                         </ListView.ItemTemplate>
                                     </ListView>
@@ -81,8 +78,8 @@
                             </Button.Flyout>
 
                             <StackPanel Spacing="2">
-                                <TextBlock Text="{Binding TimestampDisplay}" FontWeight="SemiBold" FontSize="14"/>
-                                <TextBlock Text="{Binding TotalDisplay}"
+                                <TextBlock Text="{x:Bind TimestampDisplay}" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Text="{x:Bind TotalDisplay}"
                                            Style="{ThemeResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            Typography.NumeralAlignment="Tabular"/>
@@ -97,7 +94,7 @@
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
-                       Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                       Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}"/>
         </Grid>
 
         <Border Grid.Row="2"

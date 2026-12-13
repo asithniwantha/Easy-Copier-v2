@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Threading.Channels;
 using CommunityToolkit.Mvvm.Messaging;
 using EasyCopier.Features.TransferQueue;
 using EasyCopier.Features.TransferQueue.Models;
@@ -14,7 +14,7 @@ namespace EasyCopier.Tests.Features.TransferQueue;
 /// </summary>
 internal sealed class ControllableTransferService : IFileTransferService
 {
-    private readonly ConcurrentQueue<PendingTransfer> _pending = new();
+    private readonly Channel<PendingTransfer> _pending = Channel.CreateUnbounded<PendingTransfer>();
     private int _callCount;
 
     public int CallCount => Volatile.Read(ref _callCount);
@@ -35,24 +35,20 @@ internal sealed class ControllableTransferService : IFileTransferService
         }
 
         PendingTransfer pending = new(request, cancellationToken);
-        _pending.Enqueue(pending);
+        _ = _pending.Writer.TryWrite(pending);
         return pending.Completion.Task;
     }
 
     public async Task<PendingTransfer> WaitForTransferAsync()
     {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline)
+        try
         {
-            if (_pending.TryDequeue(out PendingTransfer? pending))
-            {
-                return pending;
-            }
-
-            await Task.Delay(10);
+            return await _pending.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
-
-        throw new TimeoutException("No transfer was started within 5 seconds.");
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException("No transfer was started within 5 seconds.", ex);
+        }
     }
 
     internal sealed class PendingTransfer(TransferRequest request, CancellationToken token)

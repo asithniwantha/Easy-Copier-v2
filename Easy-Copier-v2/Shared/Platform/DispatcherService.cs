@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 
 namespace EasyCopier.Shared.Platform;
@@ -7,14 +8,22 @@ namespace EasyCopier.Shared.Platform;
 /// </summary>
 public class DispatcherService : IDispatcherService
 {
-    private readonly DispatcherQueue _dispatcherQueue;
+    private readonly DispatcherQueue? _dispatcherQueue;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DispatcherService"/> class bound to the current thread's dispatcher.
     /// </summary>
     public DispatcherService()
     {
-        _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
+        try
+        {
+            _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
+        }
+        catch (Exception ex) when (ex is COMException or DllNotFoundException or TypeInitializationException or InvalidOperationException)
+        {
+            // Headless unit test hosts lack a WinUI DispatcherQueue activation factory; fall back to inline execution.
+            _dispatcherQueue = null;
+        }
     }
 
     /// <summary>

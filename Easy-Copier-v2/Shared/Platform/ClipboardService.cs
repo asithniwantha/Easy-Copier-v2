@@ -13,16 +13,28 @@ public class ClipboardService : IClipboardService
     public void SetText(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
+        _ = TrySetText(text);
+    }
+
+    /// <inheritdoc />
+    public bool TrySetText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
 
         try
         {
             DataPackage package = new();
             package.SetText(text);
             Clipboard.SetContent(package);
+            return true;
         }
         catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
         {
             Debug.WriteLine($"Failed to set clipboard content: {ex.Message}");
+            return false;
         }
     }
 }

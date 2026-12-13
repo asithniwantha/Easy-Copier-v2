@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
-namespace EasyCopier.Shared.Interop;
+namespace EasyCopier.Features.Library.Scanning;
 
 /// <summary>
 /// Represents the native SIZE structure.

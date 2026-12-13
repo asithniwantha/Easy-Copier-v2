@@ -5,6 +5,7 @@
 
     <contracts:CategoryFormatConverter x:Key="CategoryFormatConverter" />
     <contracts:GameCategoryToVisibilityConverter x:Key="GameCategoryToVisibilityConverter" />
+    <contracts:GameSizeToPriceConverter x:Key="GameSizeToPriceConverter" />
 
     <!-- Shared Library Card Templates -->
     <DataTemplate x:Key="LibraryItemTemplate">

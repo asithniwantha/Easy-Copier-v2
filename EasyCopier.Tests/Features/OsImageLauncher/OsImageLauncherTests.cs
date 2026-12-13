@@ -343,7 +343,7 @@ public sealed class OsImageLauncherTests : IDisposable
         EnqueueTransferRequestMessage? queuedMsg = null;
         messenger.Register<EnqueueTransferRequestMessage>(this, (_, msg) => queuedMsg = msg);
 
-        Mock<IClipboardService> clipboardMock = new();
+        Mock<IClipboardService> clipboardMock = new() { CallBase = true };
         Mock<ISettingsService> settingsMock = new();
         settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
 
@@ -372,6 +372,7 @@ public sealed class OsImageLauncherTests : IDisposable
         Assert.True(vm.HasSha256Mismatch);
 
         vm.CopySha256Command.Execute(null);
+        clipboardMock.Verify(c => c.TrySetText(expectedHex), Times.Once);
         clipboardMock.Verify(c => c.SetText(expectedHex), Times.Once);
 
         vm.CopyToVentoyCommand.Execute(null);

@@ -18,8 +18,7 @@
     <Page.Resources>
         <sharedConverters:BytesToSizeConverter x:Key="BytesToSizeConverter"/>
         <sharedConverters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
-        <sharedConverters:BoolToStringConverter x:Key="BoolToStringConverter"/>
-        <sharedConverters:NullToVisibilityConverter x:Key="NullToVisibilityConverter"/>
+        <local:NullToVisibilityConverter x:Key="NullToVisibilityConverter"/>
 
         <Thickness x:Key="CompactRowPadding">12,6,12,6</Thickness>
         <Thickness x:Key="ComfortableRowPadding">16,12,16,12</Thickness>

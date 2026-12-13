@@ -26,6 +26,7 @@ public partial class VideoDetailsViewModel : ObservableObject
     private readonly IProcessService? _processService;
     private readonly IMessenger? _messenger;
     private readonly ISettingsService? _settingsService;
+    private readonly IClipboardService? _clipboardService;
     private GameEntry? _entry;
 
     [ObservableProperty]
@@ -74,12 +75,14 @@ public partial class VideoDetailsViewModel : ObservableObject
         IFileSystemService fileSystemService,
         IProcessService? processService = null,
         IMessenger? messenger = null,
-        ISettingsService? settingsService = null)
+        ISettingsService? settingsService = null,
+        IClipboardService? clipboardService = null)
     {
         _fileSystemService = fileSystemService ?? throw new ArgumentNullException(nameof(fileSystemService));
         _processService = processService;
         _messenger = messenger;
         _settingsService = settingsService;
+        _clipboardService = clipboardService;
     }
 
     /// <summary>
@@ -137,7 +140,7 @@ public partial class VideoDetailsViewModel : ObservableObject
     [RelayCommand]
     private void CopyPath()
     {
-        if (ClipboardHelper.CopyText(FolderPath))
+        if (_clipboardService?.TrySetText(FolderPath) == true)
         {
             CopyPathButtonText = "Copied!";
         }
