@@ -6,11 +6,7 @@
     <!-- Shared Value Converters -->
     <converters:BytesToSizeConverter x:Key="BytesToSizeConverter"/>
     <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
-    <converters:SeverityToInfoBarSeverityConverter x:Key="SeverityConverter"/>
     <converters:PathToImageSourceConverter x:Key="PathToImageSourceConverter"/>
-    <converters:GameSizeToPriceConverter x:Key="GameSizeToPriceConverter"/>
-    <converters:NullToVisibilityConverter x:Key="NullToVisibilityConverter"/>
-    <converters:BoolToStringConverter x:Key="BoolToStringConverter"/>
 
     <!-- Design System Spacing Tokens -->
     <x:Double x:Key="SpacingXS">4</x:Double>

@@ -1,4 +1,3 @@
-using EasyCopier.Shared.UI.Converters;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 

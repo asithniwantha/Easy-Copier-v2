@@ -1,7 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 
-namespace EasyCopier.Shared.UI.Converters;
+namespace EasyCopier.Features.History;
 
 /// <summary>
 /// Converts an object reference (null vs non-null) to a UI <see cref="Visibility"/> status, supporting optional inversion via the converter parameter ("Invert").

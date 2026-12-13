@@ -27,6 +27,7 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
     private readonly IMessenger? _messenger;
     private readonly IFilePickerService? _filePickerService;
     private readonly ILibraryCatalogService? _libraryCatalogService;
+    private readonly IClipboardService? _clipboardService;
     private readonly string? _customMetadataRootPath;
     private GameEntry? _entry;
     private CancellationTokenSource? _loadCts;
@@ -110,8 +111,9 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
         IProcessService? processService = null,
         IMessenger? messenger = null,
         IFilePickerService? filePickerService = null,
-        ILibraryCatalogService? libraryCatalogService = null)
-        : this(dispatcherService, fileSystemService, settingsService, processService, messenger, filePickerService, libraryCatalogService, null)
+        ILibraryCatalogService? libraryCatalogService = null,
+        IClipboardService? clipboardService = null)
+        : this(dispatcherService, fileSystemService, settingsService, processService, messenger, filePickerService, libraryCatalogService, null, clipboardService)
     {
     }
 
@@ -123,7 +125,8 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
         IMessenger? messenger,
         IFilePickerService? filePickerService,
         ILibraryCatalogService? libraryCatalogService,
-        string? customMetadataRootPath)
+        string? customMetadataRootPath,
+        IClipboardService? clipboardService = null)
     {
         _dispatcherService = dispatcherService ?? throw new ArgumentNullException(nameof(dispatcherService));
         _fileSystemService = fileSystemService ?? throw new ArgumentNullException(nameof(fileSystemService));
@@ -132,6 +135,7 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
         _messenger = messenger;
         _filePickerService = filePickerService;
         _libraryCatalogService = libraryCatalogService;
+        _clipboardService = clipboardService;
         _customMetadataRootPath = customMetadataRootPath;
     }
 
@@ -255,7 +259,7 @@ public partial class GameDetailsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void CopyPath()
     {
-        if (ClipboardHelper.CopyText(FolderPath))
+        if (_clipboardService?.TrySetText(FolderPath) == true)
         {
             CopyPathButtonText = "Copied!";
         }

@@ -115,9 +115,10 @@ public sealed class TransferAdvancedFeaturesTests : IDisposable
         TransferItem retryItem = Assert.Single(retryItems);
         Assert.Equal(["broken.bin"], retryItem.OnlyRelativePaths);
 
-        // Leave a marker inside existing good.bin at destination to verify selective retry does not overwrite good.bin.
-        DateTime goodLastWriteBeforeRetry = File.GetLastWriteTimeUtc(Path.Combine(destDir, "good.bin"));
-        await Task.Delay(30);
+        // Leave an explicit earlier timestamp on existing good.bin at destination to verify selective retry does not overwrite good.bin.
+        string goodDestPath = Path.Combine(destDir, "good.bin");
+        DateTime goodLastWriteBeforeRetry = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(goodDestPath, goodLastWriteBeforeRetry);
 
         TransferOutcome retryOutcome = processor.Process(new TransferRequest(retryItems, drive, destRoot), progress: null, CancellationToken.None);
 
@@ -235,8 +236,17 @@ public sealed class TransferAdvancedFeaturesTests : IDisposable
         Assert.Equal(0L, queueService.GetReservedBytes("E:"));
         persistenceMock.Verify(p => p.SavePendingItemAsync(It.IsAny<TransferQueueItem>(), It.IsAny<CancellationToken>()), Times.Never);
 
+        TaskCompletionSource dryCompletedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        queued.PropertyChanged += (_, _) =>
+        {
+            if (queued.Status == TransferQueueItemStatus.Completed)
+            {
+                _ = dryCompletedTcs.TrySetResult();
+            }
+        };
+
         releaseDry.SetResult();
-        await Task.Delay(100);
+        await dryCompletedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(TransferQueueItemStatus.Completed, queued.Status);
 
         PagedResult<CopyHistoryRecord> historyPage = await historyService.GetPagedRecordsAsync();
@@ -393,8 +403,20 @@ public sealed class TransferAdvancedFeaturesTests : IDisposable
             queuePersistenceService: null,
             driveProfileService: profileService);
 
+        TaskCompletionSource profileLoadedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (vm.ActiveDriveProfile is not null)
+            {
+                _ = profileLoadedTcs.TrySetResult();
+            }
+        };
+
         await vm.InitializeAsync();
-        await Task.Delay(50);
+        if (vm.ActiveDriveProfile is null)
+        {
+            await profileLoadedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
 
         Assert.NotNull(vm.ActiveDriveProfile);
         Assert.Equal(@"E:\CustomGames", vm.CustomDestinationPath);

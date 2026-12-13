@@ -23,34 +23,34 @@
 | Folder Path (under `Easy-Copier-v2/`) | Exact C# Namespace | Purpose |
 | :--- | :--- | :--- |
 | `/` (project root) | `EasyCopier` | `Program.cs`, `App.xaml`, `CompositionRoot.cs` |
-| `Features/Shell/` | `EasyCopier.Features.Shell` | `MainWindow`, `MainPage`, `ShellViewModel`, `ShellSliceExtensions` |
-| `Features/Shell/Contracts/` | `EasyCopier.Features.Shell.Contracts` | `ILibraryTabView`, `ISearchableTabViewModel`, `LibraryTabViewModelBase`, `FileSystemItem`, `GameEntry`, `LibraryCategory`, `GameCategory`, `LibraryTabIndex`, `LibraryCardControl`, `AutoSuggestBoxSearchBehavior`, `LibraryViewExtensions`, `IFlyoutService`, `IFlyoutContentProvider`, `FlyoutHelper`, `CategoryFormatConverter`, `GameCategoryToVisibilityConverter` |
+| `Features/Shell/` | `EasyCopier.Features.Shell` | `MainWindow`, `MainPage`, `ShellViewModel`, `ShellSliceExtensions`, `SeverityToInfoBarSeverityConverter` |
+| `Features/Shell/Contracts/` | `EasyCopier.Features.Shell.Contracts` | `ILibraryTabView`, `ISearchableTabViewModel`, `LibraryTabViewModelBase`, `FileSystemItem`, `GameEntry`, `LibraryCategory`, `GameCategory`, `LibraryTabIndex`, `LibraryCardControl`, `AutoSuggestBoxSearchBehavior`, `LibraryViewExtensions`, `IFlyoutService`, `IFlyoutContentProvider`, `FlyoutHelper`, `CategoryFormatConverter`, `GameCategoryToVisibilityConverter`, `GameSizeToPriceConverter` |
 | `Features/Library/` | `EasyCopier.Features.Library` | `LibrarySliceExtensions`, `LibraryCatalogService` |
 | `Features/Library/Tabs/` | `EasyCopier.Features.Library.Tabs` | `GamesTabView`, `AppsTabView`, `TvAndFilmsTabView` + ViewModels |
 | `Features/Library/Details/` | `EasyCopier.Features.Library.Details` | `GameDetailsFlyout`, `GameDetailsViewModel`, `VideoDetailsFlyout`, `VideoDetailsViewModel`, `LibraryFlyoutContentProvider` |
 | `Features/Library/Duplicates/` | `EasyCopier.Features.Library.Duplicates` | `DuplicateManagerWindow`, `DuplicateManagerViewModel`, `SafeDeletionService` |
-| `Features/Library/Scanning/` | `EasyCopier.Features.Library.Scanning` | `LibraryScannerService`, `GameScannerService`, `SourceLibraryService`, `LibraryCacheService`, `LibraryFilterService`, `LibrarySelectionCoordinator`, `ThumbnailService`, `GameTitleSanitizer` |
+| `Features/Library/Scanning/` | `EasyCopier.Features.Library.Scanning` | `LibraryScannerService`, `GameScannerService`, `SourceLibraryService`, `LibraryCacheService`, `LibraryFilterService`, `LibrarySelectionCoordinator`, `ThumbnailService`, `GameTitleSanitizer`, `ShellInterop` |
 | `Features/Library/Metadata/` | `EasyCopier.Features.Library.Metadata` | `GameInfoDownloadService`, `GameRequirementsService`, `SysReqFormatter` |
 | `Features/Library/Models/` | `EasyCopier.Features.Library.Models` | Library-only models (`LibraryCacheSnapshot`, `ItemFingerprint`, `CacheValidationOutcome`, `TvAndFilmsSortOption`, `DuplicateGroup`) |
 | `Features/OsImageLauncher/` | `EasyCopier.Features.OsImageLauncher` | `OsImagesTabView`, `OsImagesTabViewModel`, `OsImageDetailsFlyout`, `RufusResolutionHelper`, `IsoBootstrapperService`, `OsImageLauncherSliceExtensions` |
 | `Features/TransferQueue/` | `EasyCopier.Features.TransferQueue` | `TransferQueueService`, `TransferQueueViewModel`, `DriveDiscoveryService`, `DriveValidationService`, `WindowsShellTransferService`, `ConflictDialogContent`, `TransferQueueSliceExtensions` |
 | `Features/TransferQueue/Models/` | `EasyCopier.Features.TransferQueue.Models` | `TransferQueueItem`, `RemovableDrive` |
-| `Features/History/` | `EasyCopier.Features.History` | `HistoryWindow`, `HistoryPage`, `HistoryViewModel`, `CopyHistoryService`, `ReportService`, `HistorySliceExtensions` |
+| `Features/History/` | `EasyCopier.Features.History` | `HistoryWindow`, `HistoryPage`, `HistoryViewModel`, `CopyHistoryService`, `ReportService`, `HistorySliceExtensions`, `NullToVisibilityConverter` (`PagedResult<T>` in `Features/History/Models/`) |
 | `Features/SmartAdder/` | `EasyCopier.Features.SmartAdder` | `SmartAdderControl`, `SmartAdderViewModel`, `SmartAdderHistoryWindow`, `SmartAdderHistoryViewModel`, `SmartAdderHistoryService`, `SmartAdderSliceExtensions` |
 | `Features/SmartAdder/Behaviors/` | `EasyCopier.Features.SmartAdder.Behaviors` | `NumericTextBoxBehavior`, `HoverBehavior`, `FocusWithinBehavior` |
 | `Features/SmartAdder/Models/` | `EasyCopier.Features.SmartAdder.Models` | `SmartAdderEntry`, `NumberCell`, `SmartAdderHistoryRecord` |
 | `Features/SmartAdder/Converters/` | `EasyCopier.Features.SmartAdder.Converters` | `NegativeToBackgroundConverter` |
-| `Features/Settings/` | `EasyCopier.Features.Settings` | `SettingsWindow`, `SettingsViewModel`, `StartupService`, `UpdateService`, `SettingsSliceExtensions` |
+| `Features/Settings/` | `EasyCopier.Features.Settings` | `SettingsWindow`, `SettingsViewModel`, `StartupService`, `UpdateService`, `SettingsSliceExtensions`, `SourceFolderCategory` |
 | `Features/Settings/About/` | `EasyCopier.Features.Settings.About` | `AboutWindow`, `AboutViewModel` |
 | `Shared/` | `EasyCopier.Shared` | `SharedServiceExtensions` |
 | `Shared/Configuration/` | `EasyCopier.Shared.Configuration` | `AppSettings`, `CopyVerificationMode`, `ISettingsService`, `SettingsService` |
 | `Shared/Messages/` | `EasyCopier.Shared.Messages` | Immutable cross-slice `WeakReferenceMessenger` `sealed record` messages |
-| `Shared/Models/` | `EasyCopier.Shared.Models` | Shared domain contracts (`ValidationResult`, `ValidationSeverity`, `PagedResult<T>`, `SourceFolder`, `SourceFolderCategory`) |
+| `Shared/Models/` | `EasyCopier.Shared.Models` | Shared domain contracts (`ValidationResult`, `ValidationSeverity`, `SourceFolder`) |
 | `Shared/Persistence/` | `EasyCopier.Shared.Persistence` | `ISqliteConnectionFactory`, `SqliteConnectionFactory` |
-| `Shared/Platform/` | `EasyCopier.Shared.Platform` | `AppWindowContext`, `FolderPickerService`, `FilePickerService`, `WindowService` (`WindowRegistration`), `DialogService`, `DispatcherService`, `AudioPlaybackService`, `ProcessService`, `FileSystemService`, `ClipboardService`, `SystemTrayService` (`ITransferActivityMonitor`) |
+| `Shared/Platform/` | `EasyCopier.Shared.Platform` | `AppWindowContext`, `FolderPickerService`, `FilePickerService`, `WindowService` (`WindowRegistration`), `DialogService`, `DispatcherService`, `AudioPlaybackService`, `ProcessService`, `FileSystemService`, `ClipboardService`, `LocalizationService`, `DiagnosticLoggingService`, `ILibraryMaintenanceService`, `SystemTrayService` (`ITransferActivityMonitor`) |
 | `Shared/Interop/` | `EasyCopier.Shared.Interop` | `FileOperationInterop`, `IFileOperationProgressSink`, `IShellItem`, `NativeWindowHelper` |
-| `Shared/UI/Converters/` | `EasyCopier.Shared.UI.Converters` | `BoolToVisibilityConverter`, `BytesToSizeConverter`, `GameSizeToPriceConverter` |
-| `Shared/UI/Helpers/` | `EasyCopier.Shared.UI.Helpers` | `FlyoutHelper`, `FormattingHelpers`, `FileSystemHelpers`, `ObservableCollectionExtensions` |
+| `Shared/UI/Converters/` | `EasyCopier.Shared.UI.Converters` | `BoolToVisibilityConverter`, `BytesToSizeConverter`, `SortDirectionGlyphConverter`, `SortDirectionToolTipConverter`, `PathToImageSourceConverter` |
+| `Shared/UI/Helpers/` | `EasyCopier.Shared.UI.Helpers` | `FlyoutHelper`, `FormattingHelpers`, `CustomerReceiptFormatter`, `FileSystemHelpers`, `ObservableCollectionExtensions` |
 
 ### Test Project Namespace Mapping
 - Mirror the production directory tree inside `EasyCopier.Tests/`:
@@ -84,6 +84,7 @@
 ### 2. Rule of Three for `Shared/`
 - Place new models, helpers, behaviors, and converters inside the owning `Features/<Slice>/` folder by default.
 - Only promote a type to `Shared/` when **3 or more distinct slices** depend on it (e.g., `SettingsService`, `BytesToSizeConverter`, `SqliteConnectionFactory`).
+- **Intentional `Shared/Platform/` Exception:** Thin Windows/WinRT OS-boundary abstractions (`IAudioPlaybackService`, `ISystemTrayService`, `ISourceFolderValidator`, `ILibraryMaintenanceService`, `IDiagnosticLoggingService`, etc.) intentionally reside in `Shared/Platform/` so feature slices stay free of Win32/WinRT platform concrete dependencies and can be tested headlessly.
 
 ### 3. Plain Dependency Injection (No MediatR)
 - Do **not** install or introduce MediatR or command-bus indirection.

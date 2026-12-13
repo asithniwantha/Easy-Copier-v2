@@ -2,7 +2,7 @@ using EasyCopier.Shared.Models;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 
-namespace EasyCopier.Shared.UI.Converters;
+namespace EasyCopier.Features.Shell;
 
 /// <summary>
 /// Converts a domain <see cref="ValidationSeverity"/> enum value to a WinUI <see cref="InfoBarSeverity"/> value.

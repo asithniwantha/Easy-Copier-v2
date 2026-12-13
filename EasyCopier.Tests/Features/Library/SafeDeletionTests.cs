@@ -420,5 +420,12 @@ public sealed class SafeDeletionTests
 
         Assert.True(tokenWasCancelled);
     }
+
+    [Fact]
+    public void RecycleOperationFlags_IncludesRecycleOnDelete()
+    {
+        Assert.True(SafeDeletionService.RecycleOperationFlags.HasFlag(EasyCopier.Shared.Interop.FILEOP_FLAGS.FOFX_RECYCLEONDELETE));
+        Assert.True(SafeDeletionService.RecycleOperationFlags.HasFlag(EasyCopier.Shared.Interop.FILEOP_FLAGS.FOF_ALLOWUNDO));
+    }
 }
 

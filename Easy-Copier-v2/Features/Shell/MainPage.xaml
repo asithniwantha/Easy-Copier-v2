@@ -6,6 +6,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:local="using:EasyCopier.Features.Shell"
     xmlns:libraryTabs="using:EasyCopier.Features.Library.Tabs"
     xmlns:osImages="using:EasyCopier.Features.OsImageLauncher"
     xmlns:sharedConfig="using:EasyCopier.Shared.Configuration"
@@ -30,6 +31,7 @@
     </Page.KeyboardAccelerators>
 
     <Page.Resources>
+        <local:SeverityToInfoBarSeverityConverter x:Key="SeverityConverter" />
         <transferQueue:QueueStatusToBrushConverter x:Key="QueueStatusToBrushConverter" />
         <transferQueue:DriveUsageToBrushConverter x:Key="DriveUsageToBrushConverter" />
     </Page.Resources>

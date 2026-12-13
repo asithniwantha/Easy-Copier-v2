@@ -11,6 +11,13 @@ namespace EasyCopier.Features.Library.Duplicates;
 /// </summary>
 public class SafeDeletionService : ISafeDeletionService
 {
+    internal const FILEOP_FLAGS RecycleOperationFlags =
+        FILEOP_FLAGS.FOF_ALLOWUNDO
+        | FILEOP_FLAGS.FOF_NOCONFIRMATION
+        | FILEOP_FLAGS.FOFX_SHOWELEVATIONPROMPT
+        | FILEOP_FLAGS.FOFX_RECYCLEONDELETE
+        | FILEOP_FLAGS.FOF_NOERRORUI;
+
     private readonly ILogger<SafeDeletionService> _logger;
 
     /// <summary>
@@ -168,12 +175,7 @@ public class SafeDeletionService : ISafeDeletionService
                 return false;
             }
 
-            FILEOP_FLAGS flags = FILEOP_FLAGS.FOF_ALLOWUNDO
-                               | FILEOP_FLAGS.FOF_NOCONFIRMATION
-                               | FILEOP_FLAGS.FOFX_SHOWELEVATIONPROMPT
-                               | FILEOP_FLAGS.FOF_NOERRORUI;
-
-            _ = fileOp.SetOperationFlags(flags);
+            _ = fileOp.SetOperationFlags(RecycleOperationFlags);
 
             FileOperationInterop.SHCreateItemFromParsingName(
                 targetPath,

@@ -96,12 +96,38 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
 
         gamesTab.SearchText = string.Empty;
         _ = Directory.CreateDirectory(Path.Combine(gameRoot, "Hades"));
-        messenger.Send(new SettingsChangedMessage(SourcePathsUpdated: true, PriceTiersUpdated: false));
 
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (gamesTab.Games.Count < 3 && DateTime.UtcNow < deadline)
+        TaskCompletionSource threeGamesTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource scanFinishedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler onGamesChanged = (_, _) =>
         {
-            await Task.Delay(25);
+            if (gamesTab.Games.Count >= 3)
+            {
+                _ = threeGamesTcs.TrySetResult();
+            }
+        };
+        System.ComponentModel.PropertyChangedEventHandler onScanChanged = (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppsTabViewModel.IsScanning) && !appsTab.IsScanning)
+            {
+                _ = scanFinishedTcs.TrySetResult();
+            }
+        };
+        gamesTab.Games.CollectionChanged += onGamesChanged;
+        appsTab.PropertyChanged += onScanChanged;
+        try
+        {
+            messenger.Send(new SettingsChangedMessage(SourcePathsUpdated: true, PriceTiersUpdated: false));
+            await threeGamesTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (appsTab.IsScanning)
+            {
+                await scanFinishedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+        finally
+        {
+            gamesTab.Games.CollectionChanged -= onGamesChanged;
+            appsTab.PropertyChanged -= onScanChanged;
         }
 
         Assert.Equal(3, gamesTab.Games.Count);
@@ -144,12 +170,24 @@ public sealed class LibraryCatalogAndViewModelsTests : IDisposable
             new WeakReferenceMessenger(),
             NullLogger<LibraryCatalogService>.Instance);
 
-        Task scanTask = catalog.ScanLibraryAsync();
-
-        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-        while (catalog.Games.Count < 2 && DateTime.UtcNow < deadline)
+        TaskCompletionSource streamedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler onStreamChanged = (_, _) =>
         {
-            await Task.Delay(25);
+            if (catalog.Games.Count >= 2)
+            {
+                _ = streamedTcs.TrySetResult();
+            }
+        };
+        catalog.Games.CollectionChanged += onStreamChanged;
+        Task scanTask;
+        try
+        {
+            scanTask = catalog.ScanLibraryAsync();
+            await streamedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            catalog.Games.CollectionChanged -= onStreamChanged;
         }
 
         Assert.Equal(2, catalog.Games.Count);

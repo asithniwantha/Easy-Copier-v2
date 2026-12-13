@@ -227,11 +227,23 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.True(vm.IsCompactDensity);
         Assert.Equal("Compact", vm.DensityLabel);
 
-        vm.SelectedStatusFilterString = HistoryViewModel.StatusSkipped;
-        DateTime deadline = DateTime.UtcNow.AddSeconds(2);
-        while (vm.Records.Count != 1 && DateTime.UtcNow < deadline)
+        TaskCompletionSource filteredTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler onRecordsChanged = (_, _) =>
         {
-            await Task.Delay(20);
+            if (vm.Records.Count == 1)
+            {
+                _ = filteredTcs.TrySetResult();
+            }
+        };
+        vm.Records.CollectionChanged += onRecordsChanged;
+        try
+        {
+            vm.SelectedStatusFilterString = HistoryViewModel.StatusSkipped;
+            await filteredTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            vm.Records.CollectionChanged -= onRecordsChanged;
         }
 
         Assert.Single(vm.Records);
@@ -633,14 +645,12 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.Equal("Zelda", vm.Records[0].GameName);
 
         // Date preset switches to All Time
-        vm.SelectDatePresetCommand.Execute(HistoryViewModel.FilterAllTime);
-        await Task.Delay(50);
+        await WaitForRecordsChangeAsync(vm, () => vm.SelectDatePresetCommand.Execute(HistoryViewModel.FilterAllTime));
         Assert.True(vm.IsAllTimePreset);
         Assert.Equal(3, vm.TotalRecordCount);
 
         // Failed-only filter chip
-        vm.IsFailedOnlyFilter = true;
-        await Task.Delay(50);
+        await WaitForRecordsChangeAsync(vm, () => vm.IsFailedOnlyFilter = true);
         Assert.Equal(HistoryViewModel.StatusFailed, vm.SelectedStatusFilterString);
         Assert.Equal("Alpha", Assert.Single(vm.Records).GameName);
 
@@ -749,5 +759,21 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
         Assert.Contains("Game B", copiedText, StringComparison.Ordinal);
         Assert.DoesNotContain("Game C", copiedText, StringComparison.Ordinal);
         Assert.Contains("Rs. 300", copiedText, StringComparison.Ordinal);
+    }
+
+    private static async Task WaitForRecordsChangeAsync(HistoryViewModel vm, Action trigger)
+    {
+        TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler handler = (_, _) => _ = tcs.TrySetResult();
+        vm.Records.CollectionChanged += handler;
+        try
+        {
+            trigger();
+            await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            vm.Records.CollectionChanged -= handler;
+        }
     }
 }
