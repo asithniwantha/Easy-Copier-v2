@@ -17,6 +17,11 @@ public static class CompositionRoot
 {
     public static IServiceProvider ConfigureServices()
     {
+        return CreateServiceCollection().BuildServiceProvider();
+    }
+
+    internal static ServiceCollection CreateServiceCollection()
+    {
         var services = new ServiceCollection();
 
         services.AddSharedFoundation();
@@ -28,6 +33,6 @@ public static class CompositionRoot
         services.AddLibrarySlice();
         services.AddHistorySlice();
 
-        return services.BuildServiceProvider();
+        return services;
     }
 }

@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.IO.Hashing;
 using System.Security;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace EasyCopier.Features.TransferQueue;
@@ -16,20 +18,31 @@ public sealed class VerificationService : IVerificationService
     private static readonly TimeSpan DefaultProgressReportInterval = TimeSpan.FromMilliseconds(150);
     private readonly ILogger<VerificationService> _logger;
     private readonly TimeSpan _progressReportInterval;
+    private readonly ISourceChecksumCacheService? _sourceChecksumCache;
+    private int _sourceFileReadsPerformed;
+
+    internal int SourceFileReadsPerformed => Volatile.Read(ref _sourceFileReadsPerformed);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VerificationService"/> class.
     /// </summary>
-    public VerificationService(ILogger<VerificationService> logger)
-        : this(logger, DefaultProgressReportInterval)
+    [ActivatorUtilitiesConstructor]
+    public VerificationService(
+        ILogger<VerificationService> logger,
+        ISourceChecksumCacheService? sourceChecksumCache = null)
+        : this(logger, DefaultProgressReportInterval, sourceChecksumCache)
     {
     }
 
-    internal VerificationService(ILogger<VerificationService> logger, TimeSpan progressReportInterval)
+    internal VerificationService(
+        ILogger<VerificationService> logger,
+        TimeSpan progressReportInterval,
+        ISourceChecksumCacheService? sourceChecksumCache = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
         _progressReportInterval = progressReportInterval < TimeSpan.Zero ? TimeSpan.Zero : progressReportInterval;
+        _sourceChecksumCache = sourceChecksumCache;
     }
 
     /// <inheritdoc />
@@ -217,7 +230,9 @@ public sealed class VerificationService : IVerificationService
                 }
             });
 
-        bool matches = await CompareFilesInParallelAsync(sourceFile, destinationFile, srcInfo.Length, throttledProgress, cancellationToken);
+        bool matches = mode == CopyVerificationMode.FastXxHash64 && _sourceChecksumCache is not null
+            ? await CompareWithXxHash64CacheAsync(sourceFile, destinationFile, srcInfo.Length, srcInfo.LastWriteTimeUtc, throttledProgress, cancellationToken)
+            : await CompareFilesInParallelAsync(sourceFile, destinationFile, srcInfo.Length, throttledProgress, cancellationToken);
 
         progress?.Report(100.0);
 
@@ -321,7 +336,9 @@ public sealed class VerificationService : IVerificationService
                 })
                 : null;
 
-            bool matches = await CompareFilesInParallelAsync(srcPath, dstPath, size, subFileProgress, cancellationToken);
+            bool matches = mode == CopyVerificationMode.FastXxHash64 && _sourceChecksumCache is not null
+                ? await CompareWithXxHash64CacheAsync(srcPath, dstPath, size, new FileInfo(srcPath).LastWriteTimeUtc, subFileProgress, cancellationToken)
+                : await CompareFilesInParallelAsync(srcPath, dstPath, size, subFileProgress, cancellationToken);
             if (!matches)
             {
                 mismatchedFiles.Add($"{relPath} (content mismatch)");
@@ -380,7 +397,81 @@ public sealed class VerificationService : IVerificationService
         return new VerificationResult(true);
     }
 
-    private static async Task<bool> CompareFilesInParallelAsync(
+    private async Task<bool> CompareWithXxHash64CacheAsync(
+        string srcPath,
+        string dstPath,
+        long fileSize,
+        DateTime lastWriteTimeUtc,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (fileSize == 0)
+        {
+            progress?.Report(100.0);
+            return true;
+        }
+
+        ulong? cachedSourceHash = await _sourceChecksumCache!
+            .TryGetHashAsync(srcPath, fileSize, lastWriteTimeUtc, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (cachedSourceHash.HasValue)
+        {
+            ulong dstHash = await ComputeXxHash64Async(dstPath, fileSize, progress, cancellationToken).ConfigureAwait(false);
+            return dstHash == cachedSourceHash.Value;
+        }
+
+        _ = Interlocked.Increment(ref _sourceFileReadsPerformed);
+        Task<ulong> srcHashTask = ComputeXxHash64Async(srcPath, fileSize, null, cancellationToken);
+        Task<ulong> dstHashTask = ComputeXxHash64Async(dstPath, fileSize, progress, cancellationToken);
+        ulong[] hashes = await Task.WhenAll(srcHashTask, dstHashTask).ConfigureAwait(false);
+
+        ulong sourceHash = hashes[0];
+        ulong destinationHash = hashes[1];
+
+        await _sourceChecksumCache
+            .SetHashAsync(srcPath, fileSize, lastWriteTimeUtc, sourceHash, cancellationToken)
+            .ConfigureAwait(false);
+
+        return sourceHash == destinationHash;
+    }
+
+    private static async Task<ulong> ComputeXxHash64Async(
+        string filePath,
+        long fileSize,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkBufferSize);
+        try
+        {
+            await using FileStream stream = new(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                ChunkBufferSize,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            XxHash64 hasher = new();
+            long bytesReadTotal = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, ChunkBufferSize), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                hasher.Append(buffer.AsSpan(0, read));
+                bytesReadTotal += read;
+                progress?.Report(Math.Min(100.0, (double)bytesReadTotal / fileSize * 100.0));
+            }
+
+            return hasher.GetCurrentHashAsUInt64();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private async Task<bool> CompareFilesInParallelAsync(
         string srcPath,
         string dstPath,
         long fileSize,
@@ -393,6 +484,7 @@ public sealed class VerificationService : IVerificationService
             return true;
         }
 
+        _ = Interlocked.Increment(ref _sourceFileReadsPerformed);
         byte[] srcBuf = ArrayPool<byte>.Shared.Rent(ChunkBufferSize);
         byte[] dstBuf = ArrayPool<byte>.Shared.Rent(ChunkBufferSize);
 

@@ -277,10 +277,10 @@ public sealed class SettingsService : ISettingsService, IDisposable
             if (File.Exists(settingsPath) && TryReadSettingsFile(settingsPath, out _))
             {
                 File.Copy(settingsPath, tempBackupPath, overwrite: true);
-                File.Move(tempBackupPath, backupPath, overwrite: true);
+                await MoveWithRetryAsync(tempBackupPath, backupPath).ConfigureAwait(false);
             }
 
-            File.Move(tempPath, settingsPath, overwrite: true);
+            await MoveWithRetryAsync(tempPath, settingsPath).ConfigureAwait(false);
             Volatile.Write(ref _cachedSettings, snapshot);
             _logger.LogInformation("Settings saved successfully to {Path}", settingsPath);
         }
@@ -293,6 +293,22 @@ public sealed class SettingsService : ISettingsService, IDisposable
         {
             TryDeleteTempFile(tempPath);
             TryDeleteTempFile(tempBackupPath);
+        }
+    }
+
+    private static async Task MoveWithRetryAsync(string sourcePath, string destinationPath)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(sourcePath, destinationPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException) && attempt < 4)
+            {
+                await Task.Delay(10 * (attempt + 1)).ConfigureAwait(false);
+            }
         }
     }
 

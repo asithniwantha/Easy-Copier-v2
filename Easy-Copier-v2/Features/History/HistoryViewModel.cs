@@ -564,6 +564,42 @@ public partial class HistoryViewModel
         StatusMessage = $"Copied path for {target.GameName}.";
     }
 
+    /// <summary>
+    /// Formats and copies a customer receipt for the selected history record or its batch.
+    /// </summary>
+    [RelayCommand]
+    private void CopyBatchReceipt(CopyHistoryRecord? record)
+    {
+        CopyHistoryRecord? target = record ?? SelectedRecord;
+        if (target is null)
+        {
+            return;
+        }
+
+        List<CopyHistoryRecord> batchRecords = Records
+            .Where(r =>
+                string.Equals(r.TargetDriveLetter, target.TargetDriveLetter, StringComparison.OrdinalIgnoreCase)
+                && Math.Abs((r.Timestamp - target.Timestamp).TotalSeconds) <= 120)
+            .ToList();
+
+        if (batchRecords.Count == 0)
+        {
+            batchRecords.Add(target);
+        }
+
+        string destinationLabel = string.IsNullOrWhiteSpace(target.TargetDriveLabel)
+            ? target.TargetDriveLetter
+            : $"{target.TargetDriveLetter} ({target.TargetDriveLabel})";
+
+        string receipt = CustomerReceiptFormatter.FormatReceipt(
+            batchRecords.Select(r => (r.GameName, r.BytesTransferred, r.Amount)),
+            destinationLabel,
+            target.Timestamp);
+
+        _clipboardService?.SetText(receipt);
+        StatusMessage = $"Copied batch receipt for {batchRecords.Count} item(s).";
+    }
+
     [RelayCommand]
     private void OpenSourceFolder(CopyHistoryRecord? record)
     {

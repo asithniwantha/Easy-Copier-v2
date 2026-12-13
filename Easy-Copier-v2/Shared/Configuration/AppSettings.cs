@@ -71,6 +71,12 @@ public class AppSettings
     /// <summary>Gets or sets the post-copy data verification strategy.</summary>
     public CopyVerificationMode VerificationMode { get; set; } = CopyVerificationMode.QuickSizeAndCount;
 
+    /// <summary>Gets or sets whether transfers use the managed pooled-buffer copy engine (enabling per-file failure isolation and fast cancellation) instead of SHFileOperation.</summary>
+    public bool UseManagedCopyEngine { get; set; } = true;
+
+    /// <summary>Gets or sets the maximum number of active copy jobs permitted to read from the same source drive concurrently.</summary>
+    public int MaxConcurrentReadsPerSourceDrive { get; set; } = 1;
+
     /// <summary>Gets or sets a value indicating whether closing the main window minimizes to the system tray when transfers are active.</summary>
     public bool MinimizeToTrayOnClose { get; set; } = true;
 
@@ -101,6 +107,9 @@ public class AppSettings
     /// <summary>Gets or sets whether GameSystemRequirements is enabled for cover downloads.</summary>
     public bool UseGameSystemRequirementsMetadataSource { get; set; } = true;
 
+    /// <summary>Gets or sets saved customer order presets (named bundles of item paths).</summary>
+    public List<OrderPreset> OrderPresets { get; set; } = [];
+
     /// <summary>
     /// Creates a deep copy of this <see cref="AppSettings"/> instance so callers cannot mutate shared cached state.
     /// </summary>
@@ -110,6 +119,7 @@ public class AppSettings
         AppSourceFolders = [.. AppSourceFolders ?? []],
         TvAndFilmSourceFolders = [.. TvAndFilmSourceFolders ?? []],
         OsImageSourceFolders = [.. OsImageSourceFolders ?? []],
+        OrderPresets = [.. (OrderPresets ?? []).Select(p => p with { ItemPaths = p.ItemPaths.ToArray() })],
         RufusExecutablePath = RufusExecutablePath,
         VideoFileExtensions = VideoFileExtensions,
         AppFileExtensions = AppFileExtensions,
@@ -128,6 +138,8 @@ public class AppSettings
         PriceTier3 = PriceTier3,
         PriceTier4 = PriceTier4,
         VerificationMode = VerificationMode,
+        UseManagedCopyEngine = UseManagedCopyEngine,
+        MaxConcurrentReadsPerSourceDrive = MaxConcurrentReadsPerSourceDrive,
         MinimizeToTrayOnClose = MinimizeToTrayOnClose,
         ScanParallelism = ScanParallelism,
         UseSteamMetadataSource = UseSteamMetadataSource,

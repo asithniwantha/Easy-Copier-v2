@@ -36,6 +36,8 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     private readonly IWindowService _windowService;
     private readonly IProcessService _processService;
     private readonly IMessenger _messenger;
+    private readonly IDiagnosticLoggingService? _diagnosticLoggingService;
+    private readonly ILibraryMaintenanceService? _libraryMaintenanceService;
     private readonly ObservableCollection<string>[] _allFolderCollections;
 
     private AppSettings? _lastSavedSettings;
@@ -103,6 +105,27 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
 
     [ObservableProperty]
     public partial string StatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string LogTailText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string DiagnosticsStatusMessage { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether runtime verbose debug logging is enabled.</summary>
+    public bool IsDebugLoggingEnabled
+    {
+        get => _diagnosticLoggingService?.IsDebugLoggingEnabled ?? false;
+        set
+        {
+            if (_diagnosticLoggingService is not null && _diagnosticLoggingService.IsDebugLoggingEnabled != value)
+            {
+                _diagnosticLoggingService.IsDebugLoggingEnabled = value;
+                OnPropertyChanged();
+                DiagnosticsStatusMessage = value ? "Runtime debug logging enabled." : "Runtime debug logging disabled (Info level).";
+            }
+        }
+    }
 
     [ObservableProperty]
     public partial bool OverwriteExistingCovers { get; set; } = false;
@@ -200,7 +223,9 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
         IUpdateService updateService,
         IDialogService dialogService,
         IWindowService windowService,
-        IMessenger messenger)
+        IMessenger messenger,
+        IDiagnosticLoggingService? diagnosticLoggingService = null,
+        ILibraryMaintenanceService? libraryMaintenanceService = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(settingsService);
@@ -231,6 +256,8 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
         _dialogService = dialogService;
         _windowService = windowService;
         _messenger = messenger;
+        _diagnosticLoggingService = diagnosticLoggingService;
+        _libraryMaintenanceService = libraryMaintenanceService;
 
         _allFolderCollections = [GameSourceFolders, AppSourceFolders, TvAndFilmSourceFolders, OsImageSourceFolders];
 
@@ -265,6 +292,9 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
         }
 
         if (e.PropertyName is nameof(StatusMessage)
+            or nameof(LogTailText)
+            or nameof(DiagnosticsStatusMessage)
+            or nameof(IsDebugLoggingEnabled)
             or nameof(HasUnsavedChanges)
             or nameof(AllChangesSaved)
             or nameof(SaveStateLabel)
@@ -289,8 +319,10 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
     {
         try
         {
-            string appDataFolder = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string logFolder = Path.Combine(appDataFolder, "EasyCopier", "Logs");
+            string logFolder = _diagnosticLoggingService?.LogsDirectoryPath ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "EasyCopier",
+                "Logs");
             if (Directory.Exists(logFolder))
             {
                 _processService.OpenInExplorer(logFolder);
@@ -304,6 +336,72 @@ public sealed partial class SettingsViewModel : ObservableObject, ICloseableView
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or ArgumentException)
         {
             _logger.LogError(ex, "Failed to open logs folder.");
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshLogTailAsync()
+    {
+        if (_diagnosticLoggingService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            string tail = await _diagnosticLoggingService.ReadLogTailAsync(120);
+            LogTailText = string.IsNullOrEmpty(tail) ? "No log entries found yet." : tail;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            DiagnosticsStatusMessage = $"Could not read logs: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportDiagnosticZipAsync()
+    {
+        if (_diagnosticLoggingService is null)
+        {
+            return;
+        }
+
+        Dictionary<string, IList<string>> choices = new() { ["ZIP Archive"] = [".zip"] };
+        string? destination = await _filePickerService.PickSaveFileAsync($"EasyCopier-Diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.zip", choices);
+        if (string.IsNullOrWhiteSpace(destination))
+        {
+            return;
+        }
+
+        try
+        {
+            await _diagnosticLoggingService.ExportDiagnosticZipAsync(destination);
+            DiagnosticsStatusMessage = $"Exported diagnostics to {Path.GetFileName(destination)}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
+        {
+            DiagnosticsStatusMessage = $"Diagnostic export failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task CleanOrphanedCachesAsync()
+    {
+        if (_libraryMaintenanceService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            LibraryCacheCleanupResult result = await _libraryMaintenanceService.CleanOrphanedCachesAsync();
+            DiagnosticsStatusMessage = result.DeletedMetadataFolders == 0 && result.DeletedThumbnailFiles == 0
+                ? "No orphaned metadata or thumbnail files found."
+                : $"Cleaned {result.DeletedMetadataFolders} metadata folder(s) and {result.DeletedThumbnailFiles} thumbnail(s).";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or OperationCanceledException)
+        {
+            DiagnosticsStatusMessage = $"Cleanup failed: {ex.Message}";
         }
     }
 

@@ -27,11 +27,16 @@
                                   SelectAllClicked="Toolbar_SelectAllClicked">
             <contracts:LibraryToolbar.FilterContent>
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock Text="Category:" VerticalAlignment="Center" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock x:Uid="GamesCategoryLabel" Text="Category:" VerticalAlignment="Center" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <ComboBox ItemsSource="{x:Bind ViewModel.AvailableCategories, Mode=OneWay}"
                               SelectedItem="{x:Bind ViewModel.SelectedCategory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                               AutomationProperties.Name="Filter games by category"
-                              Width="150"/>
+                              Width="140"/>
+                    <TextBlock x:Uid="GamesAddedLabel" Text="Added:" VerticalAlignment="Center" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <ComboBox ItemsSource="{x:Bind ViewModel.AvailableRecentlyAddedFilters, Mode=OneWay}"
+                              SelectedItem="{x:Bind ViewModel.SelectedRecentlyAddedFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              AutomationProperties.Name="Filter games by recently added"
+                              Width="120"/>
                 </StackPanel>
             </contracts:LibraryToolbar.FilterContent>
         </contracts:LibraryToolbar>

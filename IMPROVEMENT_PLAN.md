@@ -193,46 +193,46 @@ Branch: `perf/cycle2-p2-perf`
 
 Branch: `feature/cycle2-p3-product`
 
-- [ ] **4.1 Managed high-throughput copy engine with per-file `FailedRelativePaths` + multi-drive broadcast & per-source-disk concurrency cap**
+- [x] **4.1 Managed high-throughput copy engine with per-file `FailedRelativePaths` + multi-drive broadcast & per-source-disk concurrency cap**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/TransferBatchProcessor.cs` (L465–570), `ShellCopyEngine.cs`, `TransferQueueService.cs`, `TransferQueueViewModel.cs`
   - **Problem / Evidence:** `ShellCopyEngine.TryCopy` returns only `bool`, so `FailedRelativePaths` is never populated for normal `CopyNew`/`ReplaceExisting` failures (breaking "Retry failed files only"). Users can only enqueue to one drive at a time, and parallel drive channels can thrash the same source HDD.
   - **Change:** Introduce an optional/default managed `FileStream` copy engine (4 MB pooled buffers, `FileOptions.SequentialScan`, instant cancellation, long-path support, exact per-file `FailedRelativePaths`). Add a "Copy to multiple drives" target selector in `TransferQueueViewModel` and a per-source-volume concurrency limiter (`SemaphoreSlim` keyed by source drive root) in `TransferQueueService`.
   - **Tests:** Headless tests verifying `FailedRelativePaths` population on normal copy failures, multi-drive broadcast enqueue, and per-source-volume concurrency cap.
   - **Done when:** Normal copy failures populate `FailedRelativePaths`, batches can broadcast to N drives, and concurrent reads from the same source drive respect the concurrency cap.
 
-- [ ] **4.2 Persistent XXHash64 source checksum manifest cache (in `Features/TransferQueue/`)**
+- [x] **4.2 Persistent XXHash64 source checksum manifest cache (in `Features/TransferQueue/`)**
   - **Files:** `Easy-Copier-v2/Features/TransferQueue/VerificationService.cs`, new `Features/TransferQueue/SourceChecksumCacheService.cs` (injecting `ISqliteConnectionFactory` per Rule of Three)
   - **Problem / Evidence:** Copying the same 60 GB game to 5 customer USB drives re-reads the source 5 times during full verification.
   - **Change:** Cache per-file XXHash64 digests keyed by `(Path, Length, LastWriteTimeUtc)` in SQLite inside `Features/TransferQueue/` so subsequent verifications only read the destination USB drive and compare against the cached source digest.
   - **Tests:** Headless unit tests covering cache hit, invalidation on mtime/size change, and destination-only read verification.
   - **Done when:** Repeated verified copies of unchanged source files skip re-reading the source with full headless test coverage.
 
-- [ ] **4.3 Manual metadata/cover editor + orphan metadata/thumbnail GC + `LogsSettingsPage` diagnostics & `AboutWindow.IsCopied` feedback**
+- [x] **4.3 Manual metadata/cover editor + orphan metadata/thumbnail GC + `LogsSettingsPage` diagnostics & `AboutWindow.IsCopied` feedback**
   - **Files:** `Easy-Copier-v2/Features/Library/Details/`, `Easy-Copier-v2/Features/Library/Scanning/GameMetadataStorage.cs`, `Easy-Copier-v2/Features/Library/LibraryCatalogService.cs`, `Easy-Copier-v2/Features/Settings/LogsSettingsPage.xaml(.cs)`, `Easy-Copier-v2/Features/Settings/About/AboutWindow.xaml`, `AboutViewModel.cs`
   - **Problem / Evidence:** Shop owners cannot fix wrong scraped covers/categories or clean orphaned `%AppData%\EasyCopier\metadata\<hash>` folders. `LogsSettingsPage` is a 1-card stub with a double-trigger button, and `AboutWindow` never binds to `AboutViewModel.IsCopied`.
   - **Change:** Add inline "Edit Metadata / Pick Custom Cover" in `GameDetailsFlyout` (via `IFilePickerService`) updating `GameEntry` + `library_cache.json` live; fix `LogsSettingsPage` double-trigger and add live log tail viewer, runtime Debug toggle, "Export Diagnostic Zip", and "Clean orphaned metadata & thumbnails" actions; bind `AboutWindow` Copy button to `ViewModel.IsCopied` with 2s auto-reset.
   - **Done when:** Users can edit covers/categories live, clean orphaned caches, view/export diagnostics in `LogsSettingsPage`, and see "Copied!" feedback in `AboutWindow`.
 
-- [ ] **4.4 Copy-shop workflow pack: Saved Order Presets/Bundles + Recently Added filter + Customer Receipt/Catalog export + Drag-and-Drop external folders into Action Center**
+- [x] **4.4 Copy-shop workflow pack: Saved Order Presets/Bundles + Recently Added filter + Customer Receipt/Catalog export + Drag-and-Drop external folders into Action Center**
   - **Files:** `Easy-Copier-v2/Features/Library/Tabs/`, `LibraryCatalogService.cs`, `Features/Shell/MainPage.xaml(.cs)`, `Features/History/`, `Shared/Configuration/`
   - **Problem / Evidence:** Copy-shop operators repeat common packs, need to highlight newly added titles, share catalogs/receipts via WhatsApp/print, and occasionally copy ad-hoc external folders.
   - **Change:** Add saved selection presets ("Save selection as bundle" / 1-click "Select bundle"), a "Recently Added (7/30 days)" filter chip using `GameEntry.DateCreated`, Customer Receipt/Invoice export (selection or completed history batch) & "Copy Catalog List" for WhatsApp/clipboard, and Drag-and-Drop of external folders/files onto `MainPage`'s Action Center.
   - **Done when:** Operators can save/apply bundles, filter by recently added, export receipts/catalogs, and drag-and-drop external folders directly into the queue.
 
-- [ ] **4.5 OS Image SHA-256 verification & Ventoy multi-boot support**
+- [x] **4.5 OS Image SHA-256 verification & Ventoy multi-boot support**
   - **Files:** `Easy-Copier-v2/Features/OsImageLauncher/` (`OsImageDetailsViewModel`, `OsImageDetailsFlyout`, `IsoBootstrapperService`, `RufusResolutionHelper`)
   - **Problem / Evidence:** Operators cannot verify downloaded Windows/Linux ISOs before burning or directly copy ISOs to Ventoy multi-boot drives.
   - **Change:** Add on-demand async SHA-256 computation + paste-to-compare in `OsImageDetailsFlyout`, and detect Ventoy-formatted USB drives to offer 1-click "Copy ISO to Ventoy drive" alongside "Open in Rufus".
   - **Done when:** Users can verify ISO SHA-256 checksums and launch either Rufus or direct Ventoy copy.
 
-- [ ] **4.6 Complete `Resources.resw` localization with `ILocalizationService`**
+- [x] **4.6 Complete `Resources.resw` localization with `ILocalizationService`**
   - **Files:** `Easy-Copier-v2/Strings/en-US/Resources.resw`, `Easy-Copier-v2/Shared/Platform/ILocalizationService.cs` (valid in `Shared/Platform/` — 3+ slices consume it), remaining 24 `.xaml` files
   - **Problem / Evidence:** Only 8 of 32 XAML files use `x:Uid` (66 keys total) and 0 `.cs` files use `ResourceLoader`.
   - **Change:** Introduce headless-testable `ILocalizationService` (wrapping `ResourceLoader` in production, key/fallback in tests) and complete `x:Uid` + `Resources.resw` coverage for `HistoryPage`, `Settings` cards, `AboutWindow`, `SmartAdder`, `LibraryToolbar`/`Card`, and dialogs.
   - **Tests:** Automated test scanning `.xaml` files and `Resources.resw` for missing/orphaned keys.
   - **Done when:** All user-facing XAML and ViewModel strings are backed by `Resources.resw` / `ILocalizationService` with automated key-parity tests.
 
-- [ ] **4.7 Automated `ArchitectureGuardrailTests` (slice boundaries, DI `ValidateOnBuild`, XAML `StaticResource` scan) + Release `TreatWarningsAsErrors`**
+- [x] **4.7 Automated `ArchitectureGuardrailTests` (slice boundaries, DI `ValidateOnBuild`, XAML `StaticResource` scan) + Release `TreatWarningsAsErrors`**
   - **Files:** `EasyCopier.Tests/`, `Directory.Build.props`, `.github/workflows/ci.yml`
   - **Problem / Evidence:** `ci.yml` relies on fragile bash `grep` on `build.log`, ignores `.github/**` on push, and no automated test enforces slice boundaries, DI graph validity, or XAML `StaticResource` existence.
   - **Change:** Add `ArchitectureGuardrailTests` verifying: (1) zero cross-slice imports, (2) `CompositionRoot.ConfigureServices()` builds with `ValidateOnBuild = true` and `ValidateScopes = true`, (3) every `{StaticResource Key}` in `.xaml` resolves to a declared key. Enable `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` in Release builds and remove `.github/**` from `ci.yml` `paths-ignore`.

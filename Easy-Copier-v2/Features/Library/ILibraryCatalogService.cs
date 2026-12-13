@@ -26,6 +26,9 @@ public interface ILibraryCatalogService : INotifyPropertyChanged, IDisposable
     GameCategory SelectedCategory { get; set; }
     IReadOnlyList<GameCategory> AvailableCategories { get; }
 
+    RecentlyAddedFilter SelectedRecentlyAddedFilter { get; set; }
+    IReadOnlyList<RecentlyAddedFilter> AvailableRecentlyAddedFilters { get; }
+
     string GamesSearchText { get; set; }
     string AppsSearchText { get; set; }
     string TvAndFilmsSearchText { get; set; }
@@ -68,5 +71,14 @@ public interface ILibraryCatalogService : INotifyPropertyChanged, IDisposable
     /// Returns a snapshot of the currently loaded core library entries (games, apps, films/TV), or empty when not yet loaded.
     /// </summary>
     IReadOnlyList<GameEntry> GetCachedCoreSnapshot() => [];
+
+    /// <summary>
+    /// Updates cover and/or categories for a matching library entry in-memory and persists the updated library cache snapshot.
+    /// </summary>
+    Task<bool> UpdateEntryMetadataAsync(
+        string folderPath,
+        string? newCoverImagePath,
+        IReadOnlyList<GameCategory>? newCategories,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 }
 

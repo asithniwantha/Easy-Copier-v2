@@ -66,6 +66,18 @@ public sealed partial class TransferQueueViewModel
     /// <summary>Gets the live collection of transfer queue jobs.</summary>
     public ObservableCollection<TransferQueueItem> TransferQueue => _transferQueueService.QueueItems;
 
+    /// <summary>Gets selectable drive wrappers for multi-drive broadcast queueing.</summary>
+    public ObservableCollection<SelectableBroadcastDrive> BroadcastDrives { get; } = [];
+
+    /// <summary>Gets a value indicating whether more than one removable drive is connected for multi-drive broadcasting.</summary>
+    public bool HasMultipleDrives => AvailableDrives.Count > 1;
+
+    /// <summary>Gets the count of drives checked for broadcast copying.</summary>
+    public int SelectedBroadcastCount => BroadcastDrives.Count(d => d.IsSelected);
+
+    /// <summary>Gets a value indicating whether at least one broadcast drive is checked.</summary>
+    public bool HasSelectedBroadcastDrives => SelectedBroadcastCount > 0;
+
     /// <summary>Gets aggregated active progress summaries grouped by target drive letter.</summary>
     public ObservableCollection<DriveTransferSummary> ActiveDriveSummaries { get; } = [];
 
@@ -612,6 +624,45 @@ public sealed partial class TransferQueueViewModel
         await completion.Task;
     }
 
+    /// <summary>
+    /// Broadcasts <paramref name="entries"/> sequentially through conflict resolution and enqueues onto each drive in <paramref name="drives"/>.
+    /// </summary>
+    public async Task<int> EnqueueToMultipleDrivesAsync(
+        IReadOnlyList<GameEntry> entries,
+        IReadOnlyList<RemovableDrive> drives)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(drives);
+
+        if (IsDisposed || entries.Count == 0 || drives.Count == 0)
+        {
+            return 0;
+        }
+
+        List<RemovableDrive> distinctDrives = drives
+            .GroupBy(d => d.DriveLetter, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+
+        int enqueuedDrives = 0;
+        foreach (RemovableDrive drive in distinctDrives)
+        {
+            int beforeCount = TransferQueue.Count;
+            await EnqueueEntriesAsync(entries, drive.DriveLetter);
+            if (TransferQueue.Count > beforeCount)
+            {
+                enqueuedDrives++;
+            }
+        }
+
+        if (enqueuedDrives > 0)
+        {
+            StatusMessage = $"Queued {entries.Count} item(s) to {enqueuedDrives} drive(s).";
+        }
+
+        return enqueuedDrives;
+    }
+
     private async Task ProcessEnqueueCoreAsync(IReadOnlyList<GameEntry> entries, string? targetDriveLetter)
     {
         RemovableDrive? targetDrive = !string.IsNullOrWhiteSpace(targetDriveLetter)
@@ -1008,8 +1059,43 @@ public sealed partial class TransferQueueViewModel
 
     private void OnAvailableDrivesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        SyncBroadcastDrives();
         OnPropertyChanged(nameof(HasAvailableDrives));
         OnPropertyChanged(nameof(HasNoDrives));
+        OnPropertyChanged(nameof(HasMultipleDrives));
+    }
+
+    private void SyncBroadcastDrives()
+    {
+        HashSet<string> previouslySelected = new(
+            BroadcastDrives.Where(b => b.IsSelected).Select(b => b.Drive.DriveLetter),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (SelectableBroadcastDrive existing in BroadcastDrives)
+        {
+            existing.PropertyChanged -= OnBroadcastDriveSelectionChanged;
+        }
+
+        BroadcastDrives.Clear();
+        foreach (RemovableDrive drive in AvailableDrives)
+        {
+            bool selected = previouslySelected.Contains(drive.DriveLetter);
+            SelectableBroadcastDrive item = new(drive, selected);
+            item.PropertyChanged += OnBroadcastDriveSelectionChanged;
+            BroadcastDrives.Add(item);
+        }
+
+        OnPropertyChanged(nameof(SelectedBroadcastCount));
+        OnPropertyChanged(nameof(HasSelectedBroadcastDrives));
+    }
+
+    private void OnBroadcastDriveSelectionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SelectableBroadcastDrive.IsSelected))
+        {
+            OnPropertyChanged(nameof(SelectedBroadcastCount));
+            OnPropertyChanged(nameof(HasSelectedBroadcastDrives));
+        }
     }
 
     private void OnTransferQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)

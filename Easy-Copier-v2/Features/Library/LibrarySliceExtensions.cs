@@ -36,6 +36,7 @@ public static class LibrarySliceExtensions
         services.Replace(ServiceDescriptor.Singleton<IGameMetadataDownloader>(sp => sp.GetRequiredService<GameInfoDownloadService>()));
 
         services.AddSingleton<ILibraryCatalogService, LibraryCatalogService>();
+        services.Replace(ServiceDescriptor.Singleton<ILibraryMaintenanceService, LibraryMaintenanceService>());
         services.AddSingleton<GamesTabViewModel>();
         services.AddSingleton<AppsTabViewModel>();
         services.AddSingleton<TvAndFilmsTabViewModel>();

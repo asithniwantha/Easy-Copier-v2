@@ -36,6 +36,7 @@ public sealed class TransferBatchProcessor
     private readonly ISettingsService _settingsService;
     private readonly IVerificationService _verificationService;
     private readonly IShellCopyEngine _copyEngine;
+    private readonly IManagedCopyEngine? _managedCopyEngine;
     private readonly Func<string, SourceTreeSnapshot> _sourceTreeEnumerator;
     private readonly Action<string, string> _pathMover;
 
@@ -60,8 +61,9 @@ public sealed class TransferBatchProcessor
         ILogger<TransferBatchProcessor> logger,
         ISettingsService settingsService,
         IVerificationService verificationService,
-        IShellCopyEngine copyEngine)
-        : this(logger, settingsService, verificationService, copyEngine, EnumerateSourceTree, null)
+        IShellCopyEngine copyEngine,
+        IManagedCopyEngine? managedCopyEngine = null)
+        : this(logger, settingsService, verificationService, copyEngine, EnumerateSourceTree, null, managedCopyEngine)
     {
     }
 
@@ -74,7 +76,8 @@ public sealed class TransferBatchProcessor
         IVerificationService verificationService,
         IShellCopyEngine copyEngine,
         Func<string, SourceTreeSnapshot> sourceTreeEnumerator,
-        Action<string, string>? pathMover = null)
+        Action<string, string>? pathMover = null,
+        IManagedCopyEngine? managedCopyEngine = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(settingsService);
@@ -86,6 +89,7 @@ public sealed class TransferBatchProcessor
         _settingsService = settingsService;
         _verificationService = verificationService;
         _copyEngine = copyEngine;
+        _managedCopyEngine = managedCopyEngine;
         _sourceTreeEnumerator = sourceTreeEnumerator;
         _pathMover = pathMover ?? MovePath;
     }
@@ -589,24 +593,50 @@ public sealed class TransferBatchProcessor
         SourceTreeSnapshot? sourceTree = Directory.Exists(game.FolderPath) ? ensureSourceTree() : null;
         bool useManagedLongPathCopy = ExceedsLegacyMaxPath(game.FolderPath, destPath, sourceTree);
 
-        bool copied = useManagedLongPathCopy
-            ? TryCopyManaged(game.FolderPath, destPath, sourceTree, progress, cancellationToken)
-            : _copyEngine.TryCopy(game.FolderPath, destFolder, Path.GetFileName(destPath), progress, game.TotalBytes, cancellationToken);
-
-        if (!copied)
+        if (_managedCopyEngine is not null && (settings.UseManagedCopyEngine || useManagedLongPathCopy))
         {
-            if (cancellationToken.IsCancellationRequested)
+            ManagedCopyResult managed = _managedCopyEngine.Copy(game.FolderPath, destPath, sourceTree, progress, cancellationToken);
+            if (!managed.Succeeded)
             {
-                // Only remove output this batch created; a pre-existing destination is not ours to delete.
-                if (!existedBefore)
+                if (managed.Cancelled || cancellationToken.IsCancellationRequested)
                 {
-                    TryDeletePartial(destPath);
+                    if (!existedBefore)
+                    {
+                        TryDeletePartial(destPath);
+                    }
+
+                    return new StepResult(StepOutcome.Cancelled);
                 }
 
-                return new StepResult(StepOutcome.Cancelled);
+                IReadOnlyList<string>? failedRel = managed.FailedRelativePaths.Count > 0 ? managed.FailedRelativePaths : null;
+                return new StepResult(
+                    StepOutcome.Failed,
+                    managed.ErrorMessage ?? "Copy operation failed",
+                    managed.BytesCopied,
+                    failedRel);
             }
+        }
+        else
+        {
+            bool copied = useManagedLongPathCopy
+                ? TryCopyManaged(game.FolderPath, destPath, sourceTree, progress, cancellationToken)
+                : _copyEngine.TryCopy(game.FolderPath, destFolder, Path.GetFileName(destPath), progress, game.TotalBytes, cancellationToken);
 
-            return new StepResult(StepOutcome.Failed, "Copy operation failed");
+            if (!copied)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // Only remove output this batch created; a pre-existing destination is not ours to delete.
+                    if (!existedBefore)
+                    {
+                        TryDeletePartial(destPath);
+                    }
+
+                    return new StepResult(StepOutcome.Cancelled);
+                }
+
+                return new StepResult(StepOutcome.Failed, "Copy operation failed");
+            }
         }
 
         StepResult? verificationFailure = Verify(game.FolderPath, destPath, ensureSourceTree, settings, progress, cancellationToken);
@@ -659,16 +689,38 @@ public sealed class TransferBatchProcessor
         SourceTreeSnapshot? sourceTree = Directory.Exists(game.FolderPath) ? ensureSourceTree() : null;
         bool useManagedLongPathCopy = ExceedsLegacyMaxPath(game.FolderPath, tempPath, sourceTree);
 
-        bool copied = useManagedLongPathCopy
-            ? TryCopyManaged(game.FolderPath, tempPath, sourceTree, progress, cancellationToken)
-            : _copyEngine.TryCopy(game.FolderPath, destFolder, tempName, progress, game.TotalBytes, cancellationToken);
-
-        if (!copied)
+        if (_managedCopyEngine is not null && (settings.UseManagedCopyEngine || useManagedLongPathCopy))
         {
-            TryDeletePartial(tempPath);
-            return cancellationToken.IsCancellationRequested
-                ? new StepResult(StepOutcome.Cancelled)
-                : new StepResult(StepOutcome.Failed, "Copy operation failed; the original was kept.");
+            ManagedCopyResult managed = _managedCopyEngine.Copy(game.FolderPath, tempPath, sourceTree, progress, cancellationToken);
+            if (!managed.Succeeded)
+            {
+                TryDeletePartial(tempPath);
+                if (managed.Cancelled || cancellationToken.IsCancellationRequested)
+                {
+                    return new StepResult(StepOutcome.Cancelled);
+                }
+
+                IReadOnlyList<string>? failedRel = managed.FailedRelativePaths.Count > 0 ? managed.FailedRelativePaths : null;
+                return new StepResult(
+                    StepOutcome.Failed,
+                    $"{managed.ErrorMessage ?? "Copy operation failed"} The original was kept.",
+                    managed.BytesCopied,
+                    failedRel);
+            }
+        }
+        else
+        {
+            bool copied = useManagedLongPathCopy
+                ? TryCopyManaged(game.FolderPath, tempPath, sourceTree, progress, cancellationToken)
+                : _copyEngine.TryCopy(game.FolderPath, destFolder, tempName, progress, game.TotalBytes, cancellationToken);
+
+            if (!copied)
+            {
+                TryDeletePartial(tempPath);
+                return cancellationToken.IsCancellationRequested
+                    ? new StepResult(StepOutcome.Cancelled)
+                    : new StepResult(StepOutcome.Failed, "Copy operation failed; the original was kept.");
+            }
         }
 
         StepResult? verificationFailure = Verify(game.FolderPath, tempPath, ensureSourceTree, settings, progress, cancellationToken);

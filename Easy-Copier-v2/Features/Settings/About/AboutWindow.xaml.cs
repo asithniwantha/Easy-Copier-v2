@@ -31,6 +31,7 @@ public sealed partial class AboutWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         NativeWindowHelper.InitializeModalWindow(this, _owner, ViewModel, 540, 780);
+        Closed += (_, _) => ViewModel.Dispose();
     }
 
     private void EscapeAccelerator_Invoked(
