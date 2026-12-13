@@ -17,6 +17,7 @@ public static class OsImageLauncherSliceExtensions
 
         services.AddSingleton<IRufusExecutableResolver, RufusExecutableResolverAdapter>();
         services.AddSingleton<IIsoBootstrapperService, IsoBootstrapperService>();
+        services.AddSingleton<IVentoyDriveDetector, VentoyDriveDetector>();
         services.AddSingleton<OsImagesTabViewModel>();
         services.AddTransient<OsImageDetailsViewModel>();
         services.AddSingleton<IFlyoutContentProvider, OsImageFlyoutContentProvider>();

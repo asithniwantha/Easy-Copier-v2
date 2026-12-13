@@ -4,6 +4,7 @@ using EasyCopier.Features.TransferQueue;
 using EasyCopier.Features.TransferQueue.Models;
 using EasyCopier.Shared.Configuration;
 using EasyCopier.Shared.Messages;
+using EasyCopier.Shared.Models;
 using EasyCopier.Shared.Platform;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -430,5 +431,62 @@ public sealed class TransferQueueViewModelAndServiceTests : IDisposable
             "Cancel transfer",
             "Keep copying"), Times.Once);
         Assert.Equal(TransferQueueItemStatus.InProgress, item.Status);
+    }
+
+    [Fact]
+    public async Task TransferQueueViewModel_EnqueueToMultipleDrivesAsync_BroadcastsToAllSelectedDrives()
+    {
+        System.Collections.ObjectModel.ObservableCollection<TransferQueueItem> queue = [];
+        List<(string DriveLetter, string DestPath)> enqueued = [];
+        Mock<ITransferQueueService> queueMock = new();
+        queueMock.SetupGet(q => q.QueueItems).Returns(queue);
+        queueMock
+            .Setup(q => q.Enqueue(It.IsAny<IReadOnlyList<TransferItem>>(), It.IsAny<RemovableDrive>(), It.IsAny<string>()))
+            .Returns((IReadOnlyList<TransferItem> items, RemovableDrive d, string p) =>
+            {
+                enqueued.Add((d.DriveLetter, p));
+                TransferQueueItem item = new(items, d, p, 100);
+                queue.Add(item);
+                return item;
+            });
+
+        RemovableDrive driveE = new("E:", "USB-1", "exFAT", 64_000_000_000L, 32_000_000_000L, 50.0);
+        RemovableDrive driveF = new("F:", "USB-2", "exFAT", 64_000_000_000L, 32_000_000_000L, 50.0);
+
+        Mock<IDriveCoordinatorService> coordinatorMock = new();
+        coordinatorMock.Setup(c => c.GetRemovableDrivesAsync()).ReturnsAsync([driveE, driveF]);
+        coordinatorMock
+            .Setup(c => c.ValidateTransferAsync(It.IsAny<IReadOnlyList<GameEntry>>(), It.IsAny<RemovableDrive>(), It.IsAny<string>()))
+            .ReturnsAsync([new ValidationResult(true, ValidationSeverity.Info, "OK")]);
+
+        Mock<IFileSystemService> fsMock = new();
+        fsMock.Setup(f => f.DirectoryExists(It.IsAny<string>())).Returns(false);
+        fsMock.Setup(f => f.FileExists(It.IsAny<string>())).Returns(false);
+
+        using TransferQueueViewModel vm = new(
+            coordinatorMock.Object,
+            queueMock.Object,
+            Mock.Of<IFolderStatsService>(),
+            Mock.Of<IFolderPickerService>(),
+            fsMock.Object,
+            Mock.Of<IConflictPromptService>(),
+            Mock.Of<IProcessService>(),
+            Mock.Of<IDialogService>(),
+            CreateSyncDispatcher(),
+            new StrongReferenceMessenger(),
+            NullLogger<TransferQueueViewModel>.Instance);
+
+        await vm.InitializeAsync();
+
+        Assert.True(vm.HasMultipleDrives);
+        Assert.Equal(2, vm.BroadcastDrives.Count);
+
+        GameEntry game = new("Hades", @"C:\Games\Hades", 8_000_000_000L, null, DateTime.UtcNow, false);
+        int queuedCount = await vm.EnqueueToMultipleDrivesAsync([game], [driveE, driveF]);
+
+        Assert.Equal(2, queuedCount);
+        Assert.Equal(2, enqueued.Count);
+        Assert.Contains(enqueued, x => x.DriveLetter == "E:");
+        Assert.Contains(enqueued, x => x.DriveLetter == "F:");
     }
 }

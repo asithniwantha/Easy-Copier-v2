@@ -318,5 +318,65 @@ public sealed class OsImageLauncherTests : IDisposable
         Assert.Equal(2048L, queued.SizeBytes);
         Assert.Contains("transfer queue", vm.ActionMessage, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task OsImageDetailsViewModel_ComputeSha256_VerifiesExpectedDigestAndDetectsVentoyDrives()
+    {
+        string isoPath = Path.Combine(_tempRoot, "ubuntu.iso");
+        byte[] payload = "easy-copier-ubuntu-iso-payload"u8.ToArray();
+        await File.WriteAllBytesAsync(isoPath, payload);
+        string expectedHex = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+
+        string ventoyRoot = Path.Combine(_tempRoot, "VentoyUsb");
+        _ = Directory.CreateDirectory(Path.Combine(ventoyRoot, "ventoy"));
+        _ = Directory.CreateDirectory(Path.Combine(ventoyRoot, "ISO"));
+        await File.WriteAllTextAsync(Path.Combine(ventoyRoot, "ventoy", "ventoy.json"), "{}");
+
+        IReadOnlyList<VentoyDriveInfo> detected = VentoyDriveDetector.DetectFromRoots([(ventoyRoot, "Ventoy")]);
+        VentoyDriveInfo driveInfo = Assert.Single(detected);
+        Assert.Equal(Path.Combine(ventoyRoot, "ISO"), driveInfo.TargetIsoDirectory);
+
+        Mock<IVentoyDriveDetector> ventoyMock = new();
+        ventoyMock.Setup(v => v.DetectVentoyDrives()).Returns(detected);
+
+        StrongReferenceMessenger messenger = new();
+        EnqueueTransferRequestMessage? queuedMsg = null;
+        messenger.Register<EnqueueTransferRequestMessage>(this, (_, msg) => queuedMsg = msg);
+
+        Mock<IClipboardService> clipboardMock = new();
+        Mock<ISettingsService> settingsMock = new();
+        settingsMock.Setup(s => s.LoadSettingsSync()).Returns(new AppSettings());
+
+        OsImageDetailsViewModel vm = new(
+            new FileSystemService(),
+            Mock.Of<IProcessService>(),
+            Mock.Of<IIsoBootstrapperService>(),
+            messenger,
+            settingsMock.Object,
+            clipboardMock.Object,
+            ventoyMock.Object);
+
+        vm.Initialize(new GameEntry("ubuntu", isoPath, payload.Length, null, DateTime.UtcNow, false, LibraryCategory.OsImage));
+        Assert.True(vm.HasVentoyDrives);
+
+        await vm.ComputeSha256Command.ExecuteAsync(null);
+        Assert.Equal(expectedHex, vm.ComputedSha256);
+
+        string lowerHex = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(payload));
+        vm.ExpectedSha256 = $"sha256: {lowerHex}";
+        Assert.True(vm.IsSha256VerifiedMatch);
+        Assert.False(vm.HasSha256Mismatch);
+
+        vm.ExpectedSha256 = new string('0', 64);
+        Assert.False(vm.IsSha256VerifiedMatch);
+        Assert.True(vm.HasSha256Mismatch);
+
+        vm.CopySha256Command.Execute(null);
+        clipboardMock.Verify(c => c.SetText(expectedHex), Times.Once);
+
+        vm.CopyToVentoyCommand.Execute(null);
+        Assert.NotNull(queuedMsg);
+        Assert.Equal("ubuntu", Assert.Single(queuedMsg!.Items).Name);
+    }
 }
 

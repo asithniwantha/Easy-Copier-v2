@@ -27,6 +27,10 @@ public sealed partial class LogsSettingsPage : Page
     {
         base.OnNavigatedTo(e);
         SettingsWindow.AttachPageViewModel(this, e, vm => ViewModel = vm, Bindings.Update);
+        if (ViewModel is not null)
+        {
+            _ = ViewModel.RefreshLogTailCommand.ExecuteAsync(null);
+        }
     }
 }
 

@@ -55,6 +55,9 @@ public sealed partial class LibraryCatalogService
     public IReadOnlyList<GameCategory> AvailableCategories { get; } = Enum.GetValues<GameCategory>();
 
     /// <inheritdoc />
+    public IReadOnlyList<RecentlyAddedFilter> AvailableRecentlyAddedFilters { get; } = Enum.GetValues<RecentlyAddedFilter>();
+
+    /// <inheritdoc />
     public IReadOnlyList<TvAndFilmsSortOption> AvailableTvAndFilmsSortOptions { get; } = Enum.GetValues<TvAndFilmsSortOption>();
 
     [ObservableProperty]
@@ -84,6 +87,10 @@ public sealed partial class LibraryCatalogService
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyGamesMessage))]
     public partial GameCategory SelectedCategory { get; set; } = GameCategory.All;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyGamesMessage))]
+    public partial RecentlyAddedFilter SelectedRecentlyAddedFilter { get; set; } = RecentlyAddedFilter.All;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyGamesMessage))]
@@ -144,6 +151,7 @@ public sealed partial class LibraryCatalogService
             case LibraryCategory.Game:
                 GamesSearchText = string.Empty;
                 SelectedCategory = GameCategory.All;
+                SelectedRecentlyAddedFilter = RecentlyAddedFilter.All;
                 break;
             case LibraryCategory.App:
                 AppsSearchText = string.Empty;
@@ -216,6 +224,11 @@ public sealed partial class LibraryCatalogService
         ApplyGamesFilter();
     }
 
+    partial void OnSelectedRecentlyAddedFilterChanged(RecentlyAddedFilter value)
+    {
+        ApplyGamesFilter();
+    }
+
     partial void OnSelectedTvAndFilmsSortOptionChanged(TvAndFilmsSortOption value)
     {
         IsTvAndFilmsSortAscending = value switch
@@ -240,6 +253,102 @@ public sealed partial class LibraryCatalogService
         _allGames.Count + _allApps.Count + _allTvAndFilms.Count > 0
             ? (GameEntry[])[.. _allGames, .. _allApps, .. _allTvAndFilms]
             : Array.Empty<GameEntry>();
+
+    /// <inheritdoc />
+    public async Task<bool> UpdateEntryMetadataAsync(
+        string folderPath,
+        string? newCoverImagePath,
+        IReadOnlyList<GameCategory>? newCategories,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || Volatile.Read(ref _isDisposed) != 0)
+        {
+            return false;
+        }
+
+        string targetNormalized = NormalizePath(folderPath);
+        List<GameEntry>? snapshotEntries = null;
+
+        bool updated = false;
+        void ApplyInPlace()
+        {
+            if (TryUpdateEntryInList(_allGames, targetNormalized, newCoverImagePath, newCategories))
+            {
+                ApplyGamesFilter();
+                updated = true;
+            }
+            else if (TryUpdateEntryInList(_allApps, targetNormalized, newCoverImagePath, newCategories))
+            {
+                ApplyAppsFilter();
+                updated = true;
+            }
+            else if (TryUpdateEntryInList(_allTvAndFilms, targetNormalized, newCoverImagePath, newCategories))
+            {
+                ApplyTvAndFilmsFilter();
+                updated = true;
+            }
+
+            if (updated)
+            {
+                snapshotEntries = [.. _allGames, .. _allApps, .. _allTvAndFilms];
+            }
+        }
+
+        if (_dispatcherService.HasThreadAccess)
+        {
+            ApplyInPlace();
+        }
+        else
+        {
+            TaskCompletionSource tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = _dispatcherService.TryEnqueue(() =>
+            {
+                ApplyInPlace();
+                _ = tcs.TrySetResult();
+            });
+            await tcs.Task.ConfigureAwait(false);
+        }
+
+        if (!updated || snapshotEntries is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            AppSettings settings = await _settingsService.LoadSettingsAsync().ConfigureAwait(false);
+            _ = await _libraryCacheService.CreateAndSaveSnapshotAsync(snapshotEntries, settings).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or SecurityException)
+        {
+            _logger.LogWarning(ex, "Could not persist library cache after manual metadata edit for {Path}.", folderPath);
+        }
+
+        return true;
+    }
+
+    private static bool TryUpdateEntryInList(
+        List<GameEntry> list,
+        string normalizedFolderPath,
+        string? newCoverImagePath,
+        IReadOnlyList<GameCategory>? newCategories)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(NormalizePath(list[i].FolderPath), normalizedFolderPath, StringComparison.OrdinalIgnoreCase))
+            {
+                GameEntry existing = list[i];
+                list[i] = existing with
+                {
+                    CoverImagePath = string.IsNullOrWhiteSpace(newCoverImagePath) ? existing.CoverImagePath : newCoverImagePath,
+                    Categories = newCategories is { Count: > 0 } ? newCategories : existing.Categories
+                };
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <inheritdoc />
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -794,7 +903,9 @@ public sealed partial class LibraryCatalogService
 
     private void ApplyGamesFilter()
     {
-        Games.UpdateFrom(_libraryFilterService.FilterEntries(_allGames, GamesSearchText, SelectedCategory));
+        IEnumerable<GameEntry> filtered = _libraryFilterService.FilterEntries(_allGames, GamesSearchText, SelectedCategory);
+        filtered = _libraryFilterService.FilterByRecentlyAdded(filtered, SelectedRecentlyAddedFilter);
+        Games.UpdateFrom(filtered);
         OnPropertyChanged(nameof(IsGamesEmpty));
         OnPropertyChanged(nameof(EmptyGamesMessage));
     }

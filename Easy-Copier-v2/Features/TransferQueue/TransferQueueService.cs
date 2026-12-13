@@ -32,6 +32,8 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     private readonly Channel<QueuedWorkItem> _channel = Channel.CreateUnbounded<QueuedWorkItem>();
     private readonly Channel<Func<Task>> _persistenceChannel = Channel.CreateUnbounded<Func<Task>>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<string, Channel<QueuedWorkItem>> _driveChannels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sourceVolumeGates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _settingsCacheLock = new();
 
     private AppSettings? _cachedSettings;
     private int _isDisposed;
@@ -75,7 +77,13 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
         _batchNotificationService.BatchCompleted += OnNotificationBatchCompleted;
         _messenger.Register<TransferQueueService, DriveConnectionChangedMessage>(this, static (recipient, message) => recipient.OnDriveConnectionChanged(message));
-        _messenger.Register<TransferQueueService, SettingsChangedMessage>(this, static (recipient, _) => Volatile.Write(ref recipient._cachedSettings, null));
+        _messenger.Register<TransferQueueService, SettingsChangedMessage>(this, static (recipient, _) =>
+        {
+            lock (recipient._settingsCacheLock)
+            {
+                recipient._cachedSettings = null;
+            }
+        });
 
         _ = Task.Run(ProcessQueueAsync);
         if (_persistenceService is not null)
@@ -178,14 +186,11 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
 
     private AppSettings GetCachedSettings()
     {
-        AppSettings? cached = Volatile.Read(ref _cachedSettings);
-        if (cached is null)
+        lock (_settingsCacheLock)
         {
-            cached = _settingsService.LoadSettingsSync();
-            Volatile.Write(ref _cachedSettings, cached);
+            _cachedSettings ??= _settingsService.LoadSettingsSync();
+            return _cachedSettings;
         }
-
-        return cached;
     }
 
     /// <inheritdoc />
@@ -327,20 +332,12 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
     private async Task ProcessItemAsync(QueuedWorkItem workItem)
     {
         TransferQueueItem item = workItem.Item;
-        bool started = await RunOnUiThreadAsync(() =>
-        {
-            if (!item.TryBeginRun(workItem.Generation))
-            {
-                return false;
-            }
+        bool shouldAttemptStart = await RunOnUiThreadAsync(() =>
+            item.Status == TransferQueueItemStatus.Queued
+            && item.RunGeneration == workItem.Generation
+            && !item.IsCancellationRequested).ConfigureAwait(false);
 
-            item.StatusMessage = item.IsDryRun
-                ? $"Simulating dry run to {item.TargetDrive.DriveLetter}..."
-                : $"Copying to {item.TargetDrive.DriveLetter}...";
-            return true;
-        });
-
-        if (!started)
+        if (!shouldAttemptStart)
         {
             _logger.LogInformation(
                 "Queue item {Id} (generation {Generation}) is no longer waiting to run (current generation {CurrentGeneration}, status {Status}); skipping.",
@@ -354,9 +351,40 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         TransferOutcome? outcome = null;
         string? failureMessage = null;
         bool cancelledByException = false;
+        bool started = false;
+        List<SemaphoreSlim> acquiredVolumeGates = [];
 
         try
         {
+            if (!item.IsDryRun)
+            {
+                acquiredVolumeGates = await AcquireSourceVolumeGatesAsync(item).ConfigureAwait(false);
+            }
+
+            started = await RunOnUiThreadAsync(() =>
+            {
+                if (!item.TryBeginRun(workItem.Generation))
+                {
+                    return false;
+                }
+
+                item.StatusMessage = item.IsDryRun
+                    ? $"Simulating dry run to {item.TargetDrive.DriveLetter}..."
+                    : $"Copying to {item.TargetDrive.DriveLetter}...";
+                return true;
+            }).ConfigureAwait(false);
+
+            if (!started)
+            {
+                _logger.LogInformation(
+                    "Queue item {Id} (generation {Generation}) was cancelled or stale before acquisition completed (current generation {CurrentGeneration}, status {Status}); skipping.",
+                    item.Id,
+                    workItem.Generation,
+                    item.RunGeneration,
+                    item.Status);
+                return;
+            }
+
             Progress<TransferProgress> progress = new(p => RunOnUiThread(() => item.ApplyProgress(p)));
 
             TransferRequest request = new(
@@ -367,14 +395,31 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
                 item.VerificationModeOverride);
             outcome = await _fileTransferService.TransferGamesAsync(request, progress, item.CancellationToken);
         }
+        catch (OperationCanceledException) when (!started)
+        {
+            return;
+        }
         catch (OperationCanceledException)
         {
             cancelledByException = true;
         }
         catch (Exception ex)
         {
+            if (!started)
+            {
+                _logger.LogError(ex, "Queue item failed before transfer began for {Drive}", item.TargetDrive.DriveLetter);
+                return;
+            }
+
             _logger.LogError(ex, "Queue item transfer failed for {Drive}", item.TargetDrive.DriveLetter);
             failureMessage = $"Transfer failed unexpectedly: {ex.Message}";
+        }
+        finally
+        {
+            for (int i = acquiredVolumeGates.Count - 1; i >= 0; i--)
+            {
+                _ = acquiredVolumeGates[i].Release();
+            }
         }
 
         bool succeeded = outcome?.Success == true;
@@ -467,6 +512,49 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
             descriptors,
             item.IsDryRun,
             skippedCount));
+    }
+
+    private async Task<List<SemaphoreSlim>> AcquireSourceVolumeGatesAsync(TransferQueueItem item)
+    {
+        string[] volumeKeys = item.Items
+            .Select(t => Path.GetPathRoot(t.Game.FolderPath))
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => NormalizeDriveKey(r!))
+            .Where(k => !string.IsNullOrEmpty(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (volumeKeys.Length == 0)
+        {
+            return [];
+        }
+
+        int maxConcurrentReads = Math.Clamp(GetCachedSettings().MaxConcurrentReadsPerSourceDrive, 1, 4);
+        List<SemaphoreSlim> acquired = new(volumeKeys.Length);
+
+        try
+        {
+            foreach (string key in volumeKeys)
+            {
+                SemaphoreSlim gate = _sourceVolumeGates.GetOrAdd(
+                    key,
+                    _ => new SemaphoreSlim(maxConcurrentReads, maxConcurrentReads));
+                await gate.WaitAsync(item.CancellationToken).ConfigureAwait(false);
+                acquired.Add(gate);
+            }
+
+            return acquired;
+        }
+        catch
+        {
+            for (int i = acquired.Count - 1; i >= 0; i--)
+            {
+                _ = acquired[i].Release();
+            }
+
+            throw;
+        }
     }
 
     private static string NormalizeDriveKey(string driveLetter) =>
@@ -597,6 +685,13 @@ public sealed class TransferQueueService : ITransferQueueService, IDisposable
         {
             _ = driveChannel.Writer.TryComplete();
         }
+
+        foreach (SemaphoreSlim gate in _sourceVolumeGates.Values)
+        {
+            gate.Dispose();
+        }
+
+        _sourceVolumeGates.Clear();
     }
 }
 

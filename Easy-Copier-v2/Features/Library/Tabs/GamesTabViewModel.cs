@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using EasyCopier.Features.Library.Models;
 using EasyCopier.Features.Shell.Contracts;
 
 namespace EasyCopier.Features.Library.Tabs;
@@ -25,6 +26,16 @@ public sealed partial class GamesTabViewModel : LibraryTabViewModelBase, ISearch
 
     /// <summary>Gets the list of available game categories for filtering.</summary>
     public IReadOnlyList<GameCategory> AvailableCategories => _catalog.AvailableCategories;
+
+    /// <summary>Gets the list of recently-added filter options.</summary>
+    public IReadOnlyList<RecentlyAddedFilter> AvailableRecentlyAddedFilters => _catalog.AvailableRecentlyAddedFilters;
+
+    /// <summary>Gets or sets the selected recently-added filter for games.</summary>
+    public RecentlyAddedFilter SelectedRecentlyAddedFilter
+    {
+        get => _catalog.SelectedRecentlyAddedFilter;
+        set => _catalog.SelectedRecentlyAddedFilter = value;
+    }
 
     /// <summary>Gets or sets the currently selected game category filter.</summary>
     public GameCategory SelectedCategory
@@ -53,7 +64,7 @@ public sealed partial class GamesTabViewModel : LibraryTabViewModelBase, ISearch
         ScannedItemsCount = _catalog.ScannedItemsCount;
         HasConfiguredFolders = _catalog.HasGameFoldersConfigured;
         HasItems = _catalog.Games.Count > 0;
-        HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All;
+        HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All || SelectedRecentlyAddedFilter != RecentlyAddedFilter.All;
         _catalog.PropertyChanged += OnCatalogPropertyChanged;
     }
 
@@ -80,11 +91,15 @@ public sealed partial class GamesTabViewModel : LibraryTabViewModelBase, ISearch
                 OnPropertyChanged(nameof(EmptyGamesMessage));
                 break;
             case nameof(ILibraryCatalogService.SelectedCategory):
-                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All;
+                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All || SelectedRecentlyAddedFilter != RecentlyAddedFilter.All;
                 OnPropertyChanged(nameof(SelectedCategory));
                 break;
+            case nameof(ILibraryCatalogService.SelectedRecentlyAddedFilter):
+                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All || SelectedRecentlyAddedFilter != RecentlyAddedFilter.All;
+                OnPropertyChanged(nameof(SelectedRecentlyAddedFilter));
+                break;
             case nameof(ILibraryCatalogService.GamesSearchText):
-                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All;
+                HasActiveFilter = !string.IsNullOrWhiteSpace(SearchText) || SelectedCategory != GameCategory.All || SelectedRecentlyAddedFilter != RecentlyAddedFilter.All;
                 OnPropertyChanged(nameof(SearchText));
                 break;
         }

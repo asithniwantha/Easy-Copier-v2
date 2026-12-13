@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.System;
 
 namespace EasyCopier.Features.Shell;
@@ -228,6 +230,35 @@ public sealed partial class MainPage : Page
             }
 
             _ = ViewModel.InitializeAsync();
+        }
+    }
+
+    private void ActionCenter_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.Handled = true;
+        }
+    }
+
+    private async void ActionCenter_Drop(object sender, DragEventArgs e)
+    {
+        if (ViewModel is null || !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        IReadOnlyList<IStorageItem> storageItems = await e.DataView.GetStorageItemsAsync();
+        List<string> paths = storageItems
+            .Select(item => item.Path)
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .ToList();
+
+        if (paths.Count > 0)
+        {
+            await ViewModel.EnqueueExternalPathsAsync(paths);
         }
     }
 }

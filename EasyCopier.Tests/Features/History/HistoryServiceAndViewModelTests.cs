@@ -712,4 +712,42 @@ public sealed class HistoryServiceAndViewModelTests : IAsyncLifetime, IDisposabl
             }
         }
     }
+
+    [Fact]
+    public void HistoryViewModel_CopyBatchReceipt_CopiesGroupedReceiptToClipboard()
+    {
+        StrongReferenceMessenger messenger = new();
+        Mock<IClipboardService> clipboardMock = new();
+        string? copiedText = null;
+        clipboardMock.Setup(c => c.SetText(It.IsAny<string>())).Callback<string>(t => copiedText = t);
+
+        using CopyHistoryService historyService = new(_connectionFactory, messenger, NullLogger<CopyHistoryService>.Instance);
+        HistoryViewModel vm = new(
+            historyService,
+            new ReportService(NullLogger<ReportService>.Instance),
+            Mock.Of<IFilePickerService>(),
+            new HistoryAnalysisService(),
+            CreateSyncDispatcher(),
+            messenger,
+            NullLogger<HistoryViewModel>.Instance,
+            clipboardMock.Object);
+
+        DateTime timestamp = new(2026, 6, 15, 10, 30, 0, DateTimeKind.Local);
+        CopyHistoryRecord first = new(1, timestamp, "Game A", "E:", "USB", 2L * 1024 * 1024 * 1024, true, 100);
+        CopyHistoryRecord second = new(2, timestamp.AddSeconds(20), "Game B", "E:", "USB", 4L * 1024 * 1024 * 1024, true, 200);
+        CopyHistoryRecord otherDrive = new(3, timestamp, "Game C", "F:", "OTHER", 1_000, true, 50);
+
+        vm.Records.Add(first);
+        vm.Records.Add(second);
+        vm.Records.Add(otherDrive);
+        vm.SelectedRecord = first;
+
+        vm.CopyBatchReceiptCommand.Execute(null);
+
+        Assert.NotNull(copiedText);
+        Assert.Contains("Game A", copiedText, StringComparison.Ordinal);
+        Assert.Contains("Game B", copiedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Game C", copiedText, StringComparison.Ordinal);
+        Assert.Contains("Rs. 300", copiedText, StringComparison.Ordinal);
+    }
 }

@@ -15,20 +15,71 @@
             <!-- Diagnostic Logs SettingsCard -->
             <controls:SettingsCard x:Uid="LogsEventLogsCard"
                                    Header="Application Event Logs"
-                                   Description="Open the local folder containing diagnostic log files for troubleshooting"
-                                   ActionIconToolTip="Open Logs Folder"
-                                   IsClickEnabled="True"
-                                   Command="{x:Bind ViewModel.OpenLogsFolderCommand}">
+                                   Description="Open the local folder containing diagnostic log files for troubleshooting">
                 <controls:SettingsCard.HeaderIcon>
                     <FontIcon Glyph="&#xE7BA;"/>
                 </controls:SettingsCard.HeaderIcon>
-                <Button Command="{x:Bind ViewModel.OpenLogsFolderCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8F4;" FontSize="12"/>
-                        <TextBlock x:Uid="OpenLogsFolderButtonText" Text="Open Logs Folder"/>
-                    </StackPanel>
-                </Button>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Command="{x:Bind ViewModel.OpenLogsFolderCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE8F4;" FontSize="12"/>
+                            <TextBlock x:Uid="OpenLogsFolderButtonText" Text="Open Logs Folder"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{x:Bind ViewModel.ExportDiagnosticZipCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xEDE1;" FontSize="12"/>
+                            <TextBlock x:Uid="ExportDiagZipButtonText" Text="Export Diagnostic Zip"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </controls:SettingsCard>
+
+            <!-- Runtime Debug Logging -->
+            <controls:SettingsCard x:Uid="LogsDebugModeCard"
+                                   Header="Verbose Debug Logging"
+                                   Description="Temporarily enable Debug-level diagnostic entries in the active log file">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xEBE8;"/>
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.IsDebugLoggingEnabled, Mode=TwoWay}"/>
+            </controls:SettingsCard>
+
+            <!-- Orphan Metadata & Thumbnail GC -->
+            <controls:SettingsCard x:Uid="LogsCacheMaintenanceCard"
+                                   Header="Library Cache Maintenance"
+                                   Description="Delete orphaned game metadata folders and unused extracted video thumbnails">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE74D;"/>
+                </controls:SettingsCard.HeaderIcon>
+                <Button x:Uid="CleanOrphanCachesButton" Command="{x:Bind ViewModel.CleanOrphanedCachesCommand}" Content="Clean orphaned metadata &amp; thumbnails"/>
+            </controls:SettingsCard>
+
+            <TextBlock Text="{x:Bind ViewModel.DiagnosticsStatusMessage, Mode=OneWay}"
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+
+            <!-- Live Log Tail Viewer -->
+            <Border Style="{StaticResource SurfaceCardStyle}">
+                <StackPanel Spacing="8">
+                    <Grid>
+                        <TextBlock x:Uid="LogsRecentOutputHeader" Text="Recent Log Output" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"/>
+                        <Button x:Uid="RefreshLogTailButton"
+                                HorizontalAlignment="Right"
+                                Command="{x:Bind ViewModel.RefreshLogTailCommand}"
+                                Content="Refresh"/>
+                    </Grid>
+                    <TextBox Text="{x:Bind ViewModel.LogTailText, Mode=OneWay}"
+                             IsReadOnly="True"
+                             AcceptsReturn="True"
+                             TextWrapping="NoWrap"
+                             FontFamily="Consolas"
+                             FontSize="12"
+                             MaxHeight="240"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>

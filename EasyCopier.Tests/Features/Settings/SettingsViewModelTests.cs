@@ -357,5 +357,50 @@ public sealed class SettingsViewModelTests
         vm.RestorePageDefaultsCommand.Execute("Apps");
         Assert.Equal(".exe,.msi,.rar,.zip", vm.AppFileExtensions);
     }
+
+    [Fact]
+    public async Task DiagnosticLoggingService_TogglesDebugLevelReadsTailAndExportsZip()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"EasyCopierDiagTest_{Guid.NewGuid():N}");
+        string logsDir = Path.Combine(tempDir, "Logs");
+        string settingsPath = Path.Combine(tempDir, "settings.json");
+        string zipPath = Path.Combine(tempDir, "out", "diagnostics.zip");
+        _ = Directory.CreateDirectory(logsDir);
+
+        try
+        {
+            await File.WriteAllLinesAsync(
+                Path.Combine(logsDir, "log-20261213.txt"),
+                Enumerable.Range(1, 10).Select(i => $"Line {i}"));
+            await File.WriteAllTextAsync(settingsPath, "{\"EnablePricing\":true}");
+
+            Serilog.Core.LoggingLevelSwitch levelSwitch = new(Serilog.Events.LogEventLevel.Information);
+            DiagnosticLoggingService service = new(levelSwitch, logsDir, settingsPath);
+
+            Assert.False(service.IsDebugLoggingEnabled);
+            service.IsDebugLoggingEnabled = true;
+            Assert.True(service.IsDebugLoggingEnabled);
+            Assert.Equal(Serilog.Events.LogEventLevel.Debug, levelSwitch.MinimumLevel);
+
+            string tail = await service.ReadLogTailAsync(3);
+            Assert.Contains("Line 8", tail, StringComparison.Ordinal);
+            Assert.Contains("Line 10", tail, StringComparison.Ordinal);
+            Assert.DoesNotContain("Line 1\n", tail, StringComparison.Ordinal);
+
+            await service.ExportDiagnosticZipAsync(zipPath);
+            Assert.True(File.Exists(zipPath));
+
+            await using System.IO.Compression.ZipArchive archive = await System.IO.Compression.ZipFile.OpenReadAsync(zipPath);
+            Assert.Contains(archive.Entries, e => e.FullName.Equals("Logs/log-20261213.txt", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(archive.Entries, e => e.FullName.Equals("settings.json", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }
 

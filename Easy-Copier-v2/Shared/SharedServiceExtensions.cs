@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace EasyCopier.Shared;
 
@@ -26,12 +28,15 @@ public static class SharedServiceExtensions
         string logFolder = Path.Combine(appDataFolder, "EasyCopier", "Logs");
         _ = Directory.CreateDirectory(logFolder);
 
-        Log.Logger = new LoggerConfiguration()
+        LoggingLevelSwitch levelSwitch = new(
 #if DEBUG
-            .MinimumLevel.Debug()
+            LogEventLevel.Debug);
 #else
-            .MinimumLevel.Information()
+            LogEventLevel.Information);
 #endif
+
+        Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.ControlledBy(levelSwitch)
             .WriteTo.Debug(formatProvider: CultureInfo.InvariantCulture)
             .WriteTo.File(
                 Path.Combine(logFolder, "log-.txt"),
@@ -43,13 +48,13 @@ public static class SharedServiceExtensions
         _ = services.AddLogging(builder =>
         {
             _ = builder.ClearProviders();
-#if DEBUG
             _ = builder.SetMinimumLevel(LogLevel.Debug);
-#else
-            _ = builder.SetMinimumLevel(LogLevel.Information);
-#endif
             _ = builder.AddSerilog(dispose: true);
         });
+
+        services.TryAddSingleton(levelSwitch);
+        services.TryAddSingleton<IDiagnosticLoggingService>(sp => new DiagnosticLoggingService(sp.GetRequiredService<LoggingLevelSwitch>()));
+        services.TryAddSingleton<ILibraryMaintenanceService, NoOpLibraryMaintenanceService>();
 
         services.TryAddSingleton<IMessenger>(WeakReferenceMessenger.Default);
         services.TryAddSingleton<ISqliteConnectionFactory, SqliteConnectionFactory>();
@@ -66,6 +71,7 @@ public static class SharedServiceExtensions
         services.TryAddSingleton<IFileSystemService, FileSystemService>();
         services.TryAddSingleton<ISourceFolderValidator, SourceFolderValidator>();
         services.TryAddSingleton<IClipboardService, ClipboardService>();
+        services.TryAddSingleton<ILocalizationService, LocalizationService>();
         services.TryAddSingleton<ITransferActivityMonitor, NullTransferActivityMonitor>();
         services.TryAddSingleton<ISystemTrayService, SystemTrayService>();
 

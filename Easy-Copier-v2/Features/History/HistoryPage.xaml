@@ -666,6 +666,14 @@
 
                     <ScrollViewer Grid.Row="1" Padding="16">
                         <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.SelectedRecord, Converter={StaticResource NullToVisibilityConverter}, Mode=OneWay}">
+                            <Button HorizontalAlignment="Stretch"
+                                    Command="{x:Bind ViewModel.CopyBatchReceiptCommand}"
+                                    AutomationProperties.Name="Copy batch receipt">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="14"/>
+                                    <TextBlock x:Uid="HistoryCopyReceiptButtonText" Text="Copy Customer Receipt"/>
+                                </StackPanel>
+                            </Button>
                             <StackPanel Spacing="4">
                                 <TextBlock Text="Item Name" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 <TextBlock Text="{x:Bind ViewModel.SelectedRecord.GameName, Mode=OneWay}" TextWrapping="Wrap"/>
